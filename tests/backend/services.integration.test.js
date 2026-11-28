@@ -58,7 +58,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(7)
+    expect(SCHEMA_VERSION).toBe(8)
     expect(usersTable?.name).toBe('users')
   })
 
@@ -209,16 +209,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
 
     expect(initialStock.baseCurrencyCode).toBe('AFN');
 
-    expect(initialStock.products).toHaveLength(1);
-
-    expect(initialStock.products[0]).toMatchObject({
-      id: product.id,
-      name: 'آرد آزمایشی',
-      stock: 0,
-      purchasePrice: 45,
-      purchasePriceCurrencyCode: 'AFN',
-    });
-
+    expect(initialStock.products).toHaveLength(0);
 
     // دریافت شناسه نسخه واحد پایه کالا
     const baseProductUnit = product.units.find(
@@ -252,9 +243,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       admin
     );
 
-    expect(
-      stockAfterDraft.products[0].stock
-    ).toBe(0);
+    expect(stockAfterDraft.products).toHaveLength(0);
 
 
     // ثبت نهایی سند و ایجاد گردش ورود
@@ -271,26 +260,17 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       admin
     );
 
-    // کالایی که فقط پیش‌نویس ورود دارد، هنوز وارد موجودی نشده است.
-    const draftStockResult = getInventoryStockList(
-      database,
-      admin
-    );
+    // پس از ثبت نهایی، کالا باید وارد فهرست موجودی شود.
+    expect(stockAfterPosting.products).toHaveLength(1);
 
-    const draftProduct = draftStockResult.products.find(
-      (product) => product.id === "IN-20261128-00004"
-    );
-
-    expect(draftProduct).toBeUndefined();
-
-
-    expect(
-      stockAfterPosting.products[0].stock
-    ).toBe(12.5);
-
-    expect(
-      stockAfterPosting.products[0].stockScaled
-    ).toBe(12_500_000);
+    expect(stockAfterPosting.products[0]).toMatchObject({
+      id: product.id,
+      name: 'آرد آزمایشی',
+      stock: 12.5,
+      stockScaled: 12_500_000,
+      purchasePrice: 45,
+      purchasePriceCurrencyCode: 'AFN',
+    });
 
   });
 

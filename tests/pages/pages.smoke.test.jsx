@@ -66,6 +66,35 @@ function createBridge() {
         documents: [],
         totalCount: 0,
       }),
+      // دریافت فهرست موجودی کالاها
+      listStock: vi.fn().mockResolvedValue({
+        baseCurrencyCode: 'AFN',
+        products: [
+          {
+            id: 'stock-product-test-1',
+            code: 'RICE-001',
+            name: 'برنج پاکستانی',
+
+            categoryId: 'category-test-1',
+            categoryName: 'غلات',
+
+            unitId: 'unit-kg',
+            unitName: 'کیلوگرام',
+            unitSymbol: 'kg',
+
+            baseQuantityDecimalPlaces: 2,
+
+            stockScaled: 12_500_000,
+            stock: 12.5,
+
+            isActive: true,
+
+            purchasePrice: 45,
+            purchasePriceCurrencyCode: 'AFN',
+            purchasePriceCurrencySymbol: '؋',
+          },
+        ],
+      }),
     },
     users: {
       list: vi.fn().mockResolvedValue([]),
@@ -161,12 +190,20 @@ describe('آزمون اولیه بارگذاری صفحات حساب‌یار', 
     })
   })
 
-  it('صفحه موجودی از داده مشترک Provider استفاده می‌کند', async () => {
-    renderWithBusinessData(<InventoryStockList />)
+  it('فهرست موجودی را از API انبار Electron دریافت می‌کند', async () => {
+    render(<InventoryStockList />)
 
+    // اطمینان از درخواست فهرست موجودی از طریق Electron
+    await waitFor(() => {
+      expect(
+        bridge.inventory.listStock
+      ).toHaveBeenCalledTimes(1)
+    })
+
+    // اطمینان از نمایش اطلاعات دریافتی
     expect(
-      (await screen.findAllByText('برنج پاکستانی')).length
-    ).toBeGreaterThan(0);
+      await screen.findAllByText('برنج پاکستانی')
+    ).not.toHaveLength(0)
   })
 
   it('فرم ورود کالا گزینه‌های اولیه را از Electron دریافت می‌کند', async () => {
