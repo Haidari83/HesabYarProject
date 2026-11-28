@@ -167,11 +167,13 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
       });
 
 
-      expect(
-        party.roles
-          .filter((role) => role.isActive)
-          .map((role) => role.code)
-      ).toEqual([
+      // ترتیب نقش‌ها در خروجی اهمیت ندارد؛ مهم است هر دو نقش فعال باشند.
+      const activeRoleCodes = party.roles
+        .filter((role) => role.isActive)
+        .map((role) => role.code)
+        .sort();
+
+      expect(activeRoleCodes).toEqual([
         'customer',
         'supplier',
       ]);
@@ -472,7 +474,7 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
 
       const party = createTestParty();
 
-
+      // جست‌وجو بر اساس نام
       const byName = getParties(
         database,
         admin,
@@ -481,13 +483,28 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
         }
       );
 
-
       expect(byName.totalCount).toBe(1);
-
       expect(byName.parties[0].id).toBe(party.id);
 
 
-      const byPhone = getParties(
+      // جست‌وجو با شماره بین‌المللی
+      const byInternationalPhone = getParties(
+        database,
+        admin,
+        {
+          search: '+93700123456',
+        }
+      );
+
+      expect(byInternationalPhone.totalCount).toBe(1);
+
+      expect(
+        byInternationalPhone.parties[0].id
+      ).toBe(party.id);
+
+
+      // شماره محلی نباید شماره بین‌المللی را پیدا کند.
+      const byLocalPhone = getParties(
         database,
         admin,
         {
@@ -495,12 +512,10 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
         }
       );
 
-
-      expect(byPhone.totalCount).toBe(1);
-
-      expect(byPhone.parties[0].id).toBe(party.id);
+      expect(byLocalPhone.totalCount).toBe(0);
 
 
+      // جست‌وجو بر اساس نقش
       const byRole = getParties(
         database,
         admin,
@@ -509,74 +524,117 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
         }
       );
 
-
       expect(byRole.parties[0].id).toBe(party.id);
 
 
+      // بررسی جزئیات پرونده
       const details = getPartyDetails(
         database,
         admin,
         party.id
       );
 
-
       expect(details.id).toBe(party.id);
-
       expect(details.roles.length).toBe(1);
-
 
     }
   );
 
+  expect(byInternationalPhone.totalCount).toBe(1);
 
-  it(
-    'تاریخچه غیرفعال‌سازی و فعال‌سازی مجدد نقش را حفظ می‌کند',
-    () => {
-
-      const party = createTestParty();
+  expect(byInternationalPhone.parties[0].id).toBe(party.id);
 
 
-      const deactivated = setPartyRoleActive(
-        database,
-        admin,
-        party.id,
-        'customer',
-        false
-      );
+  // شماره محلی و بین‌المللی دو مقدار مستقل هستند.
+  // جست‌وجوی شماره محلی نباید شماره بین‌المللی را پیدا کند.
+  const byLocalPhone = getParties(
+    database,
+    admin,
+    {
+      search: '۰۹۳۷۰۰۱۲۳۴۵۶',
+    }
+  );
+
+  expect(byLocalPhone.totalCount).toBe(0);
+
+  expect(byPhone.parties[0].id).toBe(party.id);
 
 
-      expect(
-
-        deactivated.roles.some(
-          (role) =>
-            role.code === 'customer' &&
-            role.isActive
-        )
-
-      ).toBe(false);
+  const byRole = getParties(
+    database,
+    admin,
+    {
+      roleCode: 'customer',
+    }
+  );
 
 
-      const activated = setPartyRoleActive(
-        database,
-        admin,
-        party.id,
-        'customer',
-        true
-      );
+  expect(byRole.parties[0].id).toBe(party.id);
 
 
-      expect(
-
-        activated.roles.some(
-          (role) =>
-            role.code === 'customer' &&
-            role.isActive
-        )
-
-      ).toBe(true);
+  const details = getPartyDetails(
+    database,
+    admin,
+    party.id
+  );
 
 
-      const assignments = database.prepare(`
+  expect(details.id).toBe(party.id);
+
+  expect(details.roles.length).toBe(1);
+
+
+}
+);
+
+
+it(
+  'تاریخچه غیرفعال‌سازی و فعال‌سازی مجدد نقش را حفظ می‌کند',
+  () => {
+
+    const party = createTestParty();
+
+    const deactivated = setPartyRoleActive(
+      database,
+      admin,
+      party.id,
+      'customer',
+      false
+    );
+
+
+    expect(
+
+      deactivated.roles.some(
+        (role) =>
+          role.code === 'customer' &&
+          role.isActive
+      )
+
+    ).toBe(false);
+
+
+    const activated = setPartyRoleActive(
+      database,
+      admin,
+      party.id,
+      'customer',
+      true
+    );
+
+
+    expect(
+
+      activated.roles.some(
+        (role) =>
+          role.code === 'customer' &&
+          role.isActive
+      )
+
+    ).toBe(true);
+
+
+    const assignments = database.prepare(`
 
         SELECT COUNT(*) AS total
 
@@ -588,44 +646,44 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
       `).get(party.id);
 
 
-      // تخصیص قدیمی حفظ و تخصیص جدید ایجاد شده است.
-      expect(Number(assignments.total)).toBe(2);
+    // تخصیص قدیمی حفظ و تخصیص جدید ایجاد شده است.
+    expect(Number(assignments.total)).toBe(2);
 
 
-    }
-  );
+  }
+);
 
 
-  it(
-    'طرف‌حساب را غیرفعال و دوباره فعال می‌کند',
-    () => {
+it(
+  'طرف‌حساب را غیرفعال و دوباره فعال می‌کند',
+  () => {
 
-      const party = createTestParty();
-
-
-      const deactivated = setPartyActive(
-        database,
-        admin,
-        party.id,
-        false
-      );
+    const party = createTestParty();
 
 
-      expect(deactivated.isActive).toBe(false);
+    const deactivated = setPartyActive(
+      database,
+      admin,
+      party.id,
+      false
+    );
 
 
-      const activated = setPartyActive(
-        database,
-        admin,
-        party.id,
-        true
-      );
+    expect(deactivated.isActive).toBe(false);
 
 
-      expect(activated.isActive).toBe(true);
+    const activated = setPartyActive(
+      database,
+      admin,
+      party.id,
+      true
+    );
 
 
-      const stored = database.prepare(`
+    expect(activated.isActive).toBe(true);
+
+
+    const stored = database.prepare(`
 
         SELECT
           is_active,
@@ -639,51 +697,51 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
       `).get(party.id);
 
 
-      expect(stored.is_active).toBe(1);
+    expect(stored.is_active).toBe(1);
 
-      expect(stored.deactivated_at).toBeNull();
+    expect(stored.deactivated_at).toBeNull();
 
-      expect(stored.deactivated_by_user_id).toBeNull();
-
-
-    }
-  );
+    expect(stored.deactivated_by_user_id).toBeNull();
 
 
-  it(
-    'بررسی تشابه هویتی را برای کاربر فاقد مجوز رد می‌کند',
-    () => {
-
-      const restrictedUser = {
-
-        id: 'restricted-party-user',
-
-        username: 'restricted',
-
-        displayName: 'کاربر محدود',
-
-        role: 'user',
-
-      };
+  }
+);
 
 
-      expect(() => {
+it(
+  'بررسی تشابه هویتی را برای کاربر فاقد مجوز رد می‌کند',
+  () => {
 
-        findPartyIdentityMatches(
-          database,
-          restrictedUser,
-          {
-            name: 'علی احمد',
-          }
-        );
+    const restrictedUser = {
 
-      }).toThrow(
-        'برای انجام این عملیات مجوز لازم را نداری.'
+      id: 'restricted-party-user',
+
+      username: 'restricted',
+
+      displayName: 'کاربر محدود',
+
+      role: 'user',
+
+    };
+
+
+    expect(() => {
+
+      findPartyIdentityMatches(
+        database,
+        restrictedUser,
+        {
+          name: 'علی احمد',
+        }
       );
 
+    }).toThrow(
+      'برای انجام این عملیات مجوز لازم را نداری.'
+    );
 
-    }
-  );
+
+  }
+);
 
 
 });
