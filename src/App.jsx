@@ -15,6 +15,7 @@ import InventoryEntry from './pages/Inventory/InventoryEntry';
 import InventoryDocuments from './pages/Inventory/InventoryDocuments';
 import SalesDocuments from './pages/Sales/SalesDocuments';
 import SalesEntry from './pages/Sales/SalesEntry';
+import PartyList from './pages/Parties/PartyList';
 import UserManagement from './pages/Users/UserManagement';
 
 import {
@@ -148,6 +149,8 @@ function ApplicationShell({
               <SalesDocuments />
             ) : activePageId === 'new-sale' ? (
               <SalesEntry currentUser={currentUser} />
+            ) : activePageId === 'parties' ? (
+              <PartyList />
             ) : activePageId === 'users' ? (
               <UserManagement />
             ) : (

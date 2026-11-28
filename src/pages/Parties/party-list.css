@@ -1,0 +1,235 @@
+/* =========================================
+   ساختار اصلی صفحه طرف‌حساب‌ها
+========================================= */
+
+.party-list-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+
+/* =========================================
+   نوار جست‌وجو و فیلترها
+========================================= */
+
+.party-list-toolbar {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+
+  min-width: 0;
+  padding: 16px;
+
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+
+/* فیلد جست‌وجو */
+
+.party-list-search {
+  flex: 1 1 280px;
+  min-width: 180px;
+}
+
+
+/* فیلد وضعیت */
+
+.party-list-status {
+  flex: 0 0 180px;
+}
+
+
+/* کنترل‌های فیلتر */
+
+.party-list-toolbar .ui-field__control {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+
+/* دکمه جست‌وجو */
+
+.party-list-toolbar__actions {
+  display: flex;
+  align-items: center;
+}
+
+
+/* =========================================
+   قاب جدول
+========================================= */
+
+.party-list-table-shell {
+  min-width: 0;
+}
+
+
+/* جدول فهرست طرف‌حساب‌ها */
+
+.party-list-table {
+  min-width: 850px;
+}
+
+
+/* کد طرف‌حساب */
+
+.party-list__code {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+
+/* نام طرف‌حساب */
+
+.party-list__name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  min-width: 140px;
+  white-space: normal;
+}
+
+.party-list__name-cell strong {
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+
+/* =========================================
+   نقش‌های طرف‌حساب
+========================================= */
+
+.party-list__roles {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 110px;
+}
+
+
+.party-list__role {
+  display: inline-flex;
+  align-items: center;
+
+  padding: 4px 7px;
+
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+
+  background-color: var(--color-surface-muted);
+  color: var(--color-text-secondary);
+
+  font-size: var(--font-size-2xs);
+  white-space: nowrap;
+}
+
+
+/* اطلاعات تماس */
+
+.party-list__contact {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+
+  max-width: 220px;
+  white-space: normal;
+}
+
+.party-list__contact span {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+}
+
+.party-list__contact strong {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs-compact);
+  font-weight: var(--font-weight-medium);
+}
+
+
+/* متن‌های کم‌رنگ */
+
+.party-list__muted {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+}
+
+
+/* =========================================
+   خطای دریافت اطلاعات
+========================================= */
+
+.party-list-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+
+  padding: 20px;
+}
+
+
+/* =========================================
+   صفحه‌بندی
+========================================= */
+
+.party-list-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+
+  width: 100%;
+}
+
+.party-list-pagination span {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+
+/* =========================================
+   نمایشگرهای کوچک
+========================================= */
+
+@media (max-width: 650px) {
+
+  .party-list-toolbar {
+    align-items: stretch;
+  }
+
+  .party-list-search,
+  .party-list-status {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .party-list-toolbar__actions {
+    flex: 1 1 auto;
+  }
+
+  .party-list-toolbar__actions .ui-button {
+    width: 100%;
+  }
+
+  .party-list-pagination {
+    gap: 8px;
+  }
+
+}

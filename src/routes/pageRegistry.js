@@ -100,24 +100,13 @@ export const navigationItems = [
     ]
   },
 
-  // مشتریان و تأمین‌کنندگان
+  // مدیریت یکپارچه طرف‌حساب‌ها
   {
-    id: 'contacts',
-    label: 'مشتریان و تأمین‌کنندگان',
+    id: 'parties',
+    label: 'طرف‌حساب‌ها',
     icon: 'contacts',
-    adminOnly: true,
-    children: [
-      {
-        id: 'customers',
-        label: 'مشتریان',
-        description: 'مدیریت اطلاعات مشتریان.'
-      },
-      {
-        id: 'suppliers',
-        label: 'تأمین‌کنندگان',
-        description: 'مدیریت اطلاعات تأمین‌کنندگان.'
-      }
-    ]
+    description: 'مشاهده و مدیریت پرونده مشتریان، تأمین‌کنندگان و سایر اشخاص.',
+    requiredPermission: 'parties.view',
   },
 
   // بدهکاری و طلبکاری
