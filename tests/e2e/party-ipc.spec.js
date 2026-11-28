@@ -128,13 +128,32 @@ test(
         'findIdentityMatches',
         'getDetails',
         'list',
+        'listRoles',
         'setActive',
         'setContactActive',
         'setRoleActive',
         'update',
       ]);
 
+      // بررسی دریافت فهرست نقش‌ها از طریق IPC
+      const roleOptions = await page.evaluate(async () => {
+        return window.hesabyar.parties.listRoles();
+      });
 
+      expect(roleOptions.length).toBeGreaterThan(0);
+
+      expect(roleOptions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: 'customer',
+            name: expect.any(String),
+          }),
+          expect.objectContaining({
+            code: 'supplier',
+            name: expect.any(String),
+          }),
+        ])
+      );
       // ========================================
       // ۳. آزمون عملیات طرف‌حساب با مدیر
       // ========================================

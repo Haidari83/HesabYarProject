@@ -17,7 +17,7 @@ import path from 'node:path';
 
 import databaseModule from '../../electron/database.cjs';
 import authServiceModule from '../../electron/services/authService.cjs';
-import { partyServiceModule, getPartyRoleOptions, } from '../../electron/services/partyService.cjs';
+import partyServiceModule from '../../electron/services/partyService.cjs';
 
 
 const { openDatabase } = databaseModule;
@@ -31,6 +31,7 @@ const {
   findPartyIdentityMatches,
   setPartyRoleActive,
   setPartyActive,
+  getPartyRoleOptions,
 } = partyServiceModule;
 
 
