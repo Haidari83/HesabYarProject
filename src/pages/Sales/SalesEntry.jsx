@@ -543,6 +543,8 @@ function SalesEntry({
   // شناسه مستقل هر ردیف
   const nextItemId = useRef(1);
 
+  // شناسه مستقل هر اعلان
+  const nextToastId = useRef(1);
 
   // وضعیت ذخیره پیش‌نویس
   const [isSaving, setIsSaving] = useState(false);
@@ -692,7 +694,7 @@ function SalesEntry({
     setToast({
       type,
       message,
-      id: Date.now(),
+      id: nextToastId.current++,
     });
 
   }

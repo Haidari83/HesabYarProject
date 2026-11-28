@@ -126,6 +126,38 @@ const PERMISSION_GROUPS = [
     ],
   },
 
+
+  {
+    id: 'parties',
+    label: 'طرف‌حساب‌ها',
+    permissions: [
+      {
+        key: 'parties.view',
+        label: 'مشاهده طرف‌حساب‌ها',
+      },
+      {
+        key: 'parties.create',
+        label: 'ایجاد طرف‌حساب و بررسی تشابه هویتی',
+      },
+      {
+        key: 'parties.update',
+        label: 'ویرایش اطلاعات طرف‌حساب',
+      },
+      {
+        key: 'parties.deactivate',
+        label: 'فعال و غیرفعال کردن طرف‌حساب',
+      },
+      {
+        key: 'parties.contacts.manage',
+        label: 'مدیریت اطلاعات تماس طرف‌حساب',
+      },
+      {
+        key: 'parties.roles.manage',
+        label: 'مدیریت نقش‌های طرف‌حساب',
+      },
+    ],
+  },
+
 ];
 
 
