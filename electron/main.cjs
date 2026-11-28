@@ -95,6 +95,7 @@ const {
   addPartyContact,
   setPartyContactActive,
   setPartyRoleActive,
+  getPartyRoleOptions,
 } = require('./services/partyService.cjs');
 
 const fs = require('node:fs');
@@ -683,7 +684,22 @@ function registerIpcHandlers() {
     }
   );
 
+  // دریافت فهرست نقش‌های فعال طرف‌حساب
+  ipcMain.handle(
+    'parties:roles:list',
+    (event) => {
 
+      // دریافت هویت کاربر دارای نشست معتبر
+      const actor = requireAuthenticatedSession(event);
+
+      // دریافت نقش‌ها با کنترل مجوز مشاهده
+      return getPartyRoleOptions(
+        database,
+        actor
+      );
+
+    }
+  );
   // دریافت فهرست طرف‌حساب‌ها
   ipcMain.handle(
     'parties:list',

@@ -17,7 +17,7 @@ import path from 'node:path';
 
 import databaseModule from '../../electron/database.cjs';
 import authServiceModule from '../../electron/services/authService.cjs';
-import partyServiceModule from '../../electron/services/partyService.cjs';
+import { partyServiceModule, getPartyRoleOptions, } from '../../electron/services/partyService.cjs';
 
 
 const { openDatabase } = databaseModule;
@@ -691,6 +691,61 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
         'برای انجام این عملیات مجوز لازم را نداری.'
       );
 
+
+    }
+  );
+  it(
+    'فهرست نقش‌های فعال را از دیتابیس دریافت می‌کند',
+    () => {
+
+      const roles = getPartyRoleOptions(
+        database,
+        admin
+      );
+
+      const roleCodes = roles
+        .map((role) => role.code)
+        .sort();
+
+      expect(roleCodes).toEqual([
+        'customer',
+        'employee',
+        'landlord',
+        'other',
+        'service_provider',
+        'supplier',
+      ]);
+
+      expect(roles.every(
+        (role) =>
+          typeof role.name === 'string' &&
+          role.name.trim().length > 0
+      )).toBe(true);
+
+    }
+  );
+
+
+  it(
+    'دریافت فهرست نقش‌ها را برای کاربر فاقد مجوز رد می‌کند',
+    () => {
+
+      const restrictedUser = {
+        id: 'restricted-role-user',
+        username: 'restricted',
+        displayName: 'کاربر محدود',
+        role: 'user',
+        permissions: [],
+      };
+
+      expect(() => {
+        getPartyRoleOptions(
+          database,
+          restrictedUser
+        );
+      }).toThrow(
+        'برای انجام این عملیات مجوز لازم را نداری.'
+      );
 
     }
   );

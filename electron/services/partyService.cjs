@@ -2613,6 +2613,43 @@ function setPartyRoleActive(
   }
 
 }
+/* =========================================
+   دریافت فهرست نقش‌های فعال طرف‌حساب
+========================================= */
+
+function getPartyRoleOptions(database, actor) {
+
+  // فقط کاربر دارای مجوز مشاهده طرف‌حساب‌ها
+  // اجازه دریافت فهرست نقش‌ها را دارد.
+  assertPermission(
+    database,
+    actor,
+    'parties.view'
+  );
+
+  // دریافت نقش‌های فعال از منبع اصلی اطلاعات
+  const rows = database.prepare(`
+
+    SELECT
+      role_code,
+      role_name
+
+    FROM party_roles
+
+    WHERE is_active = 1
+
+    ORDER BY
+      role_name COLLATE NOCASE ASC
+
+  `).all();
+
+  // تبدیل ساختار دیتابیس به خروجی مناسب رابط کاربری
+  return rows.map((row) => ({
+    code: row.role_code,
+    name: row.role_name,
+  }));
+
+}
 
 
 /* =========================================
@@ -2642,5 +2679,7 @@ module.exports = {
   normalizePartyText,
 
   normalizePartyContact,
+
+  getPartyRoleOptions,
 
 };

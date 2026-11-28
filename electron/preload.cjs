@@ -121,7 +121,11 @@ contextBridge.exposeInMainWorld('hesabyar', {
         input
       ),
 
-
+    // دریافت فهرست نقش‌های فعال
+    listRoles: () =>
+      ipcRenderer.invoke(
+        'parties:roles:list'
+      ),
     // دریافت فهرست طرف‌حساب‌ها
     list: (filters) =>
       ipcRenderer.invoke(
