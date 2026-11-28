@@ -111,6 +111,87 @@ contextBridge.exposeInMainWorld('hesabyar', {
       ),
 
   },
+  // API مدیریت طرف‌حساب‌ها
+  parties: {
+
+    // بررسی تشابه هویتی پیش از ایجاد طرف‌حساب
+    findIdentityMatches: (input) =>
+      ipcRenderer.invoke(
+        'parties:identity:matches',
+        input
+      ),
+
+
+    // دریافت فهرست طرف‌حساب‌ها
+    list: (filters) =>
+      ipcRenderer.invoke(
+        'parties:list',
+        filters
+      ),
+
+
+    // دریافت جزئیات طرف‌حساب
+    getDetails: (partyId) =>
+      ipcRenderer.invoke(
+        'parties:details',
+        partyId
+      ),
+
+
+    // ایجاد طرف‌حساب
+    create: (input) =>
+      ipcRenderer.invoke(
+        'parties:create',
+        input
+      ),
+
+
+    // ویرایش اطلاعات طرف‌حساب
+    update: (partyId, input) =>
+      ipcRenderer.invoke(
+        'parties:update',
+        partyId,
+        input
+      ),
+
+
+    // فعال یا غیرفعال کردن طرف‌حساب
+    setActive: (partyId, isActive) =>
+      ipcRenderer.invoke(
+        'parties:set-active',
+        partyId,
+        isActive
+      ),
+
+
+    // افزودن اطلاعات تماس
+    addContact: (partyId, input) =>
+      ipcRenderer.invoke(
+        'parties:contacts:add',
+        partyId,
+        input
+      ),
+
+
+    // فعال یا غیرفعال کردن اطلاعات تماس
+    setContactActive: (contactId, isActive) =>
+      ipcRenderer.invoke(
+        'parties:contacts:set-active',
+        contactId,
+        isActive
+      ),
+
+
+    // فعال یا غیرفعال کردن نقش طرف‌حساب
+    setRoleActive: (partyId, roleCode, isActive) =>
+      ipcRenderer.invoke(
+        'parties:roles:set-active',
+        partyId,
+        roleCode,
+        isActive
+      ),
+
+  },
 
   // API مدیریت دسته‌بندی‌ها
   categories: {

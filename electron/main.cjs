@@ -84,6 +84,19 @@ const {
   getSalesDocumentDetails,
 } = require('./services/salesService.cjs');
 
+// سرویس مدیریت طرف‌حساب‌ها
+const {
+  findPartyIdentityMatches,
+  getParties,
+  getPartyDetails,
+  createParty,
+  updateParty,
+  setPartyActive,
+  addPartyContact,
+  setPartyContactActive,
+  setPartyRoleActive,
+} = require('./services/partyService.cjs');
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -649,6 +662,168 @@ function registerIpcHandlers() {
     }
   );
 
+  /* =========================================
+   مدیریت طرف‌حساب‌ها
+========================================= */
+
+
+  // بررسی تشابه هویتی پیش از ایجاد طرف‌حساب
+  ipcMain.handle(
+    'parties:identity:matches',
+    (event, input) => {
+
+      const actor = requireAuthenticatedSession(event);
+
+      return findPartyIdentityMatches(
+        database,
+        actor,
+        input
+      );
+
+    }
+  );
+
+
+  // دریافت فهرست طرف‌حساب‌ها
+  ipcMain.handle(
+    'parties:list',
+    (event, filters) => {
+
+      const actor = requireAuthenticatedSession(event);
+
+      return getParties(
+        database,
+        actor,
+        filters
+      );
+
+    }
+  );
+
+
+  // دریافت جزئیات یک طرف‌حساب
+  ipcMain.handle(
+    'parties:details',
+    (event, partyId) => {
+
+      const actor = requireAuthenticatedSession(event);
+
+      return getPartyDetails(
+        database,
+        actor,
+        partyId
+      );
+
+    }
+  );
+
+
+  // ایجاد طرف‌حساب
+  ipcMain.handle(
+    'parties:create',
+    (event, input) => {
+
+      const actor = requireAuthenticatedSession(event);
+
+      return createParty(
+        database,
+        actor,
+        input
+      );
+
+    }
+  );
+
+
+  // ویرایش اطلاعات طرف‌حساب
+  ipcMain.handle(
+    'parties:update',
+    (event, partyId, input) => {
+
+      const actor = requireAuthenticatedSession(event);
+
+      return updateParty(
+        database,
+        actor,
+        partyId,
+        input
+      );
+
+    }
+  );
+
+
+  // فعال یا غیرفعال کردن طرف‌حساب
+  ipcMain.handle(
+    'parties:set-active',
+    (event, partyId, isActive) => {
+
+      const actor = requireAuthenticatedSession(event);
+
+      return setPartyActive(
+        database,
+        actor,
+        partyId,
+        isActive
+      );
+
+    }
+  );
+
+
+  // افزودن اطلاعات تماس
+  ipcMain.handle(
+    'parties:contacts:add',
+    (event, partyId, input) => {
+
+      const actor = requireAuthenticatedSession(event);
+
+      return addPartyContact(
+        database,
+        actor,
+        partyId,
+        input
+      );
+
+    }
+  );
+
+
+  // فعال یا غیرفعال کردن اطلاعات تماس
+  ipcMain.handle(
+    'parties:contacts:set-active',
+    (event, contactId, isActive) => {
+
+      const actor = requireAuthenticatedSession(event);
+
+      return setPartyContactActive(
+        database,
+        actor,
+        contactId,
+        isActive
+      );
+
+    }
+  );
+
+
+  // فعال یا غیرفعال کردن نقش طرف‌حساب
+  ipcMain.handle(
+    'parties:roles:set-active',
+    (event, partyId, roleCode, isActive) => {
+
+      const actor = requireAuthenticatedSession(event);
+
+      return setPartyRoleActive(
+        database,
+        actor,
+        partyId,
+        roleCode,
+        isActive
+      );
+
+    }
+  );
 
   // دریافت فهرست دسته‌بندی‌ها
   ipcMain.handle(
