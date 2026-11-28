@@ -1,0 +1,2275 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+import DatePickerModule from 'react-multi-date-picker';
+import persianCalendar from 'react-date-object/calendars/persian';
+import persianAfghanistan from '../../locales/persianAfghanistan';
+
+import Alert from '../../components/ui/Alert';
+import Button from '../../components/ui/Button';
+import FormField from '../../components/ui/FormField';
+import EmptyState from '../../components/ui/EmptyState';
+
+import { formatNumber } from '../../utils/numberFormat';
+
+import {
+  normalizePersianText as normalizeSearch,
+  toPersianDigits,
+} from '../../utils/persianText';
+
+import {
+  getTodayGregorianDate as getLocalDate,
+  toPersianDate,
+  toGregorianDate,
+} from '../../utils/dateUtils';
+
+import './sales-entry.css';
+
+
+// استخراج کامپوننت واقعی تقویم
+const DatePicker =
+  DatePickerModule?.default?.default ??
+  DatePickerModule?.default ??
+  DatePicker;
+
+
+// حداکثر تعداد ردیف‌های فاکتور
+const MAX_SALES_ITEMS = 200;
+
+
+// تنظیم قالب نمایش اعداد
+const SALES_NUMBER_OPTIONS = {
+  locale: 'fa-AF',
+  maximumFractionDigits: 2,
+  emptyValue: 0,
+  invalidValue: 0,
+};
+
+
+// قالب‌بندی مبلغ با ارز مربوط به آن
+function formatSalesCurrency(value, currency) {
+
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(Number(value))
+  ) {
+    return '—';
+  }
+
+
+  const amount = formatNumber(
+    value,
+    {
+      ...SALES_NUMBER_OPTIONS,
+      maximumFractionDigits:
+        currency?.minorUnitDigits ?? 2,
+    }
+  );
+
+
+  return `${amount} ${currency?.symbol || currency?.code || ''}`;
+
+}
+
+
+// حذف پیشوند فنی خطاهای IPC و آماده‌سازی پیام فارسی
+function getSalesErrorMessage(error) {
+
+  let message = String(
+    error?.message || ''
+  ).trim();
+
+
+  // استخراج پیام اصلی از خطای فراخوانی IPC
+  if (message.startsWith('Error invoking remote method')) {
+
+    const errorPosition = message.lastIndexOf('Error:');
+
+    if (errorPosition !== -1) {
+
+      message = message
+        .slice(errorPosition + 'Error:'.length)
+        .trim();
+
+    }
+
+  } else {
+
+    message = message.replace(/^Error:\s*/i, '');
+
+  }
+
+
+  // جلوگیری از نمایش جزئیات فنی پایگاه داده
+  const isTechnicalError = /SQLITE_|constraint failed|database is locked|no such (table|column)|cannot read properties|is not a function|failed to fetch|foreign key/i.test(
+    message
+  );
+
+
+  if (isTechnicalError) {
+    return 'عملیات فروش انجام نشد. اطلاعات را بررسی کن و دوباره تلاش کن.';
+  }
+
+
+  return toPersianDigits(
+    message || 'عملیات فروش ناموفق بود.'
+  );
+
+}
+
+
+// انتخاب قیمت پیش‌فرض برای واحد و ارز
+function getPreferredSalePrice(
+  productUnit,
+  preferredCurrencyCode,
+  baseCurrencyCode
+) {
+
+  const prices = productUnit?.salePrices || [];
+
+
+  // ابتدا قیمت ارز انتخاب‌شده قبلی را پیدا می‌کنیم.
+  const preferredPrice = prices.find(
+    (price) =>
+      price.currencyCode === preferredCurrencyCode
+  );
+
+  if (preferredPrice) {
+    return preferredPrice;
+  }
+
+
+  // در نبود آن، قیمت ارز مبنای سیستم اولویت دارد.
+  const baseCurrencyPrice = prices.find(
+    (price) =>
+      price.currencyCode === baseCurrencyCode
+  );
+
+  if (baseCurrencyPrice) {
+    return baseCurrencyPrice;
+  }
+
+
+  // در نهایت نخستین قیمت فروش موجود انتخاب می‌شود.
+  return prices[0] || null;
+
+}
+// محاسبه مقدار ردیف بر اساس واحد پایه کالا
+function calculateSalesBaseQuantity(item, selectedUnit) {
+
+  if (
+    !selectedUnit ||
+    item.quantity === '' ||
+    !Number.isFinite(Number(item.quantity))
+  ) {
+    return null;
+  }
+
+
+  const quantity = Number(item.quantity);
+
+
+  if (quantity <= 0) {
+    return null;
+  }
+
+
+  return (
+    quantity *
+    selectedUnit.conversionNum /
+    selectedUnit.conversionDen
+  );
+
+}
+
+
+// محاسبه مبلغ یک ردیف فروش
+function calculateSalesLineAmount(item) {
+
+  if (
+    item.quantity === '' ||
+    item.unitPrice === ''
+  ) {
+    return null;
+  }
+
+
+  const quantity = Number(item.quantity);
+
+  const unitPrice = Number(item.unitPrice);
+
+
+  if (
+    !Number.isFinite(quantity) ||
+    !Number.isFinite(unitPrice) ||
+    quantity <= 0 ||
+    unitPrice < 0
+  ) {
+    return null;
+  }
+
+
+  return quantity * unitPrice;
+
+}
+
+// انتخاب‌گر تاریخ فاکتور
+function SalesDocumentDatePicker({
+  value,
+  onChange,
+}) {
+
+  // دریافت تاریخ امروز بر اساس منطقه زمانی افغانستان
+  const todayDate = getLocalDate();
+
+
+  function handleDateChange(selectedDate) {
+
+    if (!selectedDate) {
+      return;
+    }
+
+
+    onChange(
+      toGregorianDate(selectedDate)
+    );
+
+  }
+
+
+  function handleSelectToday() {
+
+    onChange(todayDate);
+
+  }
+
+
+  return (
+
+    <div className="sales-entry__date-picker">
+
+      <DatePicker
+
+        value={toPersianDate(value)}
+
+        // اجازه انتخاب تاریخ آینده داده نمی‌شود.
+        maxDate={toPersianDate(todayDate)}
+
+        onChange={handleDateChange}
+
+        plugins={[
+
+          <SalesDatePickerActions
+            key="sales-entry-date-actions"
+            position="bottom"
+            onSelectToday={handleSelectToday}
+          />,
+
+        ]}
+
+        calendar={persianCalendar}
+
+        locale={persianAfghanistan}
+
+        format="DD MMMM YYYY"
+
+        calendarPosition="bottom-right"
+
+        weekStartDayIndex={0}
+
+        editable={false}
+
+        inputClass="sales-entry__date-input"
+
+        containerClassName="sales-entry__date-container"
+
+      />
+
+    </div>
+
+  );
+
+}
+
+
+// دکمه‌های تقویم
+function SalesDatePickerActions({
+  DatePicker,
+  onSelectToday,
+}) {
+
+  return (
+
+    <div className="sales-entry__date-actions">
+
+      <Button
+        type="button"
+        variant="secondary"
+        size="small"
+        onClick={onSelectToday}
+      >
+        رفتن به امروز
+      </Button>
+
+
+      <Button
+        type="button"
+        variant="primary"
+        size="small"
+        onClick={() => {
+          DatePicker?.closeCalendar?.();
+        }}
+      >
+        تأیید
+      </Button>
+
+    </div>
+
+  );
+
+}
+
+
+// انتخاب‌گر کالا با جست‌وجوی نام و کد
+function SalesProductPicker({
+  value,
+  products,
+  onQueryChange,
+  onSelect,
+  disabled = false,
+}) {
+
+  const [isOpen, setIsOpen] = useState(false);
+
+
+  // فیلترکردن محصولات بر اساس عبارت جست‌وجو
+  const filteredProducts = useMemo(() => {
+
+    const query = normalizeSearch(value);
+
+    return products
+      .filter((product) => (
+
+        !query ||
+        normalizeSearch(product.name).includes(query) ||
+        normalizeSearch(product.code).includes(query)
+
+      ))
+      .slice(0, 10);
+
+  }, [products, value]);
+
+
+  return (
+
+    <div className="sales-entry__product-picker">
+
+      <input
+        type="search"
+        value={value}
+        disabled={disabled}
+        onChange={(event) => {
+
+          onQueryChange(event.target.value);
+
+          setIsOpen(true);
+
+        }}
+        onFocus={() => setIsOpen(true)}
+        onBlur={() => setIsOpen(false)}
+        placeholder="جست‌وجوی نام یا کد کالا..."
+        autoComplete="off"
+        aria-label="جست‌وجوی کالای فروش"
+        aria-expanded={isOpen}
+      />
+
+
+      {isOpen && !disabled && (
+
+        <div className="sales-entry__product-options">
+
+          {filteredProducts.length > 0 ? (
+
+            filteredProducts.map((product) => (
+
+              <button
+                type="button"
+                className="sales-entry__product-option"
+                key={product.id}
+                disabled={!product.canSell}
+                onMouseDown={(event) =>
+                  event.preventDefault()
+                }
+                onClick={() => {
+
+                  onSelect(product);
+
+                  setIsOpen(false);
+
+                }}
+              >
+
+                <span className="sales-entry__product-info">
+
+                  <strong>
+                    {product.name}
+                  </strong>
+
+                  <small>
+                    {product.code || 'بدون کد'}
+                  </small>
+
+                </span>
+
+
+                <span className="sales-entry__product-stock">
+
+                  {product.canSell ? (
+
+                    <>
+                      موجودی:
+                      {' '}
+                      {formatNumber(
+                        product.availableStock,
+                        {
+                          ...SALES_NUMBER_OPTIONS,
+                          maximumFractionDigits:
+                            product.baseQuantityDecimalPlaces,
+                        }
+                      )}
+                      {' '}
+                      {product.baseUnit.symbol}
+                    </>
+
+                  ) : (
+
+                    'موجودی ندارد'
+
+                  )}
+
+                </span>
+
+              </button>
+
+            ))
+
+          ) : (
+
+            <div className="sales-entry__product-no-result">
+              کالایی با این مشخصات پیدا نشد.
+            </div>
+
+          )}
+
+        </div>
+
+      )}
+
+    </div>
+
+  );
+
+}
+
+
+// اعلان شناور موفقیت یا خطا
+function SalesEntryToast({ toast }) {
+
+  if (!toast) {
+    return null;
+  }
+
+
+  const isSuccess = toast.type === 'success';
+
+
+  return (
+
+    <Alert
+      variant={isSuccess ? 'success' : 'danger'}
+      className="sales-entry__toast"
+      role={isSuccess ? 'status' : 'alert'}
+    >
+      {toast.message}
+    </Alert>
+
+  );
+
+}
+
+
+// فرم اصلی ثبت فروش
+function SalesEntry({
+  currentUser,
+}) {
+
+  // اطلاعات عمومی فاکتور
+  const [documentDate, setDocumentDate] = useState(
+    getLocalDate
+  );
+
+  const [customerName, setCustomerName] = useState('');
+
+  const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
+
+  const [notes, setNotes] = useState('');
+
+
+  // اطلاعات کالاها، واحدها، ارزها و قیمت‌های فروش
+  const [formOptions, setFormOptions] = useState(null);
+
+
+  // وضعیت دریافت اطلاعات فرم
+  const [isLoadingOptions, setIsLoadingOptions] = useState(true);
+
+
+  // خطای دریافت اطلاعات
+  const [loadError, setLoadError] = useState('');
+
+
+  // شناسه تغییر برای تلاش مجدد دریافت اطلاعات
+  const [reloadToken, setReloadToken] = useState(0);
+
+
+  // ردیف‌های کالا
+  const [items, setItems] = useState([]);
+
+
+  // شناسه مستقل هر ردیف
+  const nextItemId = useRef(1);
+
+
+  // وضعیت ذخیره پیش‌نویس
+  const [isSaving, setIsSaving] = useState(false);
+
+
+  // اطلاعات پیش‌نویس ذخیره‌شده
+  const [savedDraft, setSavedDraft] = useState(null);
+
+
+  // وضعیت ثبت نهایی
+  const [isPosting, setIsPosting] = useState(false);
+
+
+  // اعلان عملیات
+  const [toast, setToast] = useState(null);
+
+
+  // بررسی مجوز مستقل ثبت نهایی فروش
+  const canPostSales = Boolean(
+    currentUser?.role === 'admin' ||
+    (
+      Array.isArray(currentUser?.permissions) &&
+      currentUser.permissions.includes(
+        'sales.documents.post'
+      )
+    )
+  );
+
+
+  // دریافت اطلاعات موردنیاز فرم فروش
+  useEffect(() => {
+
+    let isCurrent = true;
+
+
+    async function loadFormOptions() {
+
+      try {
+
+        const getFormOptions =
+          window.hesabyar?.sales?.getFormOptions;
+
+
+        if (typeof getFormOptions !== 'function') {
+          throw new Error(
+            'ارتباط با سرویس اطلاعات فرم فروش برقرار نیست.'
+          );
+        }
+
+
+        // دریافت اطلاعات واقعی از SQLite
+        const result = await getFormOptions();
+
+
+        if (!isCurrent) {
+          return;
+        }
+
+
+        // اعتبارسنجی پاسخ سرویس
+        if (
+          !result ||
+          !Array.isArray(result.products) ||
+          !Array.isArray(result.currencies) ||
+          !result.baseCurrencyCode
+        ) {
+          throw new Error(
+            'اطلاعات دریافتی فرم فروش معتبر نیست.'
+          );
+        }
+
+
+        setFormOptions(result);
+
+        setLoadError('');
+
+
+      } catch (error) {
+
+        if (isCurrent) {
+
+          setLoadError(
+            getSalesErrorMessage(error)
+          );
+
+        }
+
+      } finally {
+
+        if (isCurrent) {
+          setIsLoadingOptions(false);
+        }
+
+      }
+
+    }
+
+
+    // اجرای درخواست پس از تکمیل چرخه فعلی React
+    void Promise.resolve().then(loadFormOptions);
+
+
+    return () => {
+      isCurrent = false;
+    };
+
+  }, [reloadToken]);
+
+
+  // حذف خودکار اعلان پس از سه ثانیه
+  useEffect(() => {
+
+    if (!toast) {
+      return undefined;
+    }
+
+
+    const timeoutId = setTimeout(() => {
+      setToast(null);
+    }, 3000);
+
+
+    return () => {
+      clearTimeout(timeoutId);
+    };
+
+  }, [toast]);
+
+
+  // فهرست محصولات فعال
+  const activeProducts = useMemo(
+    () => formOptions?.products || [],
+    [formOptions]
+  );
+
+
+  // فهرست ارزهای فعال
+  const currencies = useMemo(
+    () => formOptions?.currencies || [],
+    [formOptions]
+  );
+
+
+  // نمایش اعلان
+  function showToast(type, message) {
+
+    setToast({
+      type,
+      message,
+      id: Date.now(),
+    });
+
+  }
+
+
+  // افزودن ردیف جدید کالا
+  function addItemRow() {
+
+    if (savedDraft) {
+      return;
+    }
+
+
+    if (items.length >= MAX_SALES_ITEMS) {
+
+      showToast(
+        'error',
+        'در هر فاکتور حداکثر ۲۰۰ ردیف کالا قابل ثبت است.'
+      );
+
+      return;
+
+    }
+
+
+    const newItem = {
+
+      id: nextItemId.current++,
+
+      productId: '',
+
+      productSearch: '',
+
+      productUnitId: '',
+
+      quantity: '',
+
+      unitPrice: '',
+
+      currencyCode:
+        formOptions?.baseCurrencyCode || '',
+
+    };
+
+
+    setItems((previous) => [
+      ...previous,
+      newItem,
+    ]);
+
+  }
+
+
+  // تغییر اطلاعات یک ردیف
+  function updateItem(rowId, changes) {
+
+    if (savedDraft) {
+      return;
+    }
+
+
+    setItems((previous) =>
+      previous.map((item) =>
+        item.id === rowId
+          ? {
+            ...item,
+            ...changes,
+          }
+          : item
+      )
+    );
+
+  }
+
+
+  // تغییر عبارت جست‌وجوی کالا
+  function handleProductSearch(rowId, value) {
+
+    updateItem(rowId, {
+
+      productId: '',
+
+      productSearch: value,
+
+      productUnitId: '',
+
+      quantity: '',
+
+      unitPrice: '',
+
+    });
+
+  }
+
+
+  // انتخاب محصول و تعیین واحد و قیمت اولیه
+  function handleProductSelect(rowId, product) {
+
+    // انتخاب واحد پایه به‌صورت پیش‌فرض
+    const baseUnit = product.productUnits.find(
+      (unit) => unit.isBaseUnit
+    );
+
+
+    if (!baseUnit) {
+
+      showToast(
+        'error',
+        'واحد پایه فعال برای این کالا پیدا نشد.'
+      );
+
+      return;
+
+    }
+
+
+    // انتخاب قیمت متناسب با ارز مبنای سیستم
+    const defaultPrice = getPreferredSalePrice(
+      baseUnit,
+      formOptions.baseCurrencyCode,
+      formOptions.baseCurrencyCode
+    );
+
+
+    updateItem(rowId, {
+
+      productId: product.id,
+
+      productSearch: product.name,
+
+      productUnitId: baseUnit.productUnitId,
+
+      quantity: '',
+
+      unitPrice: defaultPrice
+        ? String(defaultPrice.unitPrice)
+        : '',
+
+      currencyCode: defaultPrice?.currencyCode ||
+        formOptions.baseCurrencyCode,
+
+    });
+
+  }
+
+
+  // تغییر واحد اختصاصی محصول
+  function handleUnitChange(rowId, item, productUnitId) {
+
+    const product = activeProducts.find(
+      (current) => current.id === item.productId
+    );
+
+
+    const selectedUnit = product?.productUnits.find(
+      (unit) => unit.productUnitId === productUnitId
+    );
+
+
+    if (!selectedUnit) {
+      return;
+    }
+
+
+    // تلاش برای حفظ ارز انتخاب‌شده قبلی
+    const defaultPrice = getPreferredSalePrice(
+      selectedUnit,
+      item.currencyCode,
+      formOptions.baseCurrencyCode
+    );
+
+
+    updateItem(rowId, {
+
+      productUnitId,
+
+      quantity: '',
+
+      unitPrice: defaultPrice
+        ? String(defaultPrice.unitPrice)
+        : '',
+
+      currencyCode: defaultPrice?.currencyCode ||
+        formOptions.baseCurrencyCode,
+
+    });
+
+  }
+
+
+  // تغییر ارز قیمت یک ردیف
+  function handleCurrencyChange(rowId, item, currencyCode) {
+
+    const product = activeProducts.find(
+      (current) => current.id === item.productId
+    );
+
+
+    const selectedUnit = product?.productUnits.find(
+      (unit) => unit.productUnitId === item.productUnitId
+    );
+
+
+    const matchingPrice = selectedUnit?.salePrices.find(
+      (price) => price.currencyCode === currencyCode
+    );
+
+
+    updateItem(rowId, {
+
+      currencyCode,
+
+      // اگر قیمت جاری این ارز وجود دارد، خودکار انتخاب می‌شود.
+      // در غیر این صورت کاربر قیمت را دستی وارد می‌کند.
+      unitPrice: matchingPrice
+        ? String(matchingPrice.unitPrice)
+        : '',
+
+    });
+
+  }
+
+
+  // حذف یک ردیف
+  function removeItemRow(rowId) {
+
+    if (savedDraft) {
+      return;
+    }
+
+
+    setItems((previous) =>
+      previous.filter(
+        (item) => item.id !== rowId
+      )
+    );
+
+  }
+
+
+  // دریافت اطلاعات محصول یک ردیف
+  function getItemProduct(item) {
+
+    return activeProducts.find(
+      (product) => product.id === item.productId
+    ) || null;
+
+  }
+
+
+  // دریافت واحد انتخاب‌شده یک ردیف
+  function getItemUnit(item, product) {
+
+    if (!product) {
+      return null;
+    }
+
+
+    return product.productUnits.find(
+      (unit) => unit.productUnitId === item.productUnitId
+    ) || null;
+
+  }
+
+
+  // محاسبه مجموع موجودی موردنیاز برای کالاهای تکراری
+  const stockIssues = useMemo(() => {
+
+    const requiredByProduct = new Map();
+
+
+    for (const item of items) {
+
+      const product = activeProducts.find(
+        (current) => current.id === item.productId
+      );
+
+
+      const selectedUnit = product?.productUnits.find(
+        (unit) => unit.productUnitId === item.productUnitId
+      );
+
+
+      const baseQuantity = calculateSalesBaseQuantity(item, selectedUnit)
+
+
+      if (
+        !product ||
+        baseQuantity === null
+      ) {
+        continue;
+      }
+
+
+      const current = requiredByProduct.get(
+        product.id
+      ) || {
+
+        product,
+
+        requiredQuantity: 0,
+
+      };
+
+
+      current.requiredQuantity += baseQuantity;
+
+
+      requiredByProduct.set(
+        product.id,
+        current
+      );
+
+    }
+
+
+    const issues = new Map();
+
+
+    for (const [productId, data] of requiredByProduct) {
+
+      if (
+        data.requiredQuantity >
+        data.product.availableStock + 0.000001
+      ) {
+
+        issues.set(productId, {
+
+          productName: data.product.name,
+
+          requiredQuantity: data.requiredQuantity,
+
+          availableStock: data.product.availableStock,
+
+          baseUnit: data.product.baseUnit,
+
+        });
+
+      }
+
+    }
+
+
+    return issues;
+
+  }, [items, activeProducts]);
+
+
+  // بررسی کامل‌بودن تمام ردیف‌ها
+  const allItemsComplete = items.length > 0 &&
+
+    items.every((item) => {
+
+      const product = getItemProduct(item);
+
+      const selectedUnit = getItemUnit(
+        item,
+        product
+      );
+
+
+      const quantity = Number(item.quantity);
+
+      const unitPrice = Number(item.unitPrice);
+
+
+      const currencyExists = currencies.some(
+        (currency) => currency.code === item.currencyCode
+      );
+
+
+      return (
+
+        Boolean(product) &&
+
+        Boolean(selectedUnit) &&
+
+        item.quantity !== '' &&
+
+        Number.isFinite(quantity) &&
+
+        quantity > 0 &&
+
+        item.unitPrice !== '' &&
+
+        Number.isFinite(unitPrice) &&
+
+        unitPrice >= 0 &&
+
+        currencyExists
+
+      );
+
+    });
+
+
+  // محاسبه جمع مبلغ به تفکیک ارز
+  const totalsByCurrency = useMemo(() => {
+
+    const totals = new Map();
+
+
+    for (const item of items) {
+
+      const lineAmount = calculateSalesLineAmount(item);
+
+
+      if (lineAmount === null) {
+        continue;
+      }
+
+
+      const currency = currencies.find(
+        (current) => current.code === item.currencyCode
+      );
+
+
+      if (!currency) {
+        continue;
+      }
+
+
+      const currentTotal = totals.get(currency.code) || {
+
+        currency,
+
+        total: 0,
+
+      };
+
+
+      currentTotal.total += lineAmount;
+
+
+      totals.set(
+        currency.code,
+        currentTotal
+      );
+
+    }
+
+
+    return Array.from(
+      totals.values()
+    );
+
+  }, [items, currencies]);
+
+
+  // اجازه ذخیره فقط در صورت تکمیل فرم و کافی‌بودن موجودی
+  const canSaveDraft = Boolean(
+
+    formOptions &&
+
+    !isLoadingOptions &&
+
+    !loadError &&
+
+    !isSaving &&
+
+    !isPosting &&
+
+    !savedDraft &&
+
+    documentDate &&
+
+    allItemsComplete &&
+
+    stockIssues.size === 0
+
+  );
+
+
+  // اجازه ثبت نهایی فقط پس از ذخیره موفق پیش‌نویس
+  const canPostDocument = Boolean(
+
+    savedDraft?.id &&
+
+    canPostSales &&
+
+    !isSaving &&
+
+    !isPosting
+
+  );
+
+
+  // آماده‌سازی اطلاعات فاکتور برای ارسال به backend
+  function buildSalesInput() {
+
+    return {
+
+      documentDate,
+
+      customerName,
+
+      sourceInvoiceNumber,
+
+      notes,
+
+      items: items.map((item) => ({
+
+        productId: item.productId,
+
+        productUnitId: item.productUnitId,
+
+        quantity: item.quantity,
+
+        unitPrice: item.unitPrice,
+
+        currencyCode: item.currencyCode,
+
+      })),
+
+    };
+
+  }
+
+
+  // ذخیره پیش‌نویس فاکتور فروش
+  async function handleSaveDraft() {
+
+    if (!canSaveDraft) {
+      return;
+    }
+
+
+    setIsSaving(true);
+
+
+    try {
+
+      // دریافت سرویس ذخیره پیش‌نویس از Preload
+      const createDraft =
+        window.hesabyar?.sales?.createDraft;
+
+
+      if (typeof createDraft !== 'function') {
+        throw new Error(
+          'سرویس ذخیره پیش‌نویس فروش در دسترس نیست.'
+        );
+      }
+
+
+      // آماده‌سازی اطلاعات ورودی
+      const input = buildSalesInput();
+
+
+      // ذخیره پیش‌نویس در SQLite
+      const result = await createDraft(input);
+
+
+      if (
+        !result?.id ||
+        !result?.documentNumber ||
+        result.status !== 'draft'
+      ) {
+        throw new Error(
+          'پاسخ ذخیره پیش‌نویس فروش معتبر نیست.'
+        );
+      }
+
+
+      // نگهداری شناسه پیش‌نویس برای ثبت نهایی
+      setSavedDraft(result);
+
+
+      showToast(
+        'success',
+        `پیش‌نویس فاکتور ${result.documentNumber} با موفقیت ذخیره شد.`
+      );
+
+    } catch (error) {
+
+      showToast(
+        'error',
+        getSalesErrorMessage(error)
+      );
+
+    } finally {
+
+      setIsSaving(false);
+
+    }
+
+  }
+
+
+  // ثبت نهایی فاکتور ذخیره‌شده
+  async function handlePostDocument() {
+
+    if (!canPostDocument) {
+      return;
+    }
+
+
+    setIsPosting(true);
+
+
+    try {
+
+      const postDocument =
+        window.hesabyar?.sales?.postDocument;
+
+
+      if (typeof postDocument !== 'function') {
+        throw new Error(
+          'سرویس ثبت نهایی فاکتور فروش در دسترس نیست.'
+        );
+      }
+
+
+      // ارسال شناسه پیش‌نویس به Electron
+      const result = await postDocument(
+        savedDraft.id
+      );
+
+
+      if (
+        !result?.id ||
+        result.status !== 'posted'
+      ) {
+        throw new Error(
+          'پاسخ ثبت نهایی فاکتور فروش معتبر نیست.'
+        );
+      }
+
+
+      // آماده‌سازی فرم برای فروش بعدی
+      resetSalesForm();
+
+
+      showToast(
+        'success',
+        `فاکتور ${result.documentNumber} با موفقیت ثبت نهایی شد.`
+      );
+
+    } catch (error) {
+
+      // در صورت شکست، پیش‌نویس ذخیره‌شده حفظ می‌شود.
+      showToast(
+        'error',
+        getSalesErrorMessage(error)
+      );
+
+    } finally {
+
+      setIsPosting(false);
+
+    }
+
+  }
+
+
+  // بازنشانی فرم؛ سند ذخیره‌شده در پایگاه داده حذف نمی‌شود.
+  function resetSalesForm() {
+
+    setDocumentDate(getLocalDate());
+
+    setCustomerName('');
+
+    setSourceInvoiceNumber('');
+
+    setNotes('');
+
+    setItems([]);
+
+    setSavedDraft(null);
+
+    nextItemId.current = 1;
+
+  }
+
+
+  // شروع فروش جدید پس از ذخیره پیش‌نویس قبلی
+  function handleStartNewSale() {
+
+    if (
+      !savedDraft ||
+      isSaving ||
+      isPosting
+    ) {
+      return;
+    }
+
+
+    const previousDocumentNumber =
+      savedDraft.documentNumber;
+
+
+    resetSalesForm();
+
+
+    showToast(
+      'success',
+      `پیش‌نویس ${previousDocumentNumber} حفظ شد؛ فرم فروش جدید آماده است.`
+    );
+
+  }
+
+
+  // تلاش مجدد برای دریافت اطلاعات فرم
+  function handleRetryFormOptions() {
+
+    setLoadError('');
+
+    setIsLoadingOptions(true);
+
+    setReloadToken((previous) => previous + 1);
+
+  }
+
+
+  // نمایش وضعیت بارگذاری
+  if (isLoadingOptions && !formOptions) {
+
+    return (
+
+      <div className="sales-entry__state">
+
+        <p>
+          در حال دریافت کالاها، قیمت‌های فروش و موجودی...
+        </p>
+
+      </div>
+
+    );
+
+  }
+
+
+  // خطای دریافت اطلاعات فرم
+  if (loadError && !formOptions) {
+
+    return (
+
+      <div className="sales-entry__state">
+
+        <Alert
+          variant="danger"
+          role="alert"
+        >
+          {loadError}
+        </Alert>
+
+
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={handleRetryFormOptions}
+        >
+          تلاش مجدد
+        </Button>
+
+      </div>
+
+    );
+
+  }
+
+
+  return (
+
+    <div className="sales-entry">
+
+      {/* نمایش خطای احتمالی دریافت مجدد اطلاعات */}
+      {loadError && (
+
+        <Alert
+          variant="danger"
+          role="alert"
+        >
+          {loadError}
+        </Alert>
+
+      )}
+
+
+      {/* خلاصه وضعیت پیش‌نویس ذخیره‌شده */}
+      {savedDraft && (
+
+        <Alert
+          variant="info"
+          title="پیش‌نویس فاکتور ذخیره شده است."
+        >
+          شماره فاکتور:
+          {' '}
+          <strong>
+            {savedDraft.documentNumber}
+          </strong>
+
+          {' — '}
+
+          وضعیت فعلی: پیش‌نویس
+
+          {' — '}
+
+          برای ثبت نهایی، از دکمه مربوط به آن استفاده کن.
+
+        </Alert>
+
+      )}
+
+
+      <fieldset
+        className="sales-entry__fieldset"
+        disabled={Boolean(savedDraft) || isSaving || isPosting}
+      >
+
+        {/* اطلاعات عمومی فاکتور */}
+        <section className="sales-entry__section">
+
+          <div className="sales-entry__section-header">
+
+            <div>
+              <h2>اطلاعات فاکتور</h2>
+
+              <p>
+                تاریخ و مشخصات مشتری را وارد کن.
+              </p>
+            </div>
+
+          </div>
+
+
+          <div className="sales-entry__form-grid">
+
+            {/* تاریخ فاکتور */}
+            <div className="sales-entry__field">
+
+              <span>
+                تاریخ فاکتور
+              </span>
+
+              <SalesDocumentDatePicker
+                value={documentDate}
+                onChange={setDocumentDate}
+              />
+
+            </div>
+
+
+            {/* نام مشتری */}
+            <FormField
+              className="sales-entry__field"
+              label="نام مشتری"
+              hint="ثبت نام مشتری اختیاری است."
+            >
+              <input
+                type="text"
+                value={customerName}
+                maxLength={150}
+                onChange={(event) =>
+                  setCustomerName(event.target.value)
+                }
+                placeholder="نام مشتری..."
+              />
+            </FormField>
+
+
+            {/* شماره فاکتور یا مرجع خارجی */}
+            <FormField
+              className="sales-entry__field"
+              label="شماره مرجع"
+              hint="در صورت وجود، شماره فاکتور مشتری یا مرجع خارجی را وارد کن."
+            >
+              <input
+                type="text"
+                value={sourceInvoiceNumber}
+                maxLength={100}
+                onChange={(event) =>
+                  setSourceInvoiceNumber(event.target.value)
+                }
+                placeholder="شماره مرجع مشتری..."
+              />
+            </FormField>
+
+          </div>
+
+        </section>
+
+
+        {/* اقلام فاکتور فروش */}
+        <section className="sales-entry__section">
+
+          <div className="sales-entry__section-header">
+
+            <div>
+              <h2>اقلام فاکتور</h2>
+
+              <p>
+                کالاها، مقدار و قیمت فروش هر ردیف را مشخص کن.
+              </p>
+            </div>
+
+
+            <div className="sales-entry__section-actions">
+
+              <span className="sales-entry__item-count">
+                {formatNumber(
+                  items.length,
+                  SALES_NUMBER_OPTIONS
+                )}
+                {' '}
+                ردیف
+              </span>
+
+
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={addItemRow}
+                disabled={items.length >= MAX_SALES_ITEMS}
+              >
+                افزودن کالا
+              </Button>
+
+            </div>
+
+          </div>
+
+
+          {items.length === 0 ? (
+
+            <EmptyState
+              title="هنوز کالایی به فاکتور اضافه نشده است."
+              description="برای شروع فروش، دکمه «افزودن کالا» را انتخاب کن."
+            >
+
+              <Button
+                type="button"
+                variant="primary"
+                onClick={addItemRow}
+              >
+                افزودن اولین کالا
+              </Button>
+
+            </EmptyState>
+
+          ) : (
+
+            <div className="sales-entry__table-scroll">
+
+              <table className="sales-entry__items-table">
+
+                <thead>
+
+                  <tr>
+                    <th>ردیف</th>
+                    <th>کالا</th>
+                    <th>واحد</th>
+                    <th>مقدار</th>
+                    <th>قیمت واحد</th>
+                    <th>ارز</th>
+                    <th>مبلغ ردیف</th>
+                    <th>عملیات</th>
+                  </tr>
+
+                </thead>
+
+
+                <tbody>
+
+                  {items.map((item, index) => {
+
+                    const product = getItemProduct(item);
+
+                    const selectedUnit = getItemUnit(
+                      item,
+                      product
+                    );
+
+
+                    const baseQuantity = calculateSalesBaseQuantity(item, selectedUnit)
+
+
+                    const lineAmount = calculateSalesLineAmount(item);
+
+
+                    const stockIssue =
+                      product
+                        ? stockIssues.get(product.id)
+                        : null;
+
+
+                    const availableStock =
+                      product?.availableStock ?? 0;
+
+
+                    return (
+
+                      <tr key={item.id}>
+
+                        {/* شماره ردیف */}
+                        <td data-label="ردیف">
+
+                          {formatNumber(
+                            index + 1,
+                            SALES_NUMBER_OPTIONS
+                          )}
+
+                        </td>
+
+
+                        {/* انتخاب کالا */}
+                        <td data-label="کالا">
+
+                          <SalesProductPicker
+                            value={item.productSearch}
+                            products={activeProducts}
+                            onQueryChange={(value) =>
+                              handleProductSearch(item.id, value)
+                            }
+                            onSelect={(selectedProduct) =>
+                              handleProductSelect(
+                                item.id,
+                                selectedProduct
+                              )
+                            }
+                          />
+
+
+                          {product && (
+
+                            <small className="sales-entry__product-hint">
+
+                              کد کالا:
+                              {' '}
+                              {product.code || '—'}
+
+                            </small>
+
+                          )}
+
+                        </td>
+
+
+                        {/* انتخاب واحد اختصاصی کالا */}
+                        <td data-label="واحد">
+
+                          <select
+                            value={item.productUnitId}
+                            disabled={!product}
+                            onChange={(event) =>
+                              handleUnitChange(
+                                item.id,
+                                item,
+                                event.target.value
+                              )
+                            }
+                          >
+
+                            {!product && (
+                              <option value="">
+                                ابتدا کالا را انتخاب کن
+                              </option>
+                            )}
+
+
+                            {product?.productUnits.map((unit) => (
+
+                              <option
+                                key={unit.productUnitId}
+                                value={unit.productUnitId}
+                              >
+
+                                {unit.name}
+
+                                {unit.symbol
+                                  ? ` (${unit.symbol})`
+                                  : ''}
+
+                                {unit.isBaseUnit
+                                  ? ' - واحد پایه'
+                                  : ''}
+
+                              </option>
+
+                            ))}
+
+                          </select>
+
+
+                          {selectedUnit && !selectedUnit.isBaseUnit && (
+
+                            <small className="sales-entry__unit-hint">
+
+                              هر ۱ {selectedUnit.name}
+                              {' = '}
+                              {formatNumber(
+                                selectedUnit.conversionNum /
+                                selectedUnit.conversionDen,
+                                {
+                                  ...SALES_NUMBER_OPTIONS,
+                                  maximumFractionDigits: 6,
+                                }
+                              )}
+                              {' '}
+                              {product.baseUnit.symbol || product.baseUnit.name}
+
+                            </small>
+
+                          )}
+
+                        </td>
+
+
+                        {/* مقدار فروش */}
+                        <td data-label="مقدار">
+
+                          <input
+                            className="sales-entry__number-input"
+                            type="number"
+                            min="0"
+                            step={
+                              selectedUnit
+                                ? 1 / (10 ** selectedUnit.inputDecimalPlaces)
+                                : 'any'
+                            }
+                            value={item.quantity}
+                            disabled={!selectedUnit}
+                            onChange={(event) =>
+                              updateItem(
+                                item.id,
+                                {
+                                  quantity: event.target.value,
+                                }
+                              )
+                            }
+                            placeholder="مقدار"
+                          />
+
+
+                          {baseQuantity !== null && (
+
+                            <small className="sales-entry__unit-hint">
+
+                              معادل پایه:
+                              {' '}
+                              {formatNumber(
+                                baseQuantity,
+                                {
+                                  ...SALES_NUMBER_OPTIONS,
+                                  maximumFractionDigits:
+                                    product.baseQuantityDecimalPlaces,
+                                }
+                              )}
+                              {' '}
+                              {product.baseUnit.symbol || product.baseUnit.name}
+
+                            </small>
+
+                          )}
+
+
+                          {stockIssue && (
+
+                            <small className="sales-entry__stock-error">
+
+                              مقدار مجموع این کالا از موجودی بیشتر است.
+
+                            </small>
+
+                          )}
+
+
+                          {product && (
+
+                            <small className="sales-entry__stock-hint">
+
+                              موجودی:
+                              {' '}
+                              {formatNumber(
+                                availableStock,
+                                {
+                                  ...SALES_NUMBER_OPTIONS,
+                                  maximumFractionDigits:
+                                    product.baseQuantityDecimalPlaces,
+                                }
+                              )}
+                              {' '}
+                              {product.baseUnit.symbol}
+
+                            </small>
+
+                          )}
+
+                        </td>
+
+
+                        {/* قیمت فروش هر واحد */}
+                        <td data-label="قیمت واحد">
+
+                          <input
+                            className="sales-entry__number-input"
+                            type="number"
+                            min="0"
+                            step="0.000001"
+                            value={item.unitPrice}
+                            disabled={!selectedUnit}
+                            onChange={(event) =>
+                              updateItem(
+                                item.id,
+                                {
+                                  unitPrice: event.target.value,
+                                }
+                              )
+                            }
+                            placeholder="قیمت واحد"
+                          />
+
+
+                          {selectedUnit && (
+
+                            <small className="sales-entry__unit-hint">
+                              قیمت هر {selectedUnit.name}
+                            </small>
+
+                          )}
+
+                        </td>
+
+
+                        {/* ارز قیمت */}
+                        <td data-label="ارز">
+
+                          <select
+                            value={item.currencyCode}
+                            disabled={!selectedUnit}
+                            onChange={(event) =>
+                              handleCurrencyChange(
+                                item.id,
+                                item,
+                                event.target.value
+                              )
+                            }
+                          >
+
+                            {currencies.map((currency) => (
+
+                              <option
+                                key={currency.code}
+                                value={currency.code}
+                              >
+                                {currency.code}
+                                {' - '}
+                                {currency.name}
+                              </option>
+
+                            ))}
+
+                          </select>
+
+                        </td>
+
+
+                        {/* مبلغ ردیف */}
+                        <td data-label="مبلغ ردیف">
+
+                          <strong className="sales-entry__line-amount">
+
+                            {lineAmount !== null
+                              ? formatSalesCurrency(
+                                lineAmount,
+                                currencies.find(
+                                  (currency) =>
+                                    currency.code === item.currencyCode
+                                )
+                              )
+                              : '—'}
+
+                          </strong>
+
+                        </td>
+
+
+                        {/* حذف ردیف */}
+                        <td data-label="عملیات">
+
+                          <Button
+                            type="button"
+                            variant="danger"
+                            size="small"
+                            iconOnly
+                            className="sales-entry__remove-button"
+                            onClick={() =>
+                              removeItemRow(item.id)
+                            }
+                            title="حذف ردیف"
+                            aria-label={`حذف ردیف ${index + 1}`}
+                          >
+                            ×
+                          </Button>
+
+                        </td>
+
+                      </tr>
+
+                    );
+
+                  })}
+
+                </tbody>
+
+              </table>
+
+            </div>
+
+          )}
+
+
+          {items.length > 0 && (
+
+            <div className="sales-entry__add-footer">
+
+              <p>
+                برای افزودن کالای دیگر می‌توانی از دکمه زیر استفاده کنی.
+              </p>
+
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={addItemRow}
+                disabled={items.length >= MAX_SALES_ITEMS}
+              >
+                افزودن ردیف دیگر
+              </Button>
+
+            </div>
+
+          )}
+
+
+          {/* هشدار موجودی ناکافی */}
+          {stockIssues.size > 0 && (
+
+            <Alert
+              variant="warning"
+              title="موجودی برای ثبت این فاکتور کافی نیست."
+            >
+
+              {Array.from(stockIssues.values()).map((issue) => (
+
+                <p key={issue.productName}>
+
+                  {issue.productName}:
+                  {' '}
+                  مقدار درخواستی
+                  {' '}
+                  {formatNumber(
+                    issue.requiredQuantity,
+                    SALES_NUMBER_OPTIONS
+                  )}
+                  {' '}
+                  {issue.baseUnit.symbol}
+                  {'، '}
+                  موجودی
+                  {' '}
+                  {formatNumber(
+                    issue.availableStock,
+                    SALES_NUMBER_OPTIONS
+                  )}
+                  {' '}
+                  {issue.baseUnit.symbol}
+
+                </p>
+
+              ))}
+
+            </Alert>
+
+          )}
+
+        </section>
+
+
+        {/* خلاصه مبالغ */}
+        <section className="sales-entry__section">
+
+          <div className="sales-entry__section-header">
+
+            <div>
+
+              <h2>خلاصه فاکتور</h2>
+
+              <p>
+                مجموع مبالغ به تفکیک ارز
+              </p>
+
+            </div>
+
+          </div>
+
+
+          <div className="sales-entry__summary">
+
+            <div className="sales-entry__summary-item">
+
+              <span>تعداد ردیف کالا</span>
+
+              <strong>
+                {formatNumber(
+                  items.length,
+                  SALES_NUMBER_OPTIONS
+                )}
+              </strong>
+
+            </div>
+
+
+            {totalsByCurrency.length > 0 ? (
+
+              totalsByCurrency.map((total) => (
+
+                <div
+                  className="sales-entry__summary-item"
+                  key={total.currency.code}
+                >
+
+                  <span>
+                    مبلغ کل به {total.currency.name}
+                  </span>
+
+                  <strong>
+                    {formatSalesCurrency(
+                      total.total,
+                      total.currency
+                    )}
+                  </strong>
+
+                </div>
+
+              ))
+
+            ) : (
+
+              <div className="sales-entry__summary-item">
+
+                <span>مبلغ کل فاکتور</span>
+
+                <strong>—</strong>
+
+              </div>
+
+            )}
+
+          </div>
+
+
+          {!allItemsComplete && items.length > 0 && (
+
+            <p className="sales-entry__summary-note">
+
+              برای ذخیره پیش‌نویس، کالا، واحد، مقدار، قیمت و ارز
+              تمام ردیف‌ها باید تکمیل باشند.
+
+            </p>
+
+          )}
+
+        </section>
+
+
+        {/* توضیحات تکمیلی فاکتور */}
+        <section className="sales-entry__section">
+
+          <div className="sales-entry__section-header">
+
+            <div>
+
+              <h2>توضیحات</h2>
+
+              <p>
+                یادداشت‌های تکمیلی فاکتور فروش
+              </p>
+
+            </div>
+
+          </div>
+
+
+          <FormField
+            className="sales-entry__field"
+            label="یادداشت"
+          >
+            <textarea
+              rows={3}
+              maxLength={2000}
+              value={notes}
+              onChange={(event) =>
+                setNotes(event.target.value)
+              }
+              placeholder="توضیحات اختیاری درباره این فروش..."
+            />
+          </FormField>
+
+        </section>
+
+      </fieldset>
+
+
+      {/* عملیات ذخیره و ثبت نهایی */}
+      <section className="sales-entry__section">
+
+        <div className="sales-entry__actions">
+
+          {!savedDraft ? (
+
+            <Button
+              type="button"
+              variant="secondary"
+              loading={isSaving}
+              disabled={!canSaveDraft}
+              onClick={handleSaveDraft}
+            >
+              {isSaving
+                ? 'در حال ذخیره...'
+                : 'ذخیره پیش‌نویس'}
+            </Button>
+
+          ) : (
+
+            <>
+
+              {canPostSales ? (
+
+                <Button
+                  type="button"
+                  variant="primary"
+                  loading={isPosting}
+                  disabled={!canPostDocument}
+                  onClick={handlePostDocument}
+                >
+                  {isPosting
+                    ? 'در حال ثبت نهایی...'
+                    : 'ثبت نهایی فاکتور'}
+                </Button>
+
+              ) : (
+
+                <Alert
+                  variant="warning"
+                  className="sales-entry__permission-warning"
+                >
+                  این کاربر مجوز ثبت نهایی فاکتور فروش را ندارد.
+                  پیش‌نویس ذخیره شده است.
+                </Alert>
+
+              )}
+
+
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isSaving || isPosting}
+                onClick={handleStartNewSale}
+              >
+                ایجاد فروش جدید
+              </Button>
+
+            </>
+
+          )}
+
+        </div>
+
+      </section>
+
+
+      {/* پیام شناور پایین سمت چپ صفحه */}
+      <SalesEntryToast toast={toast} />
+
+    </div>
+
+  );
+
+}
+
+
+export default SalesEntry;

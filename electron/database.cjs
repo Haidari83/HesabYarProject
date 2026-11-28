@@ -3,7 +3,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // آخرین نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 // نسخه ساختار اولیه‌ای که جدول‌های کاربران را ایجاد می‌کند
 const INITIAL_SCHEMA_VERSION = 3;
@@ -3047,6 +3047,1171 @@ function migrateToVersion7(database) {
   }
 
 }
+
+
+/* =========================================
+   مهاجرت ساختار پایگاه داده از نسخه ۷ به ۸
+
+   ایجاد زیرساخت طرف‌حساب‌ها:
+   ۱. هویت مستقل طرف‌حساب
+   ۲. نقش‌های متعدد
+   ۳. اطلاعات تماس
+   ۴. تصمیم‌های شناسایی هویت
+   ۵. اتصال اختیاری اسناد انبار به طرف‌حساب
+
+   تمام عملیات در یک تراکنش انجام می‌شود.
+========================================= */
+
+function migrateToVersion8(database) {
+
+  // زمان اجرای مهاجرت
+  const now = new Date().toISOString();
+
+  // آغاز تراکنش مهاجرت
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+
+    database.exec(`
+
+      /* =====================================
+         ۱. فهرست نقش‌های طرف‌حساب
+      ===================================== */
+
+      CREATE TABLE IF NOT EXISTS party_roles (
+
+        role_code TEXT PRIMARY KEY COLLATE NOCASE
+          CHECK (
+            length(trim(role_code)) > 0
+            AND role_code = lower(role_code)
+          ),
+
+        role_name TEXT NOT NULL
+          CHECK (length(trim(role_name)) > 0),
+
+        is_system_role INTEGER NOT NULL DEFAULT 1
+          CHECK (is_system_role IN (0, 1)),
+
+        is_active INTEGER NOT NULL DEFAULT 1
+          CHECK (is_active IN (0, 1)),
+
+        created_at TEXT NOT NULL
+
+      );
+
+
+      /* =====================================
+         ۲. هویت اصلی طرف‌حساب‌ها
+      ===================================== */
+
+      CREATE TABLE IF NOT EXISTS parties (
+
+        id TEXT PRIMARY KEY,
+
+        /* کد قابل نمایش طرف‌حساب */
+        party_code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+
+        /* نوع هویت */
+        party_type TEXT NOT NULL
+          CHECK (
+            party_type IN (
+              'person',
+              'company',
+              'system'
+            )
+          ),
+
+        /* نام اصلی */
+        name TEXT NOT NULL
+          CHECK (length(trim(name)) > 0),
+
+        /* نام نرمال‌شده برای جست‌وجو */
+        normalized_name TEXT NOT NULL
+          CHECK (length(trim(normalized_name)) > 0),
+
+        /*
+          فقط برای طرف‌حساب‌های سیستمی استفاده می‌شود.
+          مثال: PUBLIC_CUSTOMER
+        */
+        system_code TEXT,
+
+        /* وضعیت طرف‌حساب */
+        is_active INTEGER NOT NULL DEFAULT 1
+          CHECK (is_active IN (0, 1)),
+
+        deactivated_at TEXT,
+
+        deactivated_by_user_id TEXT,
+
+        /* اطلاعات ایجاد */
+        created_at TEXT NOT NULL,
+
+        created_by_user_id TEXT,
+
+        /* اطلاعات آخرین ویرایش */
+        updated_at TEXT,
+
+        updated_by_user_id TEXT,
+
+        /* کد سیستمی فقط برای هویت سیستمی مجاز است */
+        CHECK (
+
+          (
+            party_type = 'system'
+
+            AND system_code IS NOT NULL
+
+            AND length(trim(system_code)) > 0
+          )
+
+          OR
+
+          (
+            party_type IN ('person', 'company')
+
+            AND system_code IS NULL
+          )
+
+        ),
+
+        /* اطلاعات ویرایش باید هم‌زمان ثبت شوند */
+        CHECK (
+
+          (
+            updated_at IS NULL
+            AND updated_by_user_id IS NULL
+          )
+
+          OR
+
+          (
+            updated_at IS NOT NULL
+            AND updated_by_user_id IS NOT NULL
+          )
+
+        ),
+
+        /* اطلاعات غیرفعال‌سازی باید کامل باشند */
+        CHECK (
+
+          (
+            is_active = 1
+
+            AND deactivated_at IS NULL
+            AND deactivated_by_user_id IS NULL
+          )
+
+          OR
+
+          (
+            is_active = 0
+
+            AND deactivated_at IS NOT NULL
+            AND deactivated_by_user_id IS NOT NULL
+          )
+
+        ),
+
+        FOREIGN KEY (created_by_user_id)
+          REFERENCES users(id)
+          ON DELETE RESTRICT,
+
+        FOREIGN KEY (updated_by_user_id)
+          REFERENCES users(id)
+          ON DELETE RESTRICT,
+
+        FOREIGN KEY (deactivated_by_user_id)
+          REFERENCES users(id)
+          ON DELETE RESTRICT
+
+      );
+
+
+      /* =====================================
+         ۳. اتصال نقش‌ها به طرف‌حساب‌ها
+      ===================================== */
+
+      CREATE TABLE IF NOT EXISTS party_role_assignments (
+
+        id TEXT PRIMARY KEY,
+
+        party_id TEXT NOT NULL,
+
+        role_code TEXT NOT NULL,
+
+        is_active INTEGER NOT NULL DEFAULT 1
+          CHECK (is_active IN (0, 1)),
+
+        created_at TEXT NOT NULL,
+
+        created_by_user_id TEXT,
+
+        deactivated_at TEXT,
+
+        deactivated_by_user_id TEXT,
+
+        CHECK (
+
+          (
+            is_active = 1
+
+            AND deactivated_at IS NULL
+            AND deactivated_by_user_id IS NULL
+          )
+
+          OR
+
+          (
+            is_active = 0
+
+            AND deactivated_at IS NOT NULL
+            AND deactivated_by_user_id IS NOT NULL
+          )
+
+        ),
+
+        FOREIGN KEY (party_id)
+          REFERENCES parties(id)
+          ON DELETE RESTRICT,
+
+        FOREIGN KEY (role_code)
+          REFERENCES party_roles(role_code)
+          ON DELETE RESTRICT,
+
+        FOREIGN KEY (created_by_user_id)
+          REFERENCES users(id)
+          ON DELETE RESTRICT,
+
+        FOREIGN KEY (deactivated_by_user_id)
+          REFERENCES users(id)
+          ON DELETE RESTRICT
+
+      );
+
+
+      /* =====================================
+         ۴. اطلاعات تماس طرف‌حساب‌ها
+      ===================================== */
+
+      CREATE TABLE IF NOT EXISTS party_contacts (
+
+        id TEXT PRIMARY KEY,
+
+        party_id TEXT NOT NULL,
+
+        contact_type TEXT NOT NULL
+          CHECK (
+
+            contact_type IN (
+              'phone',
+              'email',
+              'address',
+              'other'
+            )
+
+          ),
+
+        /* مقدار اصلی اطلاعات تماس */
+        contact_value TEXT NOT NULL
+          CHECK (length(trim(contact_value)) > 0),
+
+        /* مقدار استانداردشده برای مقایسه */
+        normalized_value TEXT NOT NULL
+          CHECK (length(trim(normalized_value)) > 0),
+
+        label TEXT,
+
+        is_primary INTEGER NOT NULL DEFAULT 0
+          CHECK (is_primary IN (0, 1)),
+
+        is_active INTEGER NOT NULL DEFAULT 1
+          CHECK (is_active IN (0, 1)),
+
+        created_at TEXT NOT NULL,
+
+        created_by_user_id TEXT,
+
+        deactivated_at TEXT,
+
+        deactivated_by_user_id TEXT,
+
+        /* اطلاعات تماس غیرفعال نمی‌تواند اصلی باشد */
+        CHECK (
+          is_active = 1
+          OR is_primary = 0
+        ),
+
+        CHECK (
+
+          (
+            is_active = 1
+
+            AND deactivated_at IS NULL
+            AND deactivated_by_user_id IS NULL
+          )
+
+          OR
+
+          (
+            is_active = 0
+
+            AND deactivated_at IS NOT NULL
+            AND deactivated_by_user_id IS NOT NULL
+          )
+
+        ),
+
+        FOREIGN KEY (party_id)
+          REFERENCES parties(id)
+          ON DELETE RESTRICT,
+
+        FOREIGN KEY (created_by_user_id)
+          REFERENCES users(id)
+          ON DELETE RESTRICT,
+
+        FOREIGN KEY (deactivated_by_user_id)
+          REFERENCES users(id)
+          ON DELETE RESTRICT
+
+      );
+
+
+      /* =====================================
+         ۵. تاریخچه تصمیم‌های شناسایی هویت
+      ===================================== */
+
+      CREATE TABLE IF NOT EXISTS party_identity_decisions (
+
+        id TEXT PRIMARY KEY,
+
+        /* نامی که کاربر وارد کرده است */
+        input_name_snapshot TEXT NOT NULL,
+
+        normalized_input_name TEXT NOT NULL,
+
+        /* اطلاعات تماس ورودی، در صورت وجود */
+        input_contact_type TEXT,
+
+        input_contact_value_snapshot TEXT,
+
+        normalized_input_contact TEXT,
+
+        /* شناسه نامزدهای مشابه در قالب JSON */
+        candidate_party_ids_json TEXT NOT NULL DEFAULT '[]',
+
+        /*
+          نتیجه تصمیم کاربر:
+          matched_existing
+          created_new
+          linked_contact
+          kept_separate
+          contact_conflict_resolved
+          manual_selection
+        */
+        decision_type TEXT NOT NULL
+          CHECK (
+
+            decision_type IN (
+              'matched_existing',
+              'created_new',
+              'linked_contact',
+              'kept_separate',
+              'contact_conflict_resolved',
+              'manual_selection'
+            )
+
+          ),
+
+        /* طرف‌حساب نهایی انتخاب یا ایجادشده */
+        result_party_id TEXT,
+
+        notes TEXT,
+
+        created_at TEXT NOT NULL,
+
+        created_by_user_id TEXT NOT NULL,
+
+        CHECK (
+
+          (
+            input_contact_type IS NULL
+            AND input_contact_value_snapshot IS NULL
+            AND normalized_input_contact IS NULL
+          )
+
+          OR
+
+          (
+            input_contact_type IS NOT NULL
+            AND input_contact_type IN (
+              'phone',
+              'email',
+              'address',
+              'other'
+            )
+            AND input_contact_value_snapshot IS NOT NULL
+            AND normalized_input_contact IS NOT NULL
+          )
+
+        ),
+
+        FOREIGN KEY (result_party_id)
+          REFERENCES parties(id)
+          ON DELETE RESTRICT,
+
+        FOREIGN KEY (created_by_user_id)
+          REFERENCES users(id)
+          ON DELETE RESTRICT
+
+      );
+
+
+      /* =====================================
+         ۶. شمارنده کد طرف‌حساب‌ها
+      ===================================== */
+
+      CREATE TABLE IF NOT EXISTS party_counters (
+
+        sequence_key TEXT PRIMARY KEY,
+
+        last_value INTEGER NOT NULL DEFAULT 0
+          CHECK (last_value >= 0),
+
+        updated_at TEXT NOT NULL
+
+      );
+
+
+      /* =====================================
+         ۷. اتصال اسناد موجود به طرف‌حساب
+      ===================================== */
+
+      /*
+        party_id اختیاری است تا اطلاعات تاریخی موجود
+        دست‌نخورده باقی بمانند.
+
+        فیلدهای source_party_type و source_party_name
+        حذف یا بازنویسی نمی‌شوند.
+      */
+
+      ALTER TABLE inventory_documents
+
+      ADD COLUMN party_id TEXT
+
+      REFERENCES parties(id)
+
+      ON DELETE RESTRICT;
+
+
+      /* =====================================
+         ۸. شاخص‌های بهینه‌سازی
+      ===================================== */
+
+      CREATE INDEX IF NOT EXISTS
+      idx_parties_normalized_name
+
+      ON parties (
+        normalized_name,
+        is_active
+      );
+
+
+      CREATE INDEX IF NOT EXISTS
+      idx_parties_active
+
+      ON parties(is_active);
+
+
+      CREATE UNIQUE INDEX IF NOT EXISTS
+      ux_parties_system_code
+
+      ON parties(system_code)
+
+      WHERE system_code IS NOT NULL;
+
+
+      CREATE UNIQUE INDEX IF NOT EXISTS
+      ux_party_role_assignments_active
+
+      ON party_role_assignments(
+        party_id,
+        role_code
+      )
+
+      WHERE is_active = 1;
+
+
+      CREATE INDEX IF NOT EXISTS
+      idx_party_role_assignments_party
+
+      ON party_role_assignments(
+        party_id,
+        is_active
+      );
+
+
+      CREATE INDEX IF NOT EXISTS
+      idx_party_contacts_search
+
+      ON party_contacts(
+        contact_type,
+        normalized_value,
+        is_active
+      );
+
+
+      /* جلوگیری از ثبت تکراری اطلاعات تماس فعال */
+      CREATE UNIQUE INDEX IF NOT EXISTS
+      ux_party_contacts_active_duplicate
+
+      ON party_contacts(
+        party_id,
+        contact_type,
+        normalized_value
+      )
+
+      WHERE is_active = 1;
+
+
+      /* هر طرف‌حساب برای هر نوع تماس یک مورد اصلی دارد */
+      CREATE UNIQUE INDEX IF NOT EXISTS
+      ux_party_contacts_one_primary
+
+      ON party_contacts(
+        party_id,
+        contact_type
+      )
+
+      WHERE is_active = 1
+        AND is_primary = 1;
+
+
+      CREATE INDEX IF NOT EXISTS
+      idx_party_identity_decisions_created
+
+      ON party_identity_decisions(
+        created_at DESC
+      );
+
+
+      CREATE INDEX IF NOT EXISTS
+      idx_party_identity_decisions_result
+
+      ON party_identity_decisions(
+        result_party_id
+      );
+
+
+      CREATE INDEX IF NOT EXISTS
+      idx_inventory_documents_party_date
+
+      ON inventory_documents(
+        party_id,
+        document_date DESC
+      );
+
+
+      /* =====================================
+         ۹. حفاظت از هویت طرف‌حساب
+      ===================================== */
+
+      /* طرف‌حساب فیزیکی حذف نمی‌شود */
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_delete
+
+      BEFORE DELETE ON parties
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Parties cannot be deleted; deactivate them instead.'
+        );
+
+      END;
+
+
+      /* شناسه و کد و نوع هویت تغییر نمی‌کنند */
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_identity_change
+
+      BEFORE UPDATE OF
+        id,
+        party_code,
+        party_type,
+        system_code,
+        created_at,
+        created_by_user_id
+
+      ON parties
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Party identity fields are immutable.'
+        );
+
+      END;
+
+
+      /* طرف‌حساب سیستمی مشتری عمومی غیرفعال نمی‌شود */
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_system_party_deactivation
+
+      BEFORE UPDATE OF is_active ON parties
+
+      WHEN OLD.party_type = 'system'
+        AND NEW.is_active = 0
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'System parties cannot be deactivated.'
+        );
+
+      END;
+
+
+      /* =====================================
+         ۱۰. حفاظت از نقش‌ها
+      ===================================== */
+
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_role_delete
+
+      BEFORE DELETE ON party_roles
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Party role definitions cannot be deleted.'
+        );
+
+      END;
+
+
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_role_code_change
+
+      BEFORE UPDATE OF role_code ON party_roles
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Party role codes are immutable.'
+        );
+
+      END;
+
+
+      /* نقش فقط به طرف‌حساب فعال و نقش فعال متصل می‌شود */
+      CREATE TRIGGER IF NOT EXISTS
+      validate_party_role_assignment_insert
+
+      BEFORE INSERT ON party_role_assignments
+
+      BEGIN
+
+        SELECT CASE
+
+          WHEN NOT EXISTS (
+
+            SELECT 1
+
+            FROM parties
+
+            WHERE id = NEW.party_id
+              AND is_active = 1
+
+          )
+
+          THEN RAISE(
+            ABORT,
+            'An active party is required for role assignment.'
+          )
+
+        END;
+
+
+        SELECT CASE
+
+          WHEN NOT EXISTS (
+
+            SELECT 1
+
+            FROM party_roles
+
+            WHERE role_code = NEW.role_code
+              AND is_active = 1
+
+          )
+
+          THEN RAISE(
+            ABORT,
+            'An active party role is required.'
+          )
+
+        END;
+
+
+        /* طرف‌حساب سیستمی فقط نقش مشتری دارد */
+        SELECT CASE
+
+          WHEN EXISTS (
+
+            SELECT 1
+
+            FROM parties
+
+            WHERE id = NEW.party_id
+              AND party_type = 'system'
+
+          )
+
+          AND NEW.role_code <> 'customer'
+
+          THEN RAISE(
+            ABORT,
+            'System parties can only have the customer role.'
+          )
+
+        END;
+
+      END;
+
+
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_role_assignment_identity_change
+
+      BEFORE UPDATE OF
+        party_id,
+        role_code,
+        created_at,
+        created_by_user_id
+
+      ON party_role_assignments
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Party role assignment identity is immutable.'
+        );
+
+      END;
+
+
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_role_assignment_delete
+
+      BEFORE DELETE ON party_role_assignments
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Party role assignments cannot be deleted.'
+        );
+
+      END;
+
+
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_role_assignment_reactivation
+
+      BEFORE UPDATE OF is_active
+      ON party_role_assignments
+
+      WHEN OLD.is_active = 0
+        AND NEW.is_active = 1
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'A historical role assignment cannot be reactivated.'
+        );
+
+      END;
+
+
+      /* =====================================
+         ۱۱. حفاظت از اطلاعات تماس
+      ===================================== */
+
+      CREATE TRIGGER IF NOT EXISTS
+      validate_party_contact_insert
+
+      BEFORE INSERT ON party_contacts
+
+      WHEN NOT EXISTS (
+
+        SELECT 1
+
+        FROM parties
+
+        WHERE id = NEW.party_id
+          AND is_active = 1
+          AND party_type <> 'system'
+
+      )
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Contact information requires an active person or company.'
+        );
+
+      END;
+
+
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_contact_identity_change
+
+      BEFORE UPDATE OF
+        id,
+        party_id,
+        contact_type,
+        contact_value,
+        normalized_value,
+        created_at,
+        created_by_user_id
+
+      ON party_contacts
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Party contact identity is immutable.'
+        );
+
+      END;
+
+
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_contact_delete
+
+      BEFORE DELETE ON party_contacts
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Party contacts cannot be deleted; deactivate them instead.'
+        );
+
+      END;
+
+
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_contact_reactivation
+
+      BEFORE UPDATE OF is_active ON party_contacts
+
+      WHEN OLD.is_active = 0
+        AND NEW.is_active = 1
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'An inactive contact cannot be reactivated; create a new contact instead.'
+        );
+
+      END;
+
+
+      /* =====================================
+         ۱۲. حفاظت از تاریخچه تصمیم هویتی
+      ===================================== */
+
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_identity_decision_update
+
+      BEFORE UPDATE ON party_identity_decisions
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Party identity decisions are immutable.'
+        );
+
+      END;
+
+
+      CREATE TRIGGER IF NOT EXISTS
+      prevent_party_identity_decision_delete
+
+      BEFORE DELETE ON party_identity_decisions
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'Party identity decisions cannot be deleted.'
+        );
+
+      END;
+
+
+      /* =====================================
+         ۱۳. کنترل اتصال سند به طرف‌حساب فعال
+      ===================================== */
+
+      CREATE TRIGGER IF NOT EXISTS
+      validate_inventory_document_party_insert
+
+      BEFORE INSERT ON inventory_documents
+
+      WHEN NEW.party_id IS NOT NULL
+
+        AND NOT EXISTS (
+
+          SELECT 1
+
+          FROM parties
+
+          WHERE id = NEW.party_id
+            AND is_active = 1
+
+        )
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'An active party is required for a new inventory document.'
+        );
+
+      END;
+
+
+      CREATE TRIGGER IF NOT EXISTS
+      validate_inventory_document_party_update
+
+      BEFORE UPDATE OF party_id ON inventory_documents
+
+      WHEN NEW.party_id IS NOT NULL
+
+        AND NOT EXISTS (
+
+          SELECT 1
+
+          FROM parties
+
+          WHERE id = NEW.party_id
+            AND is_active = 1
+
+        )
+
+      BEGIN
+
+        SELECT RAISE(
+          ABORT,
+          'An active party is required when assigning a party to a document.'
+        );
+
+      END;
+
+    `);
+
+
+    /* =====================================
+       ۱۴. ثبت نقش‌های پیش‌فرض
+    ===================================== */
+
+    const initialRoles = [
+
+      {
+        code: 'customer',
+        name: 'مشتری',
+      },
+
+      {
+        code: 'supplier',
+        name: 'تأمین‌کننده',
+      },
+
+      {
+        code: 'employee',
+        name: 'کارمند',
+      },
+
+      {
+        code: 'landlord',
+        name: 'صاحب‌ملک',
+      },
+
+      {
+        code: 'service_provider',
+        name: 'ارائه‌دهنده خدمات',
+      },
+
+      {
+        code: 'other',
+        name: 'سایر',
+      },
+
+    ];
+
+
+    const insertRole = database.prepare(`
+
+      INSERT OR IGNORE INTO party_roles (
+
+        role_code,
+        role_name,
+        is_system_role,
+        is_active,
+        created_at
+
+      )
+
+      VALUES (?, ?, 1, 1, ?)
+
+    `);
+
+
+    for (const role of initialRoles) {
+
+      insertRole.run(
+        role.code,
+        role.name,
+        now
+      );
+
+    }
+
+
+    /* =====================================
+       ۱۵. ایجاد شمارنده طرف‌حساب‌ها
+    ===================================== */
+
+    database.prepare(`
+
+      INSERT OR IGNORE INTO party_counters (
+
+        sequence_key,
+        last_value,
+        updated_at
+
+      )
+
+      VALUES ('party', 0, ?)
+
+    `).run(now);
+
+
+    /* =====================================
+       ۱۶. ایجاد طرف‌حساب سیستمی مشتری عمومی
+    ===================================== */
+
+    const publicCustomerId =
+      'system-party-public-customer';
+
+
+    database.prepare(`
+
+      INSERT OR IGNORE INTO parties (
+
+        id,
+        party_code,
+        party_type,
+        name,
+        normalized_name,
+        system_code,
+        is_active,
+        created_at,
+        created_by_user_id
+
+      )
+
+      VALUES (
+
+        ?,
+        'SYS-PUBLIC-CUSTOMER',
+        'system',
+        'مشتری عمومی',
+        'مشتری عمومی',
+        'PUBLIC_CUSTOMER',
+        1,
+        ?,
+        NULL
+
+      )
+
+    `).run(
+      publicCustomerId,
+      now
+    );
+
+
+    /* اتصال نقش مشتری به مشتری عمومی */
+    database.prepare(`
+
+      INSERT OR IGNORE INTO party_role_assignments (
+
+        id,
+        party_id,
+        role_code,
+        is_active,
+        created_at,
+        created_by_user_id
+
+      )
+
+      VALUES (
+
+        'system-public-customer-role',
+        ?,
+        'customer',
+        1,
+        ?,
+        NULL
+
+      )
+
+    `).run(
+      publicCustomerId,
+      now
+    );
+
+
+    /* =====================================
+       ۱۷. ثبت نسخه هشتم
+    ===================================== */
+
+    // نسخه فقط پس از تکمیل تمام عملیات تغییر می‌کند.
+    database.exec('PRAGMA user_version = 8');
+
+    database.exec('COMMIT');
+
+  } catch (error) {
+
+    // در صورت شکست هر بخش، کل مهاجرت لغو می‌شود.
+    try {
+
+      database.exec('ROLLBACK');
+
+    } catch {
+
+      // نادیده‌گرفتن خطای احتمالی بازگشت تراکنش
+
+    }
+
+    throw error;
+
+  }
+
+}
+
 // اتصال به پایگاه داده یا ایجاد آن
 function openDatabase(databasePath) {
 
@@ -3143,6 +4308,7 @@ function openDatabase(databasePath) {
       migrateToVersion5(database);
       migrateToVersion6(database);
       migrateToVersion7(database);
+      migrateToVersion8(database);
     }
 
     // ارتقای پایگاه داده نسخه ۲ به نسخه ۶
@@ -3152,6 +4318,7 @@ function openDatabase(databasePath) {
       migrateToVersion5(database);
       migrateToVersion6(database);
       migrateToVersion7(database);
+      migrateToVersion8(database);
     }
 
     // ارتقای پایگاه داده نسخه ۳ به نسخه ۶
@@ -3160,6 +4327,7 @@ function openDatabase(databasePath) {
       migrateToVersion5(database);
       migrateToVersion6(database);
       migrateToVersion7(database);
+      migrateToVersion8(database);
     }
 
     // ارتقای پایگاه داده نسخه ۴ به نسخه ۶
@@ -3167,17 +4335,25 @@ function openDatabase(databasePath) {
       migrateToVersion5(database);
       migrateToVersion6(database);
       migrateToVersion7(database);
+      migrateToVersion8(database);
     }
 
     // ارتقای پایگاه داده نسخه ۵ به نسخه ۶
     else if (currentVersion === 5) {
       migrateToVersion6(database);
       migrateToVersion7(database);
+      migrateToVersion8(database);
     }
 
     // ارتقای پایگاه داده نسخه ۶ به نسخه ۷
     else if (currentVersion === 6) {
       migrateToVersion7(database);
+      migrateToVersion8(database);
+    }
+
+    // ارتقای پایگاه داده نسخه 7 به نسخه 8
+    else if (currentVersion === 7) {
+      migrateToVersion8(database);
     }
 
     // بررسی سازگاری نسخه نهایی

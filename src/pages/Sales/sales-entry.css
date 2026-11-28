@@ -1,0 +1,798 @@
+.sales-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  min-width: 0;
+
+  --sales-entry-text: #1f2937;
+  --sales-entry-muted: #64748b;
+  --sales-entry-border: #e5e7eb;
+  --sales-entry-primary: #2684c7;
+}
+
+
+/* ================================
+   حذف ظاهر پیش‌فرض Fieldset
+================================ */
+
+.sales-entry__fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+
+  width: 100%;
+  min-width: 0;
+
+  margin: 0;
+  padding: 0;
+
+  border: 0;
+}
+
+
+/* ================================
+   بخش‌های اصلی فرم
+================================ */
+
+.sales-entry__section {
+  min-width: 0;
+
+  padding: 22px;
+
+  border: 1px solid var(--sales-entry-border);
+  border-radius: 12px;
+
+  background: #fff;
+}
+
+
+.sales-entry__section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+
+  gap: 12px;
+
+  margin-bottom: 22px;
+}
+
+
+.sales-entry__section-header h2 {
+  margin: 0;
+
+  color: var(--sales-entry-text);
+
+  font-size: 16px;
+  font-weight: 700;
+}
+
+
+.sales-entry__section-header p {
+  margin: 6px 0 0;
+
+  color: var(--sales-entry-muted);
+
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+
+/* ================================
+   اطلاعات عمومی فاکتور
+================================ */
+
+.sales-entry__form-grid {
+  display: grid;
+
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
+
+  gap: 18px;
+}
+
+
+.sales-entry__field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  min-width: 0;
+}
+
+
+.sales-entry__field>span,
+.sales-entry__field>.ui-field__label {
+  color: var(--sales-entry-text);
+
+  font-size: 13px;
+  font-weight: 600;
+}
+
+
+.sales-entry__field input,
+.sales-entry__field textarea {
+  width: 100%;
+  min-width: 0;
+
+  box-sizing: border-box;
+
+  padding: 11px 12px;
+
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+
+  background: #fff;
+  color: var(--sales-entry-text);
+
+  font: inherit;
+  font-size: 13px;
+
+  outline: none;
+
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+
+.sales-entry__field input:focus,
+.sales-entry__field textarea:focus {
+  border-color: var(--sales-entry-primary);
+
+  box-shadow:
+    0 0 0 3px rgba(38, 132, 199, 0.1);
+}
+
+
+.sales-entry__field textarea {
+  resize: vertical;
+  min-height: 85px;
+}
+
+
+/* ================================
+   انتخاب تاریخ
+================================ */
+
+.sales-entry__date-picker {
+  width: 100%;
+  min-width: 0;
+}
+
+
+.sales-entry__date-container {
+  display: block;
+  width: 100%;
+}
+
+
+.sales-entry__date-input {
+  width: 100%;
+  height: 42px;
+
+  box-sizing: border-box;
+
+  padding: 0 12px;
+
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+
+  background: #fff;
+  color: var(--sales-entry-text);
+
+  font-family: inherit;
+  font-size: 13px;
+
+  direction: rtl;
+  text-align: right;
+
+  cursor: pointer;
+  outline: none;
+}
+
+
+.sales-entry__date-input:focus {
+  border-color: var(--sales-entry-primary);
+
+  box-shadow:
+    0 0 0 3px rgba(38, 132, 199, 0.1);
+}
+
+
+.sales-entry__date-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  gap: 10px;
+
+  width: 100%;
+  box-sizing: border-box;
+
+  padding: 10px 9px;
+
+  border-top: 1px solid var(--sales-entry-border);
+
+  direction: rtl;
+}
+
+
+.sales-entry__date-actions>.ui-button {
+  flex: 1;
+  min-width: 0;
+}
+
+
+/* ================================
+   عملیات سربرگ اقلام
+================================ */
+
+.sales-entry__section-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+
+  gap: 10px;
+}
+
+
+.sales-entry__item-count {
+  padding: 6px 11px;
+
+  border-radius: 7px;
+
+  background: #f1f5f9;
+  color: #475569;
+
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+
+/* ================================
+   جدول اقلام فروش
+================================ */
+
+.sales-entry__table-scroll {
+  width: 100%;
+  min-width: 0;
+
+  overflow-x: auto;
+}
+
+
+.sales-entry__items-table {
+  width: 100%;
+  min-width: 1180px;
+
+  table-layout: fixed;
+
+  border-collapse: separate;
+  border-spacing: 0;
+
+  font-size: 12px;
+}
+
+
+.sales-entry__items-table th {
+  padding: 13px 9px;
+
+  background: #f8fafc;
+  color: #64748b;
+
+  font-size: 11px;
+  font-weight: 600;
+
+  text-align: right;
+
+  border-top: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+
+.sales-entry__items-table th:first-child {
+  width: 5%;
+
+  border-right: 1px solid #e5e7eb;
+  border-radius: 0 8px 0 0;
+}
+
+
+.sales-entry__items-table th:nth-child(2) {
+  width: 23%;
+}
+
+
+.sales-entry__items-table th:nth-child(3) {
+  width: 12%;
+}
+
+
+.sales-entry__items-table th:nth-child(4) {
+  width: 13%;
+}
+
+
+.sales-entry__items-table th:nth-child(5) {
+  width: 13%;
+}
+
+
+.sales-entry__items-table th:nth-child(6) {
+  width: 11%;
+}
+
+
+.sales-entry__items-table th:nth-child(7) {
+  width: 14%;
+}
+
+
+.sales-entry__items-table th:last-child {
+  width: 8%;
+
+  border-left: 1px solid #e5e7eb;
+  border-radius: 8px 0 0 0;
+}
+
+
+.sales-entry__items-table td {
+  position: relative;
+
+  padding: 13px 8px;
+
+  border-bottom: 1px solid #eef0f3;
+
+  vertical-align: top;
+
+  color: #374151;
+}
+
+
+.sales-entry__items-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+
+.sales-entry__items-table tbody tr:hover {
+  background: #fcfdff;
+}
+
+
+.sales-entry__items-table td select,
+.sales-entry__number-input {
+  width: 100%;
+  min-width: 0;
+
+  box-sizing: border-box;
+
+  padding: 9px 7px;
+
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+
+  background: #fff;
+  color: #374151;
+
+  font: inherit;
+  font-size: 12px;
+
+  outline: none;
+}
+
+
+.sales-entry__items-table td select:focus,
+.sales-entry__number-input:focus {
+  border-color: var(--sales-entry-primary);
+
+  box-shadow:
+    0 0 0 3px rgba(38, 132, 199, 0.1);
+}
+
+
+.sales-entry__items-table td select:disabled,
+.sales-entry__number-input:disabled {
+  background: #f8fafc;
+  color: #94a3b8;
+
+  cursor: not-allowed;
+}
+
+
+/* ================================
+   انتخاب‌گر کالا
+================================ */
+
+.sales-entry__product-picker {
+  position: relative;
+
+  width: 100%;
+  min-width: 0;
+
+  z-index: 1;
+}
+
+
+.sales-entry__product-picker:focus-within {
+  z-index: 30;
+}
+
+
+.sales-entry__product-picker>input {
+  width: 100%;
+  min-width: 0;
+
+  box-sizing: border-box;
+
+  padding: 9px 10px;
+
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+
+  background: #fff;
+  color: #1f2937;
+
+  font: inherit;
+  font-size: 12px;
+
+  outline: none;
+}
+
+
+.sales-entry__product-picker>input:focus {
+  border-color: var(--sales-entry-primary);
+
+  box-shadow:
+    0 0 0 3px rgba(38, 132, 199, 0.1);
+}
+
+
+.sales-entry__product-picker>input:disabled {
+  background: #f8fafc;
+  cursor: not-allowed;
+}
+
+
+.sales-entry__product-options {
+  position: absolute;
+
+  top: calc(100% + 5px);
+  right: 0;
+  left: 0;
+
+  z-index: 50;
+
+  max-height: 260px;
+  overflow-y: auto;
+
+  padding: 5px;
+
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+
+  background: #fff;
+
+  box-shadow:
+    0 8px 24px rgba(15, 23, 42, 0.13);
+}
+
+
+.sales-entry__product-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+
+  gap: 6px;
+
+  width: 100%;
+
+  padding: 10px;
+
+  border: 0;
+  border-radius: 6px;
+
+  background: transparent;
+  color: #1f2937;
+
+  text-align: right;
+  font: inherit;
+
+  cursor: pointer;
+}
+
+
+.sales-entry__product-option:hover:not(:disabled) {
+  background: #f1f7fc;
+}
+
+
+.sales-entry__product-option:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+
+.sales-entry__product-info {
+  display: flex;
+  flex-direction: column;
+
+  gap: 4px;
+}
+
+
+.sales-entry__product-info strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+
+.sales-entry__product-info small,
+.sales-entry__product-stock {
+  color: #64748b;
+  font-size: 10px;
+}
+
+
+.sales-entry__product-no-result {
+  padding: 15px 10px;
+
+  color: #64748b;
+
+  font-size: 12px;
+  text-align: center;
+}
+
+
+.sales-entry__product-hint,
+.sales-entry__unit-hint,
+.sales-entry__stock-hint {
+  display: block;
+
+  margin-top: 6px;
+
+  color: #64748b;
+
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+
+.sales-entry__stock-error {
+  display: block;
+
+  margin-top: 6px;
+
+  color: #dc2626;
+
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+
+/* ================================
+   مبلغ و دکمه حذف ردیف
+================================ */
+
+.sales-entry__line-amount {
+  display: inline-block;
+
+  padding-top: 9px;
+
+  color: #1f2937;
+
+  font-size: 12px;
+  font-weight: 700;
+
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+
+.sales-entry__remove-button {
+  min-width: 32px;
+}
+
+
+/* ================================
+   افزودن ردیف و خلاصه فاکتور
+================================ */
+
+.sales-entry__add-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+
+  gap: 12px;
+
+  margin-top: 16px;
+  padding-top: 15px;
+
+  border-top: 1px solid #eef0f3;
+}
+
+
+.sales-entry__add-footer p {
+  color: var(--sales-entry-muted);
+  font-size: 11px;
+}
+
+
+.sales-entry__summary {
+  display: grid;
+
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
+
+  gap: 16px;
+}
+
+
+.sales-entry__summary-item {
+  display: flex;
+  flex-direction: column;
+
+  gap: 10px;
+
+  min-width: 0;
+
+  padding: 16px;
+
+  border-radius: 9px;
+
+  background: #f8fafc;
+}
+
+
+.sales-entry__summary-item span {
+  color: var(--sales-entry-muted);
+
+  font-size: 12px;
+}
+
+
+.sales-entry__summary-item strong {
+  color: var(--sales-entry-text);
+
+  font-size: 20px;
+
+  font-variant-numeric: tabular-nums;
+}
+
+
+.sales-entry__summary-note {
+  margin: 13px 0 0;
+
+  color: #a16207;
+
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+
+/* ================================
+   عملیات فاکتور
+================================ */
+
+.sales-entry__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+
+  gap: 10px;
+}
+
+
+.sales-entry__permission-warning {
+  flex: 1 1 300px;
+}
+
+
+/* ================================
+   پیام بارگذاری و خطا
+================================ */
+
+.sales-entry__state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+
+  gap: 15px;
+
+  min-height: 220px;
+
+  padding: 24px;
+
+  border: 1px solid var(--sales-entry-border);
+  border-radius: 12px;
+
+  background: #fff;
+
+  color: var(--sales-entry-muted);
+
+  font-size: 13px;
+  text-align: center;
+}
+
+
+/* اعلان شناور پایین سمت چپ */
+.sales-entry__toast {
+  position: fixed;
+
+  left: 20px;
+  bottom: 20px;
+
+  z-index: 1200;
+
+  width: min(420px, calc(100vw - 40px));
+
+  box-shadow:
+    0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+
+/* ================================
+   واکنش‌گرایی
+================================ */
+
+@media (max-width: 900px) {
+
+  .sales-entry__form-grid {
+    grid-template-columns: 1fr;
+  }
+
+}
+
+
+@media (max-width: 650px) {
+
+  .sales-entry__section {
+    padding: 15px;
+  }
+
+
+  .sales-entry__section-header {
+    align-items: flex-start;
+  }
+
+
+  .sales-entry__section-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+
+  .sales-entry__summary {
+    grid-template-columns: 1fr;
+  }
+
+
+  .sales-entry__add-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+
+  .sales-entry__actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+
+  .sales-entry__actions>.ui-button {
+    width: 100%;
+  }
+
+
+  .sales-entry__toast {
+    left: 12px;
+    bottom: 12px;
+
+    width: calc(100vw - 24px);
+  }
+
+}
