@@ -1,5 +1,10 @@
 
-import { useEffect, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
@@ -119,37 +124,169 @@ function PartyList({ currentUser }) {
   const [search, setSearch] = useState('');
 
 
-  // فیلتر وضعیت
+  // فیلتر وضعیت پرونده
   const [statusFilter, setStatusFilter] = useState('active');
 
 
-  // صفحه فعلی
-  const [currentPage, setCurrentPage] = useState(1);
+  // فیلتر نقش طرف‌حساب
+  const [roleFilter, setRoleFilter] = useState('all');
 
 
-  // وضعیت دریافت اطلاعات
+  // نقش‌های فعال دریافتی از دیتابیس
+  const [roleOptions, setRoleOptions] = useState([]);
+
+  const [isLoadingRoles, setIsLoadingRoles] = useState(true);
+
+  const [roleOptionsError, setRoleOptionsError] = useState('');
+
+  const [rolesReloadToken, setRolesReloadToken] = useState(0);
+
+  // وضعیت دریافت صفحه نخست
   const [isLoading, setIsLoading] = useState(true);
 
+
+  // وضعیت دریافت موارد بعدی
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+
+
+  // خطای دریافت صفحه نخست
   const [loadError, setLoadError] = useState('');
 
+
+  // خطای دریافت موارد بعدی
+  const [loadMoreError, setLoadMoreError] = useState('');
+
+
+  // شناسه اجرای دوباره دریافت اطلاعات
   const [reloadToken, setReloadToken] = useState(0);
 
 
-  // دریافت اطلاعات واقعی طرف‌حساب‌ها از SQLite
+  // شناسه نسخه درخواست‌ها برای جلوگیری از اعمال پاسخ قدیمی
+  const requestVersionRef = useRef(0);
+
+
+  // جلوگیری از ارسال هم‌زمان چند درخواست بارگذاری بعدی
+  const loadingMoreRef = useRef(false);
+
+
+  // محل قرارگیری نشانگر اسکرول پیوسته
+  const loadMoreSentinelRef = useRef(null);
+
+  // دریافت فهرست نقش‌های فعال از دیتابیس
   useEffect(() => {
 
     let isCurrent = true;
 
 
-    async function loadParties() {
+    async function loadRoleOptions() {
 
-      setIsLoading(true);
-      setLoadError('');
+      setIsLoadingRoles(true);
+
+      setRoleOptionsError('');
 
 
       try {
 
-        // دریافت API تعریف‌شده در Preload
+        const listRoles =
+          window.hesabyar?.parties?.listRoles;
+
+
+        if (typeof listRoles !== 'function') {
+
+          throw new Error(
+            'ارتباط با سرویس دریافت نقش‌های طرف‌حساب برقرار نیست.'
+          );
+
+        }
+
+
+        const result = await listRoles();
+
+
+        if (
+          !Array.isArray(result) ||
+          !result.every(
+            (role) =>
+              typeof role?.code === 'string' &&
+              typeof role?.name === 'string'
+          )
+        ) {
+
+          throw new Error(
+            'فهرست نقش‌های دریافتی معتبر نیست.'
+          );
+
+        }
+
+
+        if (isCurrent) {
+          setRoleOptions(result);
+        }
+
+      } catch (error) {
+
+        if (isCurrent) {
+
+          setRoleOptionsError(
+            error?.message ||
+            'دریافت فهرست نقش‌ها ناموفق بود.'
+          );
+
+        }
+
+      } finally {
+
+        if (isCurrent) {
+          setIsLoadingRoles(false);
+        }
+
+      }
+
+    }
+
+
+    void loadRoleOptions();
+
+
+    return () => {
+      isCurrent = false;
+    };
+
+  }, [rolesReloadToken]);
+
+  // دریافت صفحه نخست طرف‌حساب‌ها از SQLite
+  useEffect(() => {
+
+    let isCurrent = true;
+
+
+    // ایجاد شناسه جدید برای درخواست جاری
+    const requestVersion =
+      requestVersionRef.current + 1;
+
+    requestVersionRef.current = requestVersion;
+
+
+    // پاک‌سازی وضعیت بارگذاری قبلی
+    loadingMoreRef.current = false;
+
+    setParties([]);
+
+    setTotalCount(0);
+
+    setIsLoading(true);
+
+    setIsLoadingMore(false);
+
+    setLoadError('');
+
+    setLoadMoreError('');
+
+
+    async function loadParties() {
+
+      try {
+
         const listParties =
           window.hesabyar?.parties?.list;
 
@@ -163,22 +300,30 @@ function PartyList({ currentUser }) {
         }
 
 
-        // دریافت صفحه موردنظر از Main Process
+        // دریافت ۲۰ رکورد نخست با فیلترهای فعال
         const result = await listParties({
 
           search,
 
           status: statusFilter,
 
-          // limit: PAGE_SIZE,
+          roleCode:
+            roleFilter === 'all'
+              ? null
+              : roleFilter,
 
-          offset: (currentPage - 1) * PAGE_SIZE,
+          limit: PAGE_SIZE,
+
+          offset: 0,
 
         });
 
 
-        // جلوگیری از پردازش پاسخ درخواست قدیمی
-        if (!isCurrent) {
+        // جلوگیری از اعمال پاسخ درخواست قدیمی
+        if (
+          !isCurrent ||
+          requestVersion !== requestVersionRef.current
+        ) {
           return;
         }
 
@@ -198,14 +343,16 @@ function PartyList({ currentUser }) {
         }
 
 
-        // ثبت اطلاعات واقعی در State
         setParties(result.parties);
 
         setTotalCount(result.totalCount);
 
       } catch (error) {
 
-        if (isCurrent) {
+        if (
+          isCurrent &&
+          requestVersion === requestVersionRef.current
+        ) {
 
           setParties([]);
 
@@ -220,7 +367,10 @@ function PartyList({ currentUser }) {
 
       } finally {
 
-        if (isCurrent) {
+        if (
+          isCurrent &&
+          requestVersion === requestVersionRef.current
+        ) {
           setIsLoading(false);
         }
 
@@ -232,25 +382,251 @@ function PartyList({ currentUser }) {
     void loadParties();
 
 
-    // جلوگیری از تغییر State پس از خروج صفحه
     return () => {
+
       isCurrent = false;
+
+
+      // بی‌اعتبار کردن درخواست‌های قبلی
+      if (requestVersionRef.current === requestVersion) {
+        requestVersionRef.current += 1;
+      }
+
     };
 
   }, [
     search,
     statusFilter,
-    currentPage,
+    roleFilter,
     reloadToken,
   ]);
 
+  // آیا هنوز طرف‌حساب دریافت‌نشده وجود دارد؟
+  const hasMore = parties.length < totalCount;
+
+
+  // دریافت موارد بعدی هنگام نزدیک‌شدن کاربر به انتهای فهرست
+  const handleLoadMore = useCallback(async () => {
+
+    if (
+      isLoading ||
+      isLoadingMore ||
+      loadingMoreRef.current ||
+      !hasMore ||
+      loadError
+    ) {
+      return;
+    }
+
+
+    const listParties =
+      window.hesabyar?.parties?.list;
+
+
+    if (typeof listParties !== 'function') {
+
+      setLoadMoreError(
+        'ارتباط با سرویس فهرست طرف‌حساب‌ها برقرار نیست.'
+      );
+
+      return;
+
+    }
+
+
+    // نگهداری وضعیت درخواست فعلی
+    const requestVersion = requestVersionRef.current;
+
+
+    // تعداد رکوردهای دریافت‌شده، محل شروع درخواست بعدی است.
+    const offset = parties.length;
+
+
+    loadingMoreRef.current = true;
+
+    setIsLoadingMore(true);
+
+    setLoadMoreError('');
+
+
+    try {
+
+      const result = await listParties({
+
+        search,
+
+        status: statusFilter,
+
+        roleCode:
+          roleFilter === 'all'
+            ? null
+            : roleFilter,
+
+        limit: PAGE_SIZE,
+
+        offset,
+
+      });
+
+
+      // پاسخ فیلتر یا درخواست قبلی نباید وارد فهرست جدید شود.
+      if (requestVersion !== requestVersionRef.current) {
+        return;
+      }
+
+
+      if (
+        !result ||
+        !Array.isArray(result.parties) ||
+        !Number.isSafeInteger(result.totalCount) ||
+        result.totalCount < 0
+      ) {
+
+        throw new Error(
+          'اطلاعات دریافتی موارد بعدی معتبر نیست.'
+        );
+
+      }
+
+
+      // افزودن رکوردهای جدید به انتهای فهرست
+      setParties((previous) => [
+
+        ...previous,
+
+        ...result.parties,
+
+      ]);
+
+
+      // اگر تعداد دریافتی کمتر از اندازه درخواست باشد،
+      // انتهای فهرست رسیده‌ایم.
+      if (result.parties.length < PAGE_SIZE) {
+
+        setTotalCount(
+          Math.min(
+            result.totalCount,
+            offset + result.parties.length
+          )
+        );
+
+      } else {
+
+        setTotalCount(result.totalCount);
+
+      }
+
+    } catch (error) {
+
+      if (requestVersion === requestVersionRef.current) {
+
+        setLoadMoreError(
+          error?.message ||
+          'دریافت موارد بعدی ناموفق بود.'
+        );
+
+      }
+
+    } finally {
+
+      if (requestVersion === requestVersionRef.current) {
+
+        loadingMoreRef.current = false;
+
+        setIsLoadingMore(false);
+
+      }
+
+    }
+
+  }, [
+    hasMore,
+    isLoading,
+    isLoadingMore,
+    loadError,
+    parties.length,
+    search,
+    statusFilter,
+    roleFilter,
+  ]);
+
+  // تشخیص نزدیک‌شدن کاربر به انتهای فهرست
+  useEffect(() => {
+
+    const sentinel = loadMoreSentinelRef.current;
+
+
+    if (
+      !sentinel ||
+      !hasMore ||
+      isLoading ||
+      isLoadingMore ||
+      loadError ||
+      loadMoreError
+    ) {
+      return undefined;
+    }
+
+
+    if (typeof IntersectionObserver === 'undefined') {
+      return undefined;
+    }
+
+
+    // اسکرول اصلی حساب‌یار داخل این محفظه انجام می‌شود.
+    const scrollRoot = sentinel.closest(
+      '.app-layout__main'
+    );
+
+
+    const observer = new IntersectionObserver(
+
+      (entries) => {
+
+        const shouldLoadMore = entries.some(
+          (entry) => entry.isIntersecting
+        );
+
+
+        if (shouldLoadMore) {
+          void handleLoadMore();
+        }
+
+      },
+
+      {
+        root: scrollRoot,
+
+        // ۳۲۰ پیکسل پیش از رسیدن به انتها، درخواست بعدی آغاز می‌شود.
+        rootMargin: '0px 0px 320px 0px',
+
+        threshold: 0,
+
+      }
+
+    );
+
+
+    observer.observe(sentinel);
+
+
+    return () => {
+      observer.disconnect();
+    };
+
+  }, [
+    handleLoadMore,
+    hasMore,
+    isLoading,
+    isLoadingMore,
+    loadError,
+    loadMoreError,
+  ]);
 
   // اجرای جست‌وجو
   function handleSearchSubmit(event) {
 
     event.preventDefault();
-
-    setCurrentPage(1);
 
     setSearch(searchInput.trim());
 
@@ -261,8 +637,6 @@ function PartyList({ currentUser }) {
   function handleStatusChange(nextStatus) {
 
     setStatusFilter(nextStatus);
-
-    setCurrentPage(1);
 
   }
 
@@ -276,7 +650,7 @@ function PartyList({ currentUser }) {
 
     setStatusFilter('active');
 
-    setCurrentPage(1);
+    setRoleFilter('all');
 
   }
 
@@ -317,7 +691,7 @@ function PartyList({ currentUser }) {
     setSearchInput('');
     setSearch('');
     setStatusFilter('active');
-    setCurrentPage(1);
+    setRoleFilter('all');
 
     // دریافت دوباره اطلاعات از دیتابیس
     setReloadToken((previous) => previous + 1);
@@ -390,7 +764,79 @@ function PartyList({ currentUser }) {
 
         </FormField>
 
+        {/* فیلتر نقش طرف‌حساب */}
+        <FormField
 
+          label="نقش طرف‌حساب"
+
+          className="party-list-role"
+
+          size="small"
+
+        >
+
+          <KeyboardSelect
+
+            options={[
+              {
+                value: 'all',
+                label: 'همه نقش‌ها',
+              },
+
+              ...roleOptions.map((role) => ({
+                value: role.code,
+                label: role.name,
+              })),
+
+            ]}
+
+            value={roleFilter}
+
+            onChange={setRoleFilter}
+
+            ariaLabel="فیلتر نقش طرف‌حساب‌ها"
+
+            disabled={
+              isLoadingRoles ||
+              Boolean(roleOptionsError)
+            }
+
+          />
+
+        </FormField>
+
+
+        {/* خطای دریافت نقش‌ها */}
+        {roleOptionsError && (
+
+          <div className="party-list-role-error">
+
+            <span role="alert">
+              {roleOptionsError}
+            </span>
+
+            <Button
+
+              type="button"
+
+              variant="secondary"
+
+              size="small"
+
+              onClick={() =>
+                setRolesReloadToken(
+                  (previous) => previous + 1
+                )
+              }
+
+            >
+              دریافت دوباره نقش‌ها
+
+            </Button>
+
+          </div>
+
+        )}
         <Button
           type="button"
           variant="ghost"
@@ -409,7 +855,7 @@ function PartyList({ currentUser }) {
         title="فهرست طرف‌حساب‌ها"
 
         description={
-          `${formatNumber(totalCount)} طرف‌حساب`
+          `نمایش ${formatNumber(parties.length)} از ${formatNumber(totalCount)} طرف‌حساب`
         }
 
         // نمایش عملیات ایجاد فقط برای کاربر دارای مجوز
@@ -530,11 +976,7 @@ function PartyList({ currentUser }) {
                   <tr key={party.id}>
 
                     <td>
-                      {formatNumber(
-                        (currentPage - 1) * PAGE_SIZE +
-                        index +
-                        1
-                      )}
+                      {formatNumber(index + 1)}
                     </td>
 
 
@@ -639,6 +1081,80 @@ function PartyList({ currentUser }) {
         )}
 
       </DataTableShell>
+
+      {/* نشانگر بارگذاری تدریجی */}
+      {!isLoading &&
+        !loadError &&
+        parties.length > 0 &&
+        hasMore && (
+
+          <div
+            ref={loadMoreSentinelRef}
+            className="party-list-infinite-scroll"
+            aria-live="polite"
+          >
+
+            {isLoadingMore ? (
+
+              <span>
+                در حال دریافت طرف‌حساب‌های بعدی...
+              </span>
+
+            ) : loadMoreError ? (
+
+              <div className="party-list-infinite-scroll__error">
+
+                <Alert
+                  variant="danger"
+                  role="alert"
+                >
+                  {loadMoreError}
+                </Alert>
+
+                <Button
+
+                  type="button"
+
+                  variant="secondary"
+
+                  size="small"
+
+                  onClick={() => void handleLoadMore()}
+
+                >
+                  تلاش دوباره
+
+                </Button>
+
+              </div>
+
+            ) : (
+
+              <span>
+                برای مشاهده موارد بعدی به پایین بروید.
+              </span>
+
+            )}
+
+          </div>
+
+        )
+      }
+
+
+      {/* نمایش پایان فهرست */}
+      {!isLoading &&
+        !loadError &&
+        parties.length > 0 &&
+        !hasMore && (
+
+          <div className="party-list-infinite-scroll">
+
+            تمام {formatNumber(totalCount)} طرف‌حساب نمایش داده شدند.
+
+          </div>
+
+        )}
 
       {/* فرم ایجاد طرف‌حساب */}
       {

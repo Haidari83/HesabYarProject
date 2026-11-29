@@ -784,6 +784,93 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
     }
   );
   it(
+    'فهرست طرف‌حساب‌ها را بر اساس نقش انتخاب‌شده فیلتر می‌کند',
+    () => {
+
+      // طرف‌حساب دارای نقش مشتری
+      const customerParty = createTestParty({
+
+        name: 'طرف‌حساب آزمایشی مشتری',
+
+        roles: ['customer'],
+
+        contacts: [
+          {
+            type: 'phone',
+            value: '+93 700 111 111',
+            isPrimary: true,
+          },
+        ],
+
+      });
+
+
+      // طرف‌حساب دارای نقش تأمین‌کننده
+      const supplierParty = createTestParty({
+
+        name: 'طرف‌حساب آزمایشی تأمین‌کننده',
+
+        roles: ['supplier'],
+
+        contacts: [
+          {
+            type: 'phone',
+            value: '+93 700 222 222',
+            isPrimary: true,
+          },
+        ],
+
+      });
+
+
+      // دریافت فقط طرف‌حساب‌های دارای نقش مشتری
+      const customerResult = getParties(
+        database,
+        admin,
+        {
+          status: 'all',
+          roleCode: 'customer',
+          limit: 20,
+          offset: 0,
+        }
+      );
+
+
+      const customerIds = customerResult.parties.map(
+        (party) => party.id
+      );
+
+
+      expect(customerIds).toContain(customerParty.id);
+
+      expect(customerIds).not.toContain(supplierParty.id);
+
+
+      // دریافت فقط طرف‌حساب‌های دارای نقش تأمین‌کننده
+      const supplierResult = getParties(
+        database,
+        admin,
+        {
+          status: 'all',
+          roleCode: 'supplier',
+          limit: 20,
+          offset: 0,
+        }
+      );
+
+
+      const supplierIds = supplierResult.parties.map(
+        (party) => party.id
+      );
+
+
+      expect(supplierIds).toContain(supplierParty.id);
+
+      expect(supplierIds).not.toContain(customerParty.id);
+
+    }
+  );
+  it(
     'فهرست نقش‌های فعال را از دیتابیس دریافت می‌کند',
     () => {
 

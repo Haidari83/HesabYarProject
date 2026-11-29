@@ -45,6 +45,26 @@
   flex: 0 0 180px;
 }
 
+/* فیلتر نقش طرف‌حساب */
+
+.party-list-role {
+  flex: 0 1 200px;
+  min-width: 170px;
+}
+
+
+/* خطای دریافت فهرست نقش‌ها */
+
+.party-list-role-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+
+  color: var(--color-danger-text);
+  font-size: var(--font-size-xs);
+}
+
 
 /* کنترل‌های فیلتر */
 
@@ -182,12 +202,28 @@
   padding: 20px;
 }
 
-
 /* =========================================
-   صفحه‌بندی
+   بارگذاری تدریجی فهرست
 ========================================= */
 
-.party-list-pagination {
+.party-list-infinite-scroll {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 100%;
+  min-height: 44px;
+
+  padding: 12px;
+
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+
+  text-align: center;
+}
+
+
+.party-list-infinite-scroll__error {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -195,12 +231,6 @@
   gap: 12px;
 
   width: 100%;
-}
-
-.party-list-pagination span {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
 }
 
 /* =========================================
@@ -240,7 +270,8 @@
   }
 
   .party-list-search,
-  .party-list-status {
+  .party-list-status,
+  .party-list-role {
     flex: 1 1 100%;
     width: 100%;
   }
@@ -251,10 +282,6 @@
 
   .party-list-toolbar__actions .ui-button {
     width: 100%;
-  }
-
-  .party-list-pagination {
-    gap: 8px;
   }
 
 }
