@@ -2,7 +2,6 @@
 // @vitest-environment jsdom
 
 import {
-  act,
   afterEach,
   beforeEach,
   describe,
@@ -267,7 +266,7 @@ describe('فهرست طرف‌حساب‌ها', () => {
 
 
       const roleSelect = screen.getByRole('button', {
-        name: 'فیلتر نقش طرف‌حساب‌ها',
+        name: 'نقش طرف‌حساب‌ها',
       });
 
 
@@ -370,15 +369,6 @@ describe('فهرست طرف‌حساب‌ها', () => {
         ).not.toBeNull();
 
       });
-
-
-      // شبیه‌سازی نزدیک‌شدن کاربر به انتهای فهرست
-      await act(async () => {
-
-        activeIntersectionObserver.trigger();
-
-      });
-
 
       // رکورد بیست‌ویکم باید به انتهای فهرست اضافه شود.
       expect(

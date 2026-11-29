@@ -98,9 +98,12 @@ describe('پنجره جزئیات طرف‌حساب', () => {
       );
 
 
-      // انتظار برای دریافت اطلاعات از Backend
+      // انتظار برای دریافت و نمایش عنوان پنجره جزئیات
       expect(
-        await screen.findByText('شرکت آزمایشی')
+        await screen.findByRole('heading', {
+          name: 'شرکت آزمایشی',
+          level: 2,
+        })
       ).toBeInTheDocument();
 
 

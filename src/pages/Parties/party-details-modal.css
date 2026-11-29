@@ -178,10 +178,179 @@
   font-size: var(--font-size-xs-compact);
 }
 
+/* =========================================
+   عملیات و مدیریت پرونده طرف‌حساب
+========================================= */
 
-/* نمایشگرهای کوچک */
+.party-details-section__heading {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.party-details-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.party-details-edit,
+.party-details-management {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  padding-top: 14px;
+
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.party-details-management h4 {
+  margin: 0;
+
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs-compact);
+  font-weight: var(--font-weight-semibold);
+}
+
+
+/* =========================================
+   فرم‌های مدیریت
+========================================= */
+
+.party-details-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  min-width: 0;
+}
+
+.party-details-form--inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.party-details-form__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.party-details-form__field {
+  min-width: 0;
+}
+
+.party-details-form__field input {
+  width: 100%;
+  min-width: 0;
+}
+
+.party-details-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+
+  width: fit-content;
+
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs-compact);
+
+  cursor: pointer;
+}
+
+.party-details-checkbox input {
+  accent-color: var(--color-primary);
+}
+
+
+/* =========================================
+   نقش‌ها
+========================================= */
+
+.party-details-list__main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+
+  min-width: 0;
+}
+
+.party-details-list__item {
+  flex-wrap: wrap;
+}
+
+
+/* =========================================
+   اطلاعات تماس
+========================================= */
+
+.party-details-contact__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.party-details-contact__actions .party-details-contact__badges {
+  flex-wrap: wrap;
+}
+
+
+/* =========================================
+   تأیید عملیات
+========================================= */
+
+.party-details-confirmation {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  padding: 14px;
+
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+
+  background-color: var(--color-surface-subtle);
+}
+
+.party-details-confirmation>.ui-alert {
+  margin: 0;
+}
+
+.party-details-state-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+
+/* =========================================
+   نمایشگرهای کوچک
+========================================= */
 
 @media (max-width: 560px) {
+
+  .party-details-form--inline,
+  .party-details-form__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .party-details-section__heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .party-details-contact__actions {
+    justify-content: flex-start;
+  }
 
   .party-details-grid {
     grid-template-columns: minmax(0, 1fr);

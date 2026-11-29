@@ -760,6 +760,19 @@ function PartyList({ currentUser }) {
 
   }
 
+  // بازخوانی فهرست پس از ویرایش یا مدیریت پرونده
+  function handlePartyDetailsChanged(message) {
+
+    // فهرست با همان فیلترهای فعلی دوباره از دیتابیس خوانده می‌شود.
+    preparePartiesReload();
+
+    setReloadToken((previous) => previous + 1);
+
+    // نمایش پیام موفقیت در اعلان پایین صفحه
+    setSuccessMessage(message);
+
+  }
+
   // محتوای صفحه
   return (
 
@@ -1118,7 +1131,7 @@ function PartyList({ currentUser }) {
                         size="small"
                         onClick={() => setSelectedPartyId(party.id)}
                       >
-                        مشاهده پرونده
+                        مشاهده/ویرایش اطلاعات
                       </Button>
 
                     </td>
@@ -1231,6 +1244,9 @@ function PartyList({ currentUser }) {
         <PartyDetailsModal
 
           partyId={selectedPartyId}
+          currentUser={currentUser}
+
+          onChanged={handlePartyDetailsChanged}
 
           onClose={() => setSelectedPartyId(null)}
 

@@ -2489,22 +2489,37 @@ function setPartyRoleActive(
     }
 
 
+    // بررسی وجود تعریف نقش؛ وضعیت فعال‌بودن آن جداگانه بررسی می‌شود.
     const role = database.prepare(`
 
-      SELECT role_code
+  SELECT
+    role_code,
+    is_active
 
-      FROM party_roles
+  FROM party_roles
 
-      WHERE role_code = ?
-        AND is_active = 1
+  WHERE role_code = ?
 
-    `).get(roleCode);
+`).get(roleCode);
 
 
     if (!role) {
+
       throw new Error(
-        'نقش انتخاب‌شده وجود ندارد یا غیرفعال است.'
+        'نقش انتخاب‌شده وجود ندارد.'
       );
+
+    }
+
+
+    // اختصاص نقش جدید فقط در صورت فعال‌بودن تعریف آن مجاز است.
+    // اما غیرفعال‌کردن تخصیص قدیمی حتی برای نقش غیرفعال مجاز می‌ماند.
+    if (isActive && !role.is_active) {
+
+      throw new Error(
+        'نقش انتخاب‌شده غیرفعال است و امکان اختصاص دوباره آن وجود ندارد.'
+      );
+
     }
 
 
