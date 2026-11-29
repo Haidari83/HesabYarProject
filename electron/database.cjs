@@ -3,7 +3,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // آخرین نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 // نسخه ساختار اولیه‌ای که جدول‌های کاربران را ایجاد می‌کند
 const INITIAL_SCHEMA_VERSION = 3;
@@ -4212,6 +4212,104 @@ function migrateToVersion8(database) {
 
 }
 
+/* =========================================
+   مهاجرت ساختار پایگاه داده از نسخه ۸ به ۹
+
+   اطمینان از وجود نقش‌های پیش‌فرض طرف‌حساب‌ها
+   حتی در دیتابیس‌هایی که قبلاً به نسخه ۸ رسیده‌اند.
+========================================= */
+
+function migrateToVersion9(database) {
+
+  const now = new Date().toISOString();
+
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+
+    // نقش‌های پایه‌ای که باید در منبع اصلی اطلاعات وجود داشته باشند.
+    const initialRoles = [
+
+      {
+        code: 'customer',
+        name: 'مشتری',
+      },
+
+      {
+        code: 'supplier',
+        name: 'تأمین‌کننده',
+      },
+
+      {
+        code: 'employee',
+        name: 'کارمند',
+      },
+
+      {
+        code: 'landlord',
+        name: 'صاحب‌ملک',
+      },
+
+      {
+        code: 'service_provider',
+        name: 'ارائه‌دهنده خدمات',
+      },
+
+      {
+        code: 'other',
+        name: 'سایر',
+      },
+
+    ];
+
+
+    // نقش موجود بازنویسی نمی‌شود؛ فقط نقش‌های مفقود درج می‌شوند.
+    const insertRole = database.prepare(`
+
+      INSERT OR IGNORE INTO party_roles (
+
+        role_code,
+        role_name,
+        is_system_role,
+        is_active,
+        created_at
+
+      )
+
+      VALUES (?, ?, 1, 1, ?)
+
+    `);
+
+
+    for (const role of initialRoles) {
+
+      insertRole.run(
+        role.code,
+        role.name,
+        now
+      );
+
+    }
+
+
+    // ثبت نسخه نهم پس از تکمیل عملیات
+    database.exec('PRAGMA user_version = 9');
+
+    database.exec('COMMIT');
+
+  } catch (error) {
+
+    try {
+      database.exec('ROLLBACK');
+    } catch {
+      // نادیده‌گرفتن خطای احتمالی بازگشت تراکنش
+    }
+
+    throw error;
+
+  }
+
+}
 // اتصال به پایگاه داده یا ایجاد آن
 function openDatabase(databasePath) {
 
@@ -4309,6 +4407,7 @@ function openDatabase(databasePath) {
       migrateToVersion6(database);
       migrateToVersion7(database);
       migrateToVersion8(database);
+      migrateToVersion9(database);
     }
 
     // ارتقای پایگاه داده نسخه ۲ به نسخه ۶
@@ -4319,6 +4418,7 @@ function openDatabase(databasePath) {
       migrateToVersion6(database);
       migrateToVersion7(database);
       migrateToVersion8(database);
+      migrateToVersion9(database);
     }
 
     // ارتقای پایگاه داده نسخه ۳ به نسخه ۶
@@ -4328,6 +4428,7 @@ function openDatabase(databasePath) {
       migrateToVersion6(database);
       migrateToVersion7(database);
       migrateToVersion8(database);
+      migrateToVersion9(database);
     }
 
     // ارتقای پایگاه داده نسخه ۴ به نسخه ۶
@@ -4336,6 +4437,7 @@ function openDatabase(databasePath) {
       migrateToVersion6(database);
       migrateToVersion7(database);
       migrateToVersion8(database);
+      migrateToVersion9(database);
     }
 
     // ارتقای پایگاه داده نسخه ۵ به نسخه ۶
@@ -4343,17 +4445,25 @@ function openDatabase(databasePath) {
       migrateToVersion6(database);
       migrateToVersion7(database);
       migrateToVersion8(database);
+      migrateToVersion9(database);
     }
 
     // ارتقای پایگاه داده نسخه ۶ به نسخه ۷
     else if (currentVersion === 6) {
       migrateToVersion7(database);
       migrateToVersion8(database);
+      migrateToVersion9(database);
     }
 
     // ارتقای پایگاه داده نسخه 7 به نسخه 8
     else if (currentVersion === 7) {
       migrateToVersion8(database);
+      migrateToVersion9(database);
+    }
+
+    // ارتقای پایگاه داده نسخه 8 به نسخه 9
+    else if (currentVersion === 8) {
+      migrateToVersion9(database);
     }
 
     // بررسی سازگاری نسخه نهایی

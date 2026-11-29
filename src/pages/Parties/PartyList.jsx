@@ -660,7 +660,7 @@ function PartyList({ currentUser }) {
     }
 
     preparePartiesReload();
-    setRoleFilter(nextStatus);
+    setStatusFilter(nextStatus);
 
   }
 
