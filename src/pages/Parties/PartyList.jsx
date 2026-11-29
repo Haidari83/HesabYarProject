@@ -172,6 +172,32 @@ function PartyList({ currentUser }) {
   // محل قرارگیری نشانگر اسکرول پیوسته
   const loadMoreSentinelRef = useRef(null);
 
+  // آماده‌سازی فهرست برای دریافت مجدد اطلاعات
+  function preparePartiesReload() {
+
+    // بی‌اعتبار کردن درخواست‌های قبلی
+    requestVersionRef.current += 1;
+
+    // آزادکردن قفل دریافت موارد بعدی
+    loadingMoreRef.current = false;
+
+    // پاک‌سازی فهرست قبلی
+    setParties([]);
+
+    setTotalCount(0);
+
+    // آماده‌سازی وضعیت بارگذاری
+    setIsLoading(true);
+
+    setIsLoadingMore(false);
+
+    // پاک‌سازی خطاهای قبلی
+    setLoadError('');
+
+    setLoadMoreError('');
+
+  }
+
   // دریافت فهرست نقش‌های فعال از دیتابیس
   useEffect(() => {
 
@@ -266,22 +292,8 @@ function PartyList({ currentUser }) {
 
     requestVersionRef.current = requestVersion;
 
-
-    // پاک‌سازی وضعیت بارگذاری قبلی
-    loadingMoreRef.current = false;
-
-    setParties([]);
-
-    setTotalCount(0);
-
-    setIsLoading(true);
-
-    setIsLoadingMore(false);
-
-    setLoadError('');
-
-    setLoadMoreError('');
-
+    // آزادکردن قفل درخواست‌های قبلی
+    loadingMoreRef.current = false
 
     async function loadParties() {
 
@@ -628,23 +640,64 @@ function PartyList({ currentUser }) {
 
     event.preventDefault();
 
-    setSearch(searchInput.trim());
+    const nextSearch = searchInput.trim();
+
+    if (nextSearch === search) {
+      return;
+    }
+
+    preparePartiesReload();
+
+    setSearch(nextSearch);
 
   }
-
 
   // تغییر فیلتر وضعیت
   function handleStatusChange(nextStatus) {
 
-    setStatusFilter(nextStatus);
+    if (nextStatus === statusFilter) {
+      return;
+    }
+
+    preparePartiesReload();
+    setRoleFilter(nextStatus);
+
+  }
+
+  // تغییر فیلتر نقش
+  function handleRoleChange(nextRole) {
+
+    if (nextRole === roleFilter) {
+      return;
+    }
+
+    preparePartiesReload();
+
+    setRoleFilter(nextRole);
 
   }
 
 
-  // پاک‌کردن جست‌وجو و فیلترها
+  // پاک‌کردن جست‌وجو و تمام فیلترها
   function resetFilters() {
 
+    const hasAppliedFilters =
+      Boolean(search) ||
+      statusFilter !== 'active' ||
+      roleFilter !== 'all';
+
+
     setSearchInput('');
+
+
+    // اگر فیلتر اعمال‌شده‌ای وجود ندارد،
+    // فقط ورودی جست‌وجو پاک می‌شود.
+    if (!hasAppliedFilters) {
+      return;
+    }
+
+
+    preparePartiesReload();
 
     setSearch('');
 
@@ -654,11 +707,10 @@ function PartyList({ currentUser }) {
 
   }
 
-
   // تلاش مجدد برای دریافت اطلاعات
   function handleRetry() {
 
-    setLoadError('');
+    preparePartiesReload('');
 
     setReloadToken((previous) => previous + 1);
 
@@ -788,11 +840,12 @@ function PartyList({ currentUser }) {
                 label: role.name,
               })),
 
+
             ]}
 
             value={roleFilter}
 
-            onChange={setRoleFilter}
+            onChange={handleRoleChange}
 
             ariaLabel="فیلتر نقش طرف‌حساب‌ها"
 
