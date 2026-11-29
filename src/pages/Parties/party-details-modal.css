@@ -1,0 +1,203 @@
+/* =========================================
+   پنجره جزئیات طرف‌حساب
+========================================= */
+
+.party-details-modal {
+  --ui-modal-max-width: 780px;
+}
+
+.party-details-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+
+/* وضعیت بارگذاری و خطا */
+
+.party-details-modal__state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+
+  padding: 20px;
+
+  color: var(--color-text-secondary);
+}
+
+
+/* بخش‌های اطلاعاتی */
+
+.party-details-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  min-width: 0;
+  padding: 16px;
+
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+
+  background-color: var(--color-surface);
+}
+
+
+/* عنوان هر بخش */
+
+.party-details-section__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.party-details-section__heading h3 {
+  margin: 0;
+
+  color: var(--color-text);
+
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.party-details-section__heading p {
+  margin: 0;
+
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+}
+
+
+/* مشخصات اصلی */
+
+.party-details-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.party-details-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+
+  min-width: 0;
+}
+
+.party-details-item span {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+}
+
+.party-details-item strong {
+  max-width: 100%;
+
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs-compact);
+
+  overflow-wrap: anywhere;
+}
+
+
+/* فهرست نقش‌ها و اطلاعات تماس */
+
+.party-details-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.party-details-list__item,
+.party-details-contact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+
+  min-width: 0;
+  padding: 11px 12px;
+
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+
+  background-color: var(--color-surface-subtle);
+}
+
+.party-details-list__item strong {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs-compact);
+}
+
+
+/* اطلاعات تماس */
+
+.party-details-contact__main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+
+  min-width: 0;
+}
+
+.party-details-contact__main>span,
+.party-details-contact__main>small {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+}
+
+.party-details-contact__main>strong {
+  max-width: 100%;
+
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs-compact);
+
+  overflow-wrap: anywhere;
+}
+
+.party-details-contact__badges {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+
+  flex: 0 0 auto;
+}
+
+
+/* متن وضعیت خالی */
+
+.party-details-muted {
+  margin: 0;
+
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs-compact);
+}
+
+
+/* نمایشگرهای کوچک */
+
+@media (max-width: 560px) {
+
+  .party-details-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .party-details-list__item,
+  .party-details-contact {
+    align-items: flex-start;
+  }
+
+  .party-details-contact {
+    flex-direction: column;
+  }
+
+  .party-details-contact__badges {
+    justify-content: flex-start;
+  }
+
+}

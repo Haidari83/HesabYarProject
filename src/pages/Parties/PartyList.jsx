@@ -14,6 +14,7 @@ import FormField from '../../components/ui/FormField';
 import KeyboardSelect from '../../components/ui/KeyboardSelect';
 import StatusBadge from '../../components/ui/StatusBadge';
 import PartyCreateModal from './PartyCreateModal';
+import PartyDetailsModal from './PartyDetailsModal';
 
 import { formatNumber } from '../../utils/numberFormat';
 
@@ -115,6 +116,8 @@ function PartyList({ currentUser }) {
   // وضعیت نمایش فرم ایجاد طرف‌حساب
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
+  // شناسه طرف‌حساب انتخاب‌شده برای مشاهده جزئیات
+  const [selectedPartyId, setSelectedPartyId] = useState(null);
   // پیام موفقیت ایجاد یا تکمیل پرونده
   const [successMessage, setSuccessMessage] = useState('');
   // عبارت جست‌وجوی واردشده توسط کاربر
@@ -997,25 +1000,17 @@ function PartyList({ currentUser }) {
             <thead>
 
               <tr>
-
                 <th>ردیف</th>
-
                 <th>کد</th>
-
                 <th>نام طرف‌حساب</th>
-
                 <th>نوع</th>
-
                 <th>نقش‌ها</th>
-
                 <th>اطلاعات تماس</th>
-
                 <th>وضعیت</th>
-
+                <th>عملیات</th>
               </tr>
 
             </thead>
-
 
             <tbody>
 
@@ -1032,7 +1027,6 @@ function PartyList({ currentUser }) {
                       {formatNumber(index + 1)}
                     </td>
 
-
                     <td>
                       <span
                         className="party-list__code"
@@ -1041,7 +1035,6 @@ function PartyList({ currentUser }) {
                         {party.partyCode}
                       </span>
                     </td>
-
 
                     <td>
 
@@ -1053,16 +1046,13 @@ function PartyList({ currentUser }) {
 
                     </td>
 
-
                     <td>
                       {getPartyTypeLabel(party.partyType)}
                     </td>
 
-
                     <td>
                       <PartyRoles roles={party.roles} />
                     </td>
-
 
                     <td>
 
@@ -1104,7 +1094,6 @@ function PartyList({ currentUser }) {
 
                     </td>
 
-
                     <td>
 
                       <StatusBadge
@@ -1121,6 +1110,18 @@ function PartyList({ currentUser }) {
 
                     </td>
 
+                    <td>
+
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="small"
+                        onClick={() => setSelectedPartyId(party.id)}
+                      >
+                        مشاهده پرونده
+                      </Button>
+
+                    </td>
                   </tr>
 
                 );
@@ -1224,6 +1225,18 @@ function PartyList({ currentUser }) {
         )
       }
 
+      {/* نمایش جزئیات طرف‌حساب انتخاب‌شده */}
+      {selectedPartyId && (
+
+        <PartyDetailsModal
+
+          partyId={selectedPartyId}
+
+          onClose={() => setSelectedPartyId(null)}
+
+        />
+
+      )}
 
       {/* پیام موفقیت عملیات */}
       {
