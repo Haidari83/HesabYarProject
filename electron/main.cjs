@@ -96,6 +96,7 @@ const {
   setPartyContactActive,
   setPartyRoleActive,
   getPartyRoleOptions,
+  savePartyDetails,
 } = require('./services/partyService.cjs');
 
 const fs = require('node:fs');
@@ -730,6 +731,20 @@ function registerIpcHandlers() {
         partyId
       );
 
+    }
+  );
+  // ذخیره یکپارچه تمام تغییرات طرف‌حساب
+  ipcMain.handle(
+    'parties:save-details',
+    (event, partyId, input) => {
+      const actor = requireAuthenticatedSession(event);
+
+      return savePartyDetails(
+        database,
+        actor,
+        partyId,
+        input
+      );
     }
   );
 

@@ -32,6 +32,7 @@ const {
   setPartyRoleActive,
   setPartyActive,
   getPartyRoleOptions,
+  savePartyDetails,
 } = partyServiceModule;
 
 
@@ -926,5 +927,195 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
     }
   );
 
+  it(
+    'تمام تغییرات طرف‌حساب را در یک عملیات ذخیره می‌کند',
+    () => {
+      const party = createTestParty();
+
+      const oldContact = party.contacts.find(
+        (contact) =>
+          contact.type === 'phone' &&
+          contact.isActive
+      );
+
+      const result = savePartyDetails(
+        database,
+        admin,
+        party.id,
+        {
+          name: 'علی احمد حیدری ویرایش‌شده',
+
+          isActive: true,
+
+          roles: ['supplier'],
+
+          contacts: [
+            {
+              id: oldContact.id,
+              type: 'phone',
+              value: '+93 700 987 654',
+              label: 'شماره جدید',
+              isPrimary: true,
+            },
+          ],
+
+          deactivateContactIds: [],
+        }
+      );
+
+      expect(result.name).toBe(
+        'علی احمد حیدری ویرایش‌شده'
+      );
+
+      expect(
+        result.roles.some(
+          (role) =>
+            role.code === 'customer' &&
+            !role.isActive
+        )
+      ).toBe(true);
+
+      expect(
+        result.roles.some(
+          (role) =>
+            role.code === 'supplier' &&
+            role.isActive
+        )
+      ).toBe(true);
+
+      expect(
+        result.contacts.some(
+          (contact) =>
+            contact.id === oldContact.id &&
+            !contact.isActive
+        )
+      ).toBe(true);
+
+      expect(
+        result.contacts.some(
+          (contact) =>
+            contact.value === '+93 700 987 654' &&
+            contact.isActive
+        )
+      ).toBe(true);
+
+      const logs = database.prepare(`
+      SELECT action_key, details_json
+      FROM audit_logs
+      WHERE entity_id = ?
+    `).all(party.id);
+
+      const auditDetails = logs.map((log) => ({
+        action: log.action_key,
+        details: JSON.parse(log.details_json),
+      }));
+
+      expect(
+        auditDetails.some(
+          (item) =>
+            item.details.previousName === 'علی احمد حیدری' &&
+            item.details.newName ===
+            'علی احمد حیدری ویرایش‌شده'
+        )
+      ).toBe(true);
+
+      expect(
+        auditDetails.some(
+          (item) =>
+            item.details.previousValue === oldContact.value &&
+            item.details.newValue === '+93 700 987 654'
+        )
+      ).toBe(true);
+    }
+  );
+
+
+  it(
+    'در صورت شکست یکی از تغییرات، تمام تغییرات را بازمی‌گرداند',
+    () => {
+      const party = createTestParty();
+
+      const oldContact = party.contacts.find(
+        (contact) =>
+          contact.type === 'phone' &&
+          contact.isActive
+      );
+
+      // ایجاد خطای کنترل‌شده هنگام درج نقش جدید
+      database.exec(`
+      CREATE TRIGGER test_fail_supplier_assignment
+      BEFORE INSERT ON party_role_assignments
+      WHEN NEW.role_code = 'supplier'
+      BEGIN
+        SELECT RAISE(
+          ABORT,
+          'forced role insertion failure'
+        );
+      END;
+    `);
+
+      expect(() => {
+        savePartyDetails(
+          database,
+          admin,
+          party.id,
+          {
+            name: 'نامی که نباید ذخیره شود',
+
+            isActive: true,
+
+            roles: ['supplier'],
+
+            contacts: [
+              {
+                id: oldContact.id,
+                type: 'phone',
+                value: '+93 700 987 654',
+                label: 'شماره جدید',
+                isPrimary: true,
+              },
+            ],
+
+            deactivateContactIds: [],
+          }
+        );
+      }).toThrow('forced role insertion failure');
+
+      // نام باید به مقدار قبلی برگشته باشد.
+      const details = getPartyDetails(
+        database,
+        admin,
+        party.id
+      );
+
+      expect(details.name).toBe('علی احمد حیدری');
+
+      // شماره قبلی باید همچنان فعال باشد.
+      expect(
+        details.contacts.some(
+          (contact) =>
+            contact.id === oldContact.id &&
+            contact.isActive
+        )
+      ).toBe(true);
+
+      // شماره جدید نباید در دیتابیس باقی مانده باشد.
+      expect(
+        details.contacts.some(
+          (contact) =>
+            contact.value === '+93 700 987 654'
+        )
+      ).toBe(false);
+
+      // نقش قبلی نیز باید فعال باقی مانده باشد.
+      expect(
+        details.roles.some(
+          (role) =>
+            role.code === 'customer' &&
+            role.isActive
+        )
+      ).toBe(true);
+    }
+  );
 
 });

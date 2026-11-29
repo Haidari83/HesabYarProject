@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
@@ -9,8 +9,6 @@ import ModalShell from '../../components/ui/ModalShell';
 
 import './party-details-modal.css';
 
-
-// گزینه‌های نوع اطلاعات تماس
 const CONTACT_TYPE_OPTIONS = [
   { value: 'phone', label: 'شماره تماس' },
   { value: 'email', label: 'ایمیل' },
@@ -18,110 +16,83 @@ const CONTACT_TYPE_OPTIONS = [
   { value: 'other', label: 'سایر' },
 ];
 
+const CONTACT_TYPE_LABELS = {
+  phone: 'شماره تماس',
+  email: 'ایمیل',
+  address: 'نشانی',
+  other: 'سایر',
+};
 
-// عنوان نمایشی نوع هویت
-function getPartyTypeLabel(type) {
-
-  const labels = {
-    person: 'شخص',
-    company: 'شرکت',
-    system: 'سیستمی',
-  };
-
-  return labels[type] ?? 'نامشخص';
-
-}
-
-
-// عنوان نمایشی نوع اطلاعات تماس
-function getContactTypeLabel(type) {
-
-  const labels = {
-    phone: 'شماره تماس',
-    email: 'ایمیل',
-    address: 'نشانی',
-    other: 'سایر',
-  };
-
-  return labels[type] ?? 'نامشخص';
-
-}
-
-
-// بررسی مجوز عملیاتی کاربر
 function hasPermission(user, permission) {
-
   return (
     user?.role === 'admin' ||
     user?.permissions?.includes(permission) === true
   );
-
 }
 
+function createDraft(party) {
+  return {
+    name: party.name,
+    isActive: party.isActive,
 
-// پنجره مشاهده و مدیریت پرونده طرف‌حساب
+    roles: party.roles
+      .filter((role) => role.isActive)
+      .map((role) => role.code)
+      .sort(),
+
+    contacts: party.contacts
+      .filter((contact) => contact.isActive)
+      .map((contact) => ({
+        id: contact.id,
+        type: contact.type,
+        value: contact.value,
+        label: contact.label || '',
+        isPrimary: contact.isPrimary,
+        isActive: true,
+      })),
+  };
+}
+
 function PartyDetailsModal({
   partyId,
   currentUser,
   onClose,
   onChanged,
 }) {
-
-  // اطلاعات اصلی پرونده
   const [party, setParty] = useState(null);
 
-  // وضعیت دریافت اطلاعات
-  const [isLoading, setIsLoading] = useState(true);
+  const [draft, setDraft] = useState(null);
 
-  // خطای دریافت پرونده
-  const [loadError, setLoadError] = useState('');
+  const [initialDraft, setInitialDraft] = useState(null);
 
-  // شناسه تلاش مجدد
-  const [reloadToken, setReloadToken] = useState(0);
-
-  // وضعیت اجرای عملیات
-  const [isWorking, setIsWorking] = useState(false);
-
-  // خطای عملیات
-  const [actionError, setActionError] = useState('');
-
-  // تأییدیه عملیات تخریبی
-  const [pendingConfirmation, setPendingConfirmation] = useState(null);
-
-
-  // وضعیت فرم ویرایش نام
-  const [isEditingName, setIsEditingName] = useState(false);
-
-  const [nameDraft, setNameDraft] = useState('');
-
-  const [nameConflictPending, setNameConflictPending] = useState(false);
-
-
-  // وضعیت فرم اطلاعات تماس
-  const [contactForm, setContactForm] = useState({
+  const [newContact, setNewContact] = useState({
     type: 'phone',
     value: '',
     label: '',
     isPrimary: false,
   });
 
-  const [contactConflictPending, setContactConflictPending] =
+  const [isLoading, setIsLoading] = useState(true);
+
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [loadError, setLoadError] = useState('');
+
+  const [actionError, setActionError] = useState('');
+
+  const [reloadToken, setReloadToken] = useState(0);
+
+  const [showNameConflict, setShowNameConflict] = useState(false);
+
+  const [showSharedContactConflict, setShowSharedContactConflict] =
     useState(false);
 
+  const [confirmNameConflict, setConfirmNameConflict] =
+    useState(false);
 
-  // گزینه‌های نقش‌های قابل اختصاص
-  const [roleOptions, setRoleOptions] = useState([]);
+  const [confirmSharedContacts, setConfirmSharedContacts] =
+    useState(false);
 
-  const [selectedRoleCode, setSelectedRoleCode] = useState('');
-
-  const [isLoadingRoles, setIsLoadingRoles] = useState(true);
-
-  const [roleOptionsError, setRoleOptionsError] = useState('');
-
-  const [rolesReloadToken, setRolesReloadToken] = useState(0);
-
-
-  // مجوزهای مستقل مدیریت پرونده
   const canUpdate = hasPermission(
     currentUser,
     'parties.update'
@@ -142,1615 +113,941 @@ function PartyDetailsModal({
     'parties.roles.manage'
   );
 
-
-  // دریافت جزئیات طرف‌حساب از SQLite
+  // فقط یک درخواست خواندن هنگام بازشدن فرم
   useEffect(() => {
-
     let isCurrent = true;
 
-
-    async function loadPartyDetails() {
-
+    async function loadDetails() {
       setIsLoading(true);
-
       setLoadError('');
 
-
       try {
-
         const getDetails =
           window.hesabyar?.parties?.getDetails;
 
-
         if (typeof getDetails !== 'function') {
-
           throw new Error(
-            'سرویس دریافت جزئیات طرف‌حساب در دسترس نیست.'
+            'سرویس دریافت اطلاعات طرف‌حساب در دسترس نیست.'
           );
-
         }
 
-
         const result = await getDetails(partyId);
-
 
         if (
           !result ||
           result.id !== partyId ||
           !Array.isArray(result.roles) ||
-          !Array.isArray(result.contacts)
+          !Array.isArray(result.contacts) ||
+          !Array.isArray(result.roleOptions)
         ) {
-
           throw new Error(
-            'اطلاعات دریافتی پرونده معتبر نیست.'
+            'اطلاعات دریافتی طرف‌حساب معتبر نیست.'
           );
-
         }
 
-
         if (isCurrent) {
+          const initial = createDraft(result);
 
           setParty(result);
-
-          setNameDraft(result.name);
-
+          setDraft(initial);
+          setInitialDraft(initial);
         }
-
       } catch (error) {
-
         if (isCurrent) {
-
           setLoadError(
             error?.message ||
             'دریافت اطلاعات طرف‌حساب ناموفق بود.'
           );
-
         }
-
       } finally {
-
         if (isCurrent) {
           setIsLoading(false);
         }
-
       }
-
     }
 
-
-    void loadPartyDetails();
-
+    void loadDetails();
 
     return () => {
       isCurrent = false;
     };
-
   }, [partyId, reloadToken]);
 
-
-  // دریافت نقش‌های قابل اختصاص از Backend
-  useEffect(() => {
-
-    let isCurrent = true;
-
-
-    async function loadRoles() {
-
-      if (!canManageRoles) {
-
-        setIsLoadingRoles(false);
-
-        return;
-
-      }
-
-
-      setIsLoadingRoles(true);
-
-      setRoleOptionsError('');
-
-
-      try {
-
-        const listRoles =
-          window.hesabyar?.parties?.listRoles;
-
-
-        if (typeof listRoles !== 'function') {
-
-          throw new Error(
-            'سرویس دریافت نقش‌های طرف‌حساب در دسترس نیست.'
-          );
-
-        }
-
-
-        const result = await listRoles();
-
-
-        if (
-          !Array.isArray(result) ||
-          !result.every(
-            (role) =>
-              typeof role?.code === 'string' &&
-              typeof role?.name === 'string'
-          )
-        ) {
-
-          throw new Error(
-            'فهرست نقش‌های دریافتی معتبر نیست.'
-          );
-
-        }
-
-
-        if (isCurrent) {
-          setRoleOptions(result);
-        }
-
-      } catch (error) {
-
-        if (isCurrent) {
-
-          setRoleOptionsError(
-            error?.message ||
-            'دریافت فهرست نقش‌ها ناموفق بود.'
-          );
-
-        }
-
-      } finally {
-
-        if (isCurrent) {
-          setIsLoadingRoles(false);
-        }
-
-      }
-
-    }
-
-
-    void loadRoles();
-
-
-    return () => {
-      isCurrent = false;
-    };
-
-  }, [canManageRoles, rolesReloadToken]);
-
-
-  // بررسی و اعمال نتیجه عملیات در رابط
-  function applyPartyResult(result, successMessage) {
-
-    if (
-      !result ||
-      result.id !== partyId ||
-      !Array.isArray(result.roles) ||
-      !Array.isArray(result.contacts)
-    ) {
-
-      throw new Error(
-        'پاسخ دریافتی از سرویس مدیریت طرف‌حساب معتبر نیست.'
-      );
-
-    }
-
-
-    setParty(result);
-
-    setNameDraft(result.name);
-
-    setActionError('');
-
-    setPendingConfirmation(null);
-
-    onChanged?.(successMessage);
-
-  }
-
-
-  // اجرای عملیات‌های عمومی مدیریت پرونده
-  async function runMutation(
-    methodName,
-    args,
-    successMessage
-  ) {
-
-    if (isWorking) {
+  // تشخیص تغییرات ذخیره‌نشده بدون ارسال درخواست
+  const hasChanges = useMemo(() => {
+    if (!draft || !initialDraft) {
       return false;
     }
 
-
-    setIsWorking(true);
-
-    setActionError('');
-
-
-    try {
-
-      const method =
-        window.hesabyar?.parties?.[methodName];
-
-
-      if (typeof method !== 'function') {
-
-        throw new Error(
-          'سرویس موردنیاز برای این عملیات در دسترس نیست.'
-        );
-
-      }
-
-
-      const result = await method(...args);
-
-
-      applyPartyResult(
-        result,
-        successMessage
-      );
-
-      return true;
-
-    } catch (error) {
-
-      setActionError(
-        error?.message ||
-        'اجرای عملیات ناموفق بود.'
-      );
-
-      return false;
-
-    } finally {
-
-      setIsWorking(false);
-
-    }
-
-  }
-
-
-  // شروع ویرایش نام طرف‌حساب
-  function handleStartNameEdit() {
-
-    setNameDraft(party.name);
-
-    setNameConflictPending(false);
-
-    setActionError('');
-
-    setIsEditingName(true);
-
-  }
-
-
-  // ذخیره نام جدید و بررسی تعارض احتمالی
-  async function handleSaveName(confirmNameConflict = false) {
-
-    if (isWorking) {
-      return;
-    }
-
-
-    const name = nameDraft.trim();
-
-
-    if (!name || name.length > 150) {
-
-      setActionError(
-        'نام طرف‌حساب باید بین ۱ تا ۱۵۰ نویسه باشد.'
-      );
-
-      return;
-
-    }
-
-
-    if (name === party.name) {
-
-      setIsEditingName(false);
-
-      setNameConflictPending(false);
-
-      setActionError('');
-
-      return;
-
-    }
-
-
-    setIsWorking(true);
-
-    setActionError('');
-
-
-    try {
-
-      const updateParty =
-        window.hesabyar?.parties?.update;
-
-
-      if (typeof updateParty !== 'function') {
-
-        throw new Error(
-          'سرویس ویرایش طرف‌حساب در دسترس نیست.'
-        );
-
-      }
-
-
-      const result = await updateParty(
-
-        partyId,
-
-        {
-          name,
-
-          ...(confirmNameConflict
-            ? { confirmNameConflict: true }
-            : {}),
-
-        }
-
-      );
-
-
-      applyPartyResult(
-        result,
-        `نام طرف‌حساب به «${result.name}» تغییر کرد.`
-      );
-
-
-      setIsEditingName(false);
-
-      setNameConflictPending(false);
-
-    } catch (error) {
-
-      const message =
-        error?.message ||
-        'ویرایش نام طرف‌حساب ناموفق بود.';
-
-
-      if (
-        !confirmNameConflict &&
-        message.includes('نام مشابه در پرونده دیگری وجود دارد')
-      ) {
-
-        setNameConflictPending(true);
-
-        setActionError(
-          'نام مشابه در پرونده دیگری وجود دارد. پیش از ذخیره، تأیید کن که این دو پرونده هویت مستقلی دارند.'
-        );
-
-      } else {
-
-        setActionError(message);
-
-      }
-
-    } finally {
-
-      setIsWorking(false);
-
-    }
-
-  }
-
-
-  // تغییر مقدار فرم اطلاعات تماس
-  function updateContactField(key, value) {
-
-    setContactForm((previous) => ({
+    return (
+      JSON.stringify(draft) !==
+      JSON.stringify(initialDraft)
+    );
+  }, [draft, initialDraft]);
+
+  // تغییر اطلاعات اصلی فرم
+  function updateDraftField(field, value) {
+    setDraft((previous) => ({
       ...previous,
-      [key]: value,
+      [field]: value,
     }));
 
-    setContactConflictPending(false);
-
     setActionError('');
-
   }
 
+  // تغییر اطلاعات یک تماس
+  function updateContact(contactId, field, value) {
+    setDraft((previous) => ({
+      ...previous,
 
-  // افزودن اطلاعات تماس
-  async function handleAddContact(confirmSharedContact = false) {
+      contacts: previous.contacts.map((contact) => (
+        contact.id === contactId
+          ? {
+            ...contact,
+            [field]: value,
+          }
+          : contact
+      )),
+    }));
 
-    if (isWorking) {
-      return;
-    }
+    setActionError('');
+  }
 
+  // انتخاب تماس اصلی برای یک نوع مشخص
+  function setPrimaryContact(contactId) {
+    setDraft((previous) => {
+      const selected = previous.contacts.find(
+        (contact) => contact.id === contactId
+      );
 
-    if (!contactForm.value.trim()) {
+      if (!selected) {
+        return previous;
+      }
 
+      return {
+        ...previous,
+
+        contacts: previous.contacts.map((contact) => ({
+          ...contact,
+
+          isPrimary:
+            contact.type === selected.type &&
+            contact.id === contactId,
+        })),
+      };
+    });
+
+    setActionError('');
+  }
+
+  // غیرفعال‌کردن محلی تماس؛ بدون درخواست به بک‌اند
+  function deactivateContact(contactId) {
+    setDraft((previous) => ({
+      ...previous,
+
+      contacts: previous.contacts.map((contact) => (
+        contact.id === contactId
+          ? {
+            ...contact,
+            isActive: false,
+            isPrimary: false,
+          }
+          : contact
+      )),
+    }));
+
+    setActionError('');
+  }
+
+  // بازگرداندن تغییر محلی تماس، پیش از ذخیره
+  function restoreContact(contactId) {
+    setDraft((previous) => ({
+      ...previous,
+
+      contacts: previous.contacts.map((contact) => (
+        contact.id === contactId
+          ? {
+            ...contact,
+            isActive: true,
+          }
+          : contact
+      )),
+    }));
+
+    setActionError('');
+  }
+
+  // افزودن تماس فقط به فرم محلی
+  function handleAddContact() {
+    const value = newContact.value.trim();
+
+    if (!value) {
       setActionError(
         'مقدار اطلاعات تماس را وارد کن.'
       );
-
       return;
-
     }
 
+    const id = `new-${crypto.randomUUID()}`;
 
-    setIsWorking(true);
+    setDraft((previous) => ({
+      ...previous,
 
-    setActionError('');
-
-
-    try {
-
-      const addContact =
-        window.hesabyar?.parties?.addContact;
-
-
-      if (typeof addContact !== 'function') {
-
-        throw new Error(
-          'سرویس افزودن اطلاعات تماس در دسترس نیست.'
-        );
-
-      }
-
-
-      const result = await addContact(
-
-        partyId,
+      contacts: [
+        ...previous.contacts,
 
         {
-          ...contactForm,
+          id,
+          type: newContact.type,
+          value,
+          label: newContact.label.trim(),
+          isPrimary: newContact.isPrimary,
+          isActive: true,
+        },
+      ],
+    }));
 
-          value: contactForm.value.trim(),
+    setNewContact({
+      type: 'phone',
+      value: '',
+      label: '',
+      isPrimary: false,
+    });
 
-          label: contactForm.label.trim(),
+    setActionError('');
+  }
 
-          confirmSharedContact,
+  // حذف تماس جدید فقط از فرم محلی
+  function removeNewContact(contactId) {
+    setDraft((previous) => ({
+      ...previous,
 
-        }
+      contacts: previous.contacts.filter(
+        (contact) => contact.id !== contactId
+      ),
+    }));
+  }
 
+  // تغییر نقش فقط در State محلی
+  function toggleRole(roleCode, checked) {
+    setDraft((previous) => {
+      const roles = new Set(previous.roles);
+
+      if (checked) {
+        roles.add(roleCode);
+      } else {
+        roles.delete(roleCode);
+      }
+
+      return {
+        ...previous,
+        roles: [...roles].sort(),
+      };
+    });
+
+    setActionError('');
+  }
+
+  // آماده‌سازی یک درخواست نهایی
+  async function handleSave(event) {
+    event.preventDefault();
+
+    if (
+      isSaving ||
+      !hasChanges ||
+      !draft
+    ) {
+      return;
+    }
+
+    const name = draft.name.trim();
+
+    if (!name || name.length > 150) {
+      setActionError(
+        'نام طرف‌حساب باید بین ۱ تا ۱۵۰ نویسه باشد.'
       );
+      return;
+    }
 
+    setIsSaving(true);
+    setActionError('');
 
-      applyPartyResult(
-        result,
-        'اطلاعات تماس با موفقیت ذخیره شد.'
+    try {
+      const saveDetails =
+        window.hesabyar?.parties?.saveDetails;
+
+      if (typeof saveDetails !== 'function') {
+        throw new Error(
+          'سرویس ذخیره یکپارچه طرف‌حساب در دسترس نیست.'
+        );
+      }
+
+      const input = {
+        name,
+
+        isActive: draft.isActive,
+
+        roles: draft.roles,
+
+        contacts: draft.contacts
+          .filter((contact) => contact.isActive)
+          .map((contact) => ({
+            id: contact.id.startsWith('new-')
+              ? null
+              : contact.id,
+
+            type: contact.type,
+
+            value: contact.value.trim(),
+
+            label: contact.label.trim(),
+
+            isPrimary: contact.isPrimary,
+          })),
+
+        deactivateContactIds: draft.contacts
+          .filter((contact) => (
+            !contact.isActive &&
+            !contact.id.startsWith('new-')
+          ))
+          .map((contact) => contact.id),
+
+        confirmNameConflict,
+
+        confirmSharedContacts,
+      };
+
+      const result = await saveDetails(
+        partyId,
+        input
       );
-
-
-      setContactForm({
-        type: 'phone',
-        value: '',
-        label: '',
-        isPrimary: false,
-      });
-
-      setContactConflictPending(false);
-
-    } catch (error) {
-
-      const message =
-        error?.message ||
-        'افزودن اطلاعات تماس ناموفق بود.';
-
 
       if (
-        !confirmSharedContact &&
-        message.includes('اطلاعات تماس') &&
-        message.includes('پرونده')
+        !result ||
+        result.id !== partyId ||
+        !Array.isArray(result.roles) ||
+        !Array.isArray(result.contacts)
       ) {
-
-        setContactConflictPending(true);
-
-        setActionError(
-          'این اطلاعات تماس در پرونده دیگری نیز ثبت شده است. تنها در صورت اطمینان از مشترک‌بودن این راه ارتباطی، ادامه بده.'
+        throw new Error(
+          'پاسخ ذخیره اطلاعات معتبر نیست.'
         );
+      }
 
-      } else {
+      onChanged?.(
+        `اطلاعات طرف‌حساب «${result.name}» با موفقیت ذخیره شد.`
+      );
 
-        setActionError(message);
+      // فقط پس از موفقیت ذخیره، فرم بسته می‌شود.
+      onClose?.();
 
+    } catch (error) {
+      const message =
+        error?.message ||
+        'ذخیره اطلاعات طرف‌حساب ناموفق بود.';
+
+      setActionError(message);
+
+      if (message.includes('نام مشابه')) {
+        setShowNameConflict(true);
+      }
+
+      if (
+        message.includes('اطلاعات تماس') &&
+        message.includes('پرونده دیگری')
+      ) {
+        setShowSharedContactConflict(true);
       }
 
     } finally {
-
-      setIsWorking(false);
-
+      setIsSaving(false);
     }
-
   }
 
-
-  // تعیین عملیات نیازمند تأیید
-  function requestConfirmation(action) {
-
-    setActionError('');
-
-    setPendingConfirmation(action);
-
-  }
-
-
-  // اجرای عملیات پس از تأیید کاربر
-  async function handleConfirmPendingAction() {
-
-    if (!pendingConfirmation) {
-      return;
-    }
-
-
-    const action = pendingConfirmation;
-
-
-    if (action.type === 'party') {
-
-      await runMutation(
-
-        'setActive',
-
-        [partyId, false],
-
-        `پرونده «${party.name}» غیرفعال شد.`
-
-      );
-
-      return;
-
-    }
-
-
-    if (action.type === 'contact') {
-
-      await runMutation(
-
-        'setContactActive',
-
-        [action.contactId, false],
-
-        'اطلاعات تماس غیرفعال شد.'
-
-      );
-
-      return;
-
-    }
-
-
-    if (action.type === 'role') {
-
-      await runMutation(
-
-        'setRoleActive',
-
-        [partyId, action.roleCode, false],
-
-        `نقش «${action.roleName}» غیرفعال شد.`
-
-      );
-
-    }
-
-  }
-
-
-  // فعال‌سازی دوباره پرونده
-  function handleActivateParty() {
-
-    void runMutation(
-
-      'setActive',
-
-      [partyId, true],
-
-      `پرونده «${party.name}» دوباره فعال شد.`
-
-    );
-
-  }
-
-
-  // فعال‌سازی دوباره یک نقش
-  function handleActivateRole(role) {
-
-    void runMutation(
-
-      'setRoleActive',
-
-      [partyId, role.code, true],
-
-      `نقش «${role.name}» دوباره به پرونده افزوده شد.`
-
-    );
-
-  }
-
-
-  // افزودن نقش جدید
-  async function handleAddRole(event) {
-
-    event.preventDefault();
-
-
-    if (!selectedRoleCode) {
-
-      setActionError(
-        'ابتدا نقش موردنظر را انتخاب کن.'
-      );
-
-      return;
-
-    }
-
-
-    const selectedRole = roleOptions.find(
-      (role) => role.code === selectedRoleCode
-    );
-
-
-    if (!selectedRole) {
-
-      setActionError(
-        'نقش انتخاب‌شده معتبر نیست.'
-      );
-
-      return;
-
-    }
-
-
-    const succeeded = await runMutation(
-
-      'setRoleActive',
-
-      [partyId, selectedRoleCode, true],
-
-      `نقش «${selectedRole.name}» به پرونده افزوده شد.`
-
-    );
-
-
-    if (succeeded) {
-      setSelectedRoleCode('');
-    }
-
-  }
-
-
-  // تلاش مجدد برای دریافت اطلاعات پرونده
   function handleRetry() {
-
     setParty(null);
-
-    setLoadError('');
-
-    setIsLoading(true);
-
+    setDraft(null);
+    setInitialDraft(null);
     setReloadToken((previous) => previous + 1);
-
   }
 
-
-  // نقش‌هایی که در حال حاضر به پرونده اختصاص داده نشده‌اند
-  const activeRoleCodes = new Set(
-    (party?.roles ?? [])
-      .filter((role) => role.isActive)
-      .map((role) => role.code)
+  const availableRoleMap = new Map(
+    (party?.roleOptions ?? []).map((role) => [
+      role.code,
+      role,
+    ])
   );
 
+  const displayedRoles = [
+    ...(party?.roleOptions ?? []),
 
-  const availableRoles = roleOptions.filter((role) => (
-
-    !activeRoleCodes.has(role.code) &&
-
-    (
-      party?.partyType !== 'system' ||
-      role.code === 'customer'
-    )
-
-  ));
-
-
-  // متن تأیید عملیات
-  function getConfirmationMessage() {
-
-    if (pendingConfirmation?.type === 'party') {
-
-      return (
-        'پرونده غیرفعال می‌شود و در فهرست فعال‌ها نمایش داده نخواهد شد. سوابق و اسناد قبلی حذف نمی‌شوند.'
-      );
-
-    }
-
-
-    if (pendingConfirmation?.type === 'contact') {
-
-      return (
-        'این اطلاعات تماس غیرفعال می‌شود و از اطلاعات تماس فعال پرونده کنار می‌رود. سابقه آن حفظ خواهد شد.'
-      );
-
-    }
-
-
-    if (pendingConfirmation?.type === 'role') {
-
-      return (
-        `نقش «${pendingConfirmation.roleName}» از نقش‌های فعال این پرونده خارج می‌شود؛ سابقه تخصیص حذف نخواهد شد.`
-      );
-
-    }
-
-
-    return '';
-
-  }
-
+    ...(party?.roles ?? [])
+      .filter((role) => (
+        !availableRoleMap.has(role.code)
+      ))
+      .map((role) => ({
+        code: role.code,
+        name: role.name,
+        historical: true,
+      })),
+  ];
 
   return (
-
     <ModalShell
-
       open
-
       size="large"
-
       className="party-details-modal"
-
       ariaLabelledBy="party-details-title"
-
-      ariaDescribedBy="party-details-description"
-
       onClose={onClose}
-
-      closeDisabled={isWorking}
-
+      closeDisabled={isSaving}
       animated
-
     >
-
       <ModalShell.Header
-
         title={party?.name ?? 'پرونده طرف‌حساب'}
-
         titleId="party-details-title"
-
         description={
           party
             ? `کد طرف‌حساب: ${party.partyCode}`
-            : 'مشاهده و مدیریت اطلاعات پرونده'
+            : 'مشاهده و ویرایش اطلاعات پرونده'
         }
-
-        descriptionId="party-details-description"
-
         onClose={onClose}
-
-        closeDisabled={isWorking}
-
+        closeDisabled={isSaving}
       />
 
-
-      <ModalShell.Body
-
-        scrollable
-
-        padded
-
-        className="party-details-modal__body"
-
-      >
-
-        {isLoading ? (
-
+      {isLoading ? (
+        <ModalShell.Body
+          padded
+          className="party-details-modal__body"
+        >
           <div
             className="party-details-modal__state"
             role="status"
           >
             در حال دریافت اطلاعات پرونده...
           </div>
+        </ModalShell.Body>
+      ) : loadError ? (
+        <ModalShell.Body
+          padded
+          className="party-details-modal__body"
+        >
+          <Alert
+            variant="danger"
+            role="alert"
+          >
+            {loadError}
+          </Alert>
 
-        ) : loadError ? (
-
-          <div className="party-details-modal__state">
-
-            <Alert
-              variant="danger"
-              role="alert"
-              title="دریافت اطلاعات ناموفق بود."
-            >
-              {loadError}
-            </Alert>
-
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={handleRetry}
-            >
-              تلاش مجدد
-            </Button>
-
-          </div>
-
-        ) : party ? (
-
-          <>
-
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleRetry}
+          >
+            تلاش مجدد
+          </Button>
+        </ModalShell.Body>
+      ) : party && draft ? (
+        <form
+          id="party-details-edit-form"
+          onSubmit={handleSave}
+        >
+          <ModalShell.Body
+            scrollable
+            padded
+            className="party-details-modal__body"
+          >
             {actionError && (
-
               <Alert
                 variant="danger"
                 role="alert"
-                title="اجرای عملیات ناموفق بود."
+                title="ذخیره اطلاعات ناموفق بود."
               >
                 {actionError}
               </Alert>
-
             )}
 
+            {showNameConflict && (
+              <Alert variant="warning">
+                <label className="party-details-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={confirmNameConflict}
+                    disabled={isSaving}
+                    onChange={(event) =>
+                      setConfirmNameConflict(
+                        event.target.checked
+                      )
+                    }
+                  />
+                  <span>
+                    تأیید می‌کنم این پرونده با وجود نام مشابه،
+                    هویت مستقلی دارد.
+                  </span>
+                </label>
+              </Alert>
+            )}
 
-            {/* تأیید عملیات غیرفعال‌سازی */}
-            {pendingConfirmation && (
+            {showSharedContactConflict && (
+              <Alert variant="warning">
+                <label className="party-details-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={confirmSharedContacts}
+                    disabled={isSaving}
+                    onChange={(event) =>
+                      setConfirmSharedContacts(
+                        event.target.checked
+                      )
+                    }
+                  />
+                  <span>
+                    استفاده مشترک از اطلاعات تماس انتخاب‌شده را
+                    تأیید می‌کنم.
+                  </span>
+                </label>
+              </Alert>
+            )}
 
-              <div className="party-details-confirmation">
+            {/* مشخصات اصلی */}
+            <section className="party-details-section">
+              <div className="party-details-section__heading">
+                <div>
+                  <h3>اطلاعات اصلی</h3>
+                  <p>مشخصات هویتی و وضعیت پرونده</p>
+                </div>
+              </div>
 
-                <Alert
-                  variant="warning"
-                  title="تأیید عملیات"
+              <div className="party-details-grid">
+                <FormField label="نام طرف‌حساب">
+                  <input
+                    type="text"
+                    value={draft.name}
+                    maxLength={150}
+                    disabled={
+                      isSaving ||
+                      !canUpdate ||
+                      party.partyType === 'system'
+                    }
+                    onChange={(event) =>
+                      updateDraftField(
+                        'name',
+                        event.target.value
+                      )
+                    }
+                  />
+                </FormField>
+
+                <div className="party-details-item">
+                  <span>کد طرف‌حساب</span>
+                  <strong dir="ltr">
+                    {party.partyCode}
+                  </strong>
+                </div>
+
+                <div className="party-details-item">
+                  <span>نوع هویت</span>
+                  <strong>
+                    {party.partyType === 'company'
+                      ? 'شرکت'
+                      : party.partyType === 'person'
+                        ? 'شخص'
+                        : 'سیستمی'}
+                  </strong>
+                </div>
+              </div>
+
+              {canDeactivate &&
+                party.partyType !== 'system' && (
+                  <label className="party-details-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={draft.isActive}
+                      disabled={isSaving}
+                      onChange={(event) =>
+                        updateDraftField(
+                          'isActive',
+                          event.target.checked
+                        )
+                      }
+                    />
+                    <span>طرف‌حساب فعال باشد</span>
+                  </label>
+                )}
+
+              <div className="party-details-item">
+                <span>وضعیت فعلی در دیتابیس</span>
+                <StatusBadge
+                  variant={
+                    party.isActive
+                      ? 'success'
+                      : 'neutral'
+                  }
                 >
-                  {getConfirmationMessage()}
-                </Alert>
+                  {party.isActive ? 'فعال' : 'غیرفعال'}
+                </StatusBadge>
+              </div>
+            </section>
 
-                <div className="party-details-actions">
+            {/* نقش‌ها */}
+            <section className="party-details-section">
+              <div className="party-details-section__heading">
+                <div>
+                  <h3>نقش‌های طرف‌حساب</h3>
+                  <p>نقش‌های موردنظر را انتخاب کن</p>
+                </div>
+              </div>
 
-                  <Button
-                    type="button"
-                    variant="danger"
-                    size="small"
-                    loading={isWorking}
-                    onClick={handleConfirmPendingAction}
-                  >
-                    تأیید غیرفعال‌سازی
-                  </Button>
+              <div className="party-details-list">
+                {displayedRoles.map((role) => {
+                  const checked = draft.roles.includes(
+                    role.code
+                  );
+
+                  const canSelect =
+                    availableRoleMap.has(role.code);
+
+                  return (
+                    <label
+                      className="party-details-list__item"
+                      key={role.code}
+                    >
+                      <span className="party-details-list__main">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={
+                            isSaving ||
+                            !canManageRoles ||
+                            !draft.isActive ||
+                            (!canSelect && !checked) ||
+                            (
+                              party.partyType === 'system' &&
+                              role.code !== 'customer'
+                            )
+                          }
+                          onChange={(event) =>
+                            toggleRole(
+                              role.code,
+                              event.target.checked
+                            )
+                          }
+                        />
+
+                        <strong>{role.name}</strong>
+                      </span>
+
+                      {role.historical && (
+                        <StatusBadge variant="neutral">
+                          نقش غیرفعال در سیستم
+                        </StatusBadge>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+
+              {party.roles.some((role) => !role.isActive) && (
+                <div className="party-details-management">
+                  <h4>سوابق نقش‌های غیرفعال</h4>
+
+                  {party.roles
+                    .filter((role) => !role.isActive)
+                    .map((role) => (
+                      <div
+                        className="party-details-list__item"
+                        key={role.id}
+                      >
+                        <strong>{role.name}</strong>
+                        <StatusBadge variant="neutral">
+                          غیرفعال
+                        </StatusBadge>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </section>
+
+            {/* اطلاعات تماس */}
+            <section className="party-details-section">
+              <div className="party-details-section__heading">
+                <div>
+                  <h3>اطلاعات تماس</h3>
+                  <p>
+                    ویرایش، افزودن یا غیرفعال‌کردن راه‌های ارتباطی
+                  </p>
+                </div>
+              </div>
+
+              {draft.contacts.map((contact) => (
+                <div
+                  className="party-details-contact party-details-contact--editing"
+                  key={contact.id}
+                >
+                  <div className="party-details-contact__main">
+                    <FormField label="نوع">
+                      <KeyboardSelect
+                        value={contact.type}
+                        options={CONTACT_TYPE_OPTIONS}
+                        disabled={
+                          isSaving ||
+                          !canManageContacts ||
+                          !draft.isActive ||
+                          !contact.isActive
+                        }
+                        onChange={(value) =>
+                          updateContact(
+                            contact.id,
+                            'type',
+                            value
+                          )
+                        }
+                        ariaLabel="نوع اطلاعات تماس"
+                      />
+                    </FormField>
+
+                    <FormField label="مقدار">
+                      <input
+                        type="text"
+                        value={contact.value}
+                        maxLength={100}
+                        disabled={
+                          isSaving ||
+                          !canManageContacts ||
+                          !draft.isActive ||
+                          !contact.isActive
+                        }
+                        onChange={(event) =>
+                          updateContact(
+                            contact.id,
+                            'value',
+                            event.target.value
+                          )
+                        }
+                      />
+                    </FormField>
+
+                    <FormField label="عنوان یا توضیح">
+                      <input
+                        type="text"
+                        value={contact.label}
+                        maxLength={80}
+                        disabled={
+                          isSaving ||
+                          !canManageContacts ||
+                          !draft.isActive ||
+                          !contact.isActive
+                        }
+                        onChange={(event) =>
+                          updateContact(
+                            contact.id,
+                            'label',
+                            event.target.value
+                          )
+                        }
+                      />
+                    </FormField>
+
+                    <label className="party-details-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={contact.isPrimary}
+                        disabled={
+                          isSaving ||
+                          !canManageContacts ||
+                          !draft.isActive ||
+                          !contact.isActive
+                        }
+                        onChange={() =>
+                          setPrimaryContact(contact.id)
+                        }
+                      />
+                      <span>تماس اصلی</span>
+                    </label>
+                  </div>
+
+                  <div className="party-details-contact__actions">
+                    {contact.isActive ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="small"
+                        disabled={
+                          isSaving ||
+                          !canManageContacts ||
+                          !draft.isActive
+                        }
+                        onClick={() =>
+                          deactivateContact(contact.id)
+                        }
+                      >
+                        غیرفعال‌سازی
+                      </Button>
+                    ) : contact.id.startsWith('new-') ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="small"
+                        disabled={isSaving}
+                        onClick={() =>
+                          removeNewContact(contact.id)
+                        }
+                      >
+                        حذف از فرم
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="small"
+                        disabled={isSaving}
+                        onClick={() =>
+                          restoreContact(contact.id)
+                        }
+                      >
+                        بازگردانی تغییر
+                      </Button>
+                    )}
+
+                    <StatusBadge
+                      variant={
+                        contact.isActive
+                          ? 'success'
+                          : 'neutral'
+                      }
+                    >
+                      {contact.isActive
+                        ? 'فعال'
+                        : 'غیرفعال در فرم'}
+                    </StatusBadge>
+                  </div>
+                </div>
+              ))}
+
+              {/* سابقه تماس‌های قبلاً غیرفعال‌شده */}
+              {party.contacts.some(
+                (contact) => !contact.isActive
+              ) && (
+                  <div className="party-details-management">
+                    <h4>سوابق اطلاعات تماس</h4>
+
+                    {party.contacts
+                      .filter((contact) => !contact.isActive)
+                      .map((contact) => (
+                        <div
+                          className="party-details-list__item"
+                          key={contact.id}
+                        >
+                          <div className="party-details-list__main">
+                            <strong>
+                              {contact.value}
+                            </strong>
+
+                            <span>
+                              {CONTACT_TYPE_LABELS[contact.type]}
+                            </span>
+                          </div>
+
+                          <StatusBadge variant="neutral">
+                            غیرفعال
+                          </StatusBadge>
+                        </div>
+                      ))}
+                  </div>
+                )}
+
+              {canManageContacts && draft.isActive && (
+                <div className="party-details-management">
+                  <h4>افزودن اطلاعات تماس</h4>
+
+                  <div className="party-details-form__grid">
+                    <FormField label="نوع اطلاعات تماس">
+                      <KeyboardSelect
+                        value={newContact.type}
+                        options={CONTACT_TYPE_OPTIONS}
+                        disabled={isSaving}
+                        onChange={(value) =>
+                          setNewContact((previous) => ({
+                            ...previous,
+                            type: value,
+                          }))
+                        }
+                        ariaLabel="نوع تماس جدید"
+                      />
+                    </FormField>
+
+                    <FormField label="مقدار">
+                      <input
+                        type="text"
+                        value={newContact.value}
+                        maxLength={100}
+                        disabled={isSaving}
+                        onChange={(event) =>
+                          setNewContact((previous) => ({
+                            ...previous,
+                            value: event.target.value,
+                          }))
+                        }
+                      />
+                    </FormField>
+
+                    <FormField label="عنوان یا توضیح">
+                      <input
+                        type="text"
+                        value={newContact.label}
+                        maxLength={80}
+                        disabled={isSaving}
+                        onChange={(event) =>
+                          setNewContact((previous) => ({
+                            ...previous,
+                            label: event.target.value,
+                          }))
+                        }
+                      />
+                    </FormField>
+                  </div>
+
+                  <label className="party-details-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={newContact.isPrimary}
+                      disabled={isSaving}
+                      onChange={(event) =>
+                        setNewContact((previous) => ({
+                          ...previous,
+                          isPrimary: event.target.checked,
+                        }))
+                      }
+                    />
+                    <span>تماس اصلی باشد</span>
+                  </label>
 
                   <Button
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={isWorking}
-                    onClick={() => setPendingConfirmation(null)}
+                    disabled={isSaving}
+                    onClick={handleAddContact}
                   >
-                    انصراف
+                    افزودن به فرم
                   </Button>
-
                 </div>
-
-              </div>
-
-            )}
-
-
-            {/* اطلاعات اصلی طرف‌حساب */}
-            <section className="party-details-section">
-
-              <div className="party-details-section__heading">
-
-                <div>
-                  <h3>اطلاعات اصلی</h3>
-                  <p>مشخصات هویتی و وضعیت پرونده</p>
-                </div>
-
-                <div className="party-details-actions">
-
-                  {canDeactivate && party.partyType !== 'system' && (
-
-                    party.isActive ? (
-
-                      <Button
-                        type="button"
-                        variant="danger"
-                        size="small"
-                        disabled={isWorking}
-                        onClick={() => requestConfirmation({
-                          type: 'party',
-                        })}
-                      >
-                        غیرفعال‌سازی پرونده
-                      </Button>
-
-                    ) : (
-
-                      <Button
-                        type="button"
-                        variant="success"
-                        size="small"
-                        loading={isWorking}
-                        onClick={handleActivateParty}
-                      >
-                        فعال‌سازی پرونده
-                      </Button>
-
-                    )
-
-                  )}
-
-                </div>
-
-              </div>
-
-
-              <div className="party-details-grid">
-
-                <div className="party-details-item">
-
-                  <span>نام طرف‌حساب</span>
-
-                  <strong>{party.name}</strong>
-
-                </div>
-
-
-                <div className="party-details-item">
-
-                  <span>کد طرف‌حساب</span>
-
-                  <strong dir="ltr">
-                    {party.partyCode}
-                  </strong>
-
-                </div>
-
-
-                <div className="party-details-item">
-
-                  <span>نوع هویت</span>
-
-                  <strong>
-                    {getPartyTypeLabel(party.partyType)}
-                  </strong>
-
-                </div>
-
-
-                <div className="party-details-item">
-
-                  <span>وضعیت پرونده</span>
-
-                  <StatusBadge
-                    variant={
-                      party.isActive
-                        ? 'success'
-                        : 'neutral'
-                    }
-                  >
-                    {party.isActive
-                      ? 'فعال'
-                      : 'غیرفعال'}
-                  </StatusBadge>
-
-                </div>
-
-              </div>
-
-
-              {canUpdate && party.partyType !== 'system' && (
-
-                <div className="party-details-edit">
-
-                  {!isEditingName ? (
-
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="small"
-                      disabled={isWorking}
-                      onClick={handleStartNameEdit}
-                    >
-                      ویرایش نام
-                    </Button>
-
-                  ) : (
-
-                    <form
-                      className="party-details-form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        void handleSaveName(false);
-                      }}
-                    >
-
-                      <FormField
-                        label="نام طرف‌حساب"
-                        className="party-details-form__field"
-                      >
-
-                        <input
-                          type="text"
-                          value={nameDraft}
-                          maxLength={150}
-                          autoComplete="off"
-                          disabled={isWorking}
-                          onChange={(event) => {
-                            setNameDraft(event.target.value);
-                            setNameConflictPending(false);
-                            setActionError('');
-                          }}
-                        />
-
-                      </FormField>
-
-
-                      <div className="party-details-actions">
-
-                        <Button
-                          type="submit"
-                          variant="primary"
-                          size="small"
-                          loading={isWorking}
-                        >
-                          ذخیره نام
-                        </Button>
-
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="small"
-                          disabled={isWorking}
-                          onClick={() => {
-                            setIsEditingName(false);
-                            setNameConflictPending(false);
-                            setNameDraft(party.name);
-                            setActionError('');
-                          }}
-                        >
-                          انصراف
-                        </Button>
-
-                      </div>
-
-
-                      {nameConflictPending && (
-
-                        <Alert variant="warning">
-
-                          <p>
-                            تأیید می‌کنم این طرف‌حساب با وجود نام مشابه، هویتی مستقل دارد.
-                          </p>
-
-                          <Button
-                            type="button"
-                            variant="warning"
-                            size="small"
-                            loading={isWorking}
-                            onClick={() => handleSaveName(true)}
-                          >
-                            تأیید و ذخیره نام
-                          </Button>
-
-                        </Alert>
-
-                      )}
-
-                    </form>
-
-                  )}
-
-                </div>
-
               )}
-
             </section>
-
-
-            {/* نقش‌های پرونده */}
-            <section className="party-details-section">
-
-              <div className="party-details-section__heading">
-
-                <div>
-                  <h3>نقش‌های طرف‌حساب</h3>
-                  <p>
-                    نقش‌های فعال و سوابق غیرفعال‌شده
-                  </p>
-                </div>
-
-              </div>
-
-
-              {party.roles.length === 0 ? (
-
-                <p className="party-details-muted">
-                  هیچ نقشی برای این طرف‌حساب ثبت نشده است.
-                </p>
-
-              ) : (
-
-                <div className="party-details-list">
-
-                  {party.roles.map((role) => {
-
-                    const canReactivate = roleOptions.some(
-                      (option) => option.code === role.code
-                    );
-
-
-                    return (
-
-                      <div
-                        className="party-details-list__item"
-                        key={role.id}
-                      >
-
-                        <div className="party-details-list__main">
-
-                          <strong>{role.name}</strong>
-
-                          <StatusBadge
-                            variant={
-                              role.isActive
-                                ? 'success'
-                                : 'neutral'
-                            }
-                          >
-                            {role.isActive
-                              ? 'فعال'
-                              : 'غیرفعال'}
-                          </StatusBadge>
-
-                        </div>
-
-
-                        {canManageRoles && party.isActive && (
-
-                          role.isActive ? (
-
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="small"
-                              disabled={isWorking}
-                              onClick={() => requestConfirmation({
-                                type: 'role',
-                                roleCode: role.code,
-                                roleName: role.name,
-                              })}
-                            >
-                              غیرفعال‌سازی نقش
-                            </Button>
-
-                          ) : canReactivate ? (
-
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="small"
-                              loading={isWorking}
-                              onClick={() => handleActivateRole(role)}
-                            >
-                              فعال‌سازی دوباره
-                            </Button>
-
-                          ) : null
-
-                        )}
-
-                      </div>
-
-                    );
-
-                  })}
-
-                </div>
-
-              )}
-
-
-              {canManageRoles && party.isActive && (
-
-                <div className="party-details-management">
-
-                  <h4>افزودن نقش به پرونده</h4>
-
-
-                  {roleOptionsError ? (
-
-                    <div className="party-details-state-error">
-
-                      <Alert
-                        variant="danger"
-                        role="alert"
-                      >
-                        {roleOptionsError}
-                      </Alert>
-
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="small"
-                        disabled={isLoadingRoles}
-                        onClick={() => {
-                          setRolesReloadToken(
-                            (previous) => previous + 1
-                          );
-                        }}
-                      >
-                        دریافت دوباره نقش‌ها
-                      </Button>
-
-                    </div>
-
-                  ) : isLoadingRoles ? (
-
-                    <p className="party-details-muted">
-                      در حال دریافت نقش‌ها...
-                    </p>
-
-                  ) : availableRoles.length === 0 ? (
-
-                    <p className="party-details-muted">
-                      نقش فعال دیگری برای اختصاص به این پرونده وجود ندارد.
-                    </p>
-
-                  ) : (
-
-                    <form
-                      className="party-details-form party-details-form--inline"
-                      onSubmit={handleAddRole}
-                    >
-
-                      <FormField
-                        label="نقش جدید"
-                        className="party-details-form__field"
-                      >
-
-                        <KeyboardSelect
-                          value={selectedRoleCode}
-                          options={[
-                            {
-                              value: '',
-                              label: 'انتخاب نقش',
-                            },
-                            ...availableRoles.map((role) => ({
-                              value: role.code,
-                              label: role.name,
-                            })),
-                          ]}
-                          onChange={setSelectedRoleCode}
-                          disabled={isWorking || isLoadingRoles}
-                          ariaLabel="انتخاب نقش جدید"
-                        />
-
-                      </FormField>
-
-
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="small"
-                        loading={isWorking}
-                      >
-                        افزودن نقش
-                      </Button>
-
-                    </form>
-
-                  )}
-
-                </div>
-
-              )}
-
-            </section>
-
-
-            {/* اطلاعات تماس */}
-            <section className="party-details-section">
-
-              <div className="party-details-section__heading">
-
-                <div>
-                  <h3>اطلاعات تماس</h3>
-                  <p>
-                    راه‌های ارتباطی و سوابق اطلاعات تماس
-                  </p>
-                </div>
-
-              </div>
-
-
-              {party.contacts.length === 0 ? (
-
-                <p className="party-details-muted">
-                  اطلاعات تماسی ثبت نشده است.
-                </p>
-
-              ) : (
-
-                <div className="party-details-list">
-
-                  {party.contacts.map((contact) => (
-
-                    <div
-                      className="party-details-contact"
-                      key={contact.id}
-                    >
-
-                      <div className="party-details-contact__main">
-
-                        <span>
-                          {getContactTypeLabel(contact.type)}
-                        </span>
-
-                        <strong
-                          dir={
-                            ['phone', 'email'].includes(contact.type)
-                              ? 'ltr'
-                              : undefined
-                          }
-                        >
-                          {contact.value}
-                        </strong>
-
-                        {contact.label && (
-                          <small>{contact.label}</small>
-                        )}
-
-                      </div>
-
-
-                      <div className="party-details-contact__actions">
-
-                        <div className="party-details-contact__badges">
-
-                          {contact.isPrimary && (
-
-                            <StatusBadge variant="info">
-                              اصلی
-                            </StatusBadge>
-
-                          )}
-
-                          <StatusBadge
-                            variant={
-                              contact.isActive
-                                ? 'success'
-                                : 'neutral'
-                            }
-                          >
-                            {contact.isActive
-                              ? 'فعال'
-                              : 'غیرفعال'}
-                          </StatusBadge>
-
-                        </div>
-
-
-                        {canManageContacts &&
-                          party.isActive &&
-                          contact.isActive && (
-
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="small"
-                              disabled={isWorking}
-                              onClick={() => requestConfirmation({
-                                type: 'contact',
-                                contactId: contact.id,
-                              })}
-                            >
-                              غیرفعال‌سازی
-                            </Button>
-
-                          )}
-
-                      </div>
-
-                    </div>
-
-                  ))}
-
-                </div>
-
-              )}
-
-
-              {canManageContacts && party.isActive && (
-
-                <div className="party-details-management">
-
-                  <h4>افزودن اطلاعات تماس</h4>
-
-
-                  <form
-                    className="party-details-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void handleAddContact(false);
-                    }}
-                  >
-
-                    <div className="party-details-form__grid">
-
-                      <FormField
-                        label="نوع اطلاعات تماس"
-                        className="party-details-form__field"
-                      >
-
-                        <KeyboardSelect
-                          value={contactForm.type}
-                          options={CONTACT_TYPE_OPTIONS}
-                          onChange={(value) =>
-                            updateContactField('type', value)
-                          }
-                          disabled={isWorking}
-                          ariaLabel="نوع اطلاعات تماس"
-                        />
-
-                      </FormField>
-
-
-                      <FormField
-                        label="مقدار اطلاعات تماس"
-                        className="party-details-form__field"
-                      >
-
-                        <input
-                          type="text"
-                          value={contactForm.value}
-                          maxLength={250}
-                          autoComplete="off"
-                          disabled={isWorking}
-                          onChange={(event) =>
-                            updateContactField(
-                              'value',
-                              event.target.value
-                            )
-                          }
-                        />
-
-                      </FormField>
-
-
-                      <FormField
-                        label="عنوان یا توضیح"
-                        className="party-details-form__field"
-                      >
-
-                        <input
-                          type="text"
-                          value={contactForm.label}
-                          maxLength={80}
-                          placeholder="مثلاً دفتر مرکزی"
-                          autoComplete="off"
-                          disabled={isWorking}
-                          onChange={(event) =>
-                            updateContactField(
-                              'label',
-                              event.target.value
-                            )
-                          }
-                        />
-
-                      </FormField>
-
-                    </div>
-
-
-                    <label className="party-details-checkbox">
-
-                      <input
-                        type="checkbox"
-                        checked={contactForm.isPrimary}
-                        disabled={isWorking}
-                        onChange={(event) =>
-                          updateContactField(
-                            'isPrimary',
-                            event.target.checked
-                          )
-                        }
-                      />
-
-                      <span>
-                        ثبت به‌عنوان اطلاعات تماس اصلی این نوع
-                      </span>
-
-                    </label>
-
-
-                    <div className="party-details-actions">
-
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="small"
-                        loading={isWorking}
-                      >
-                        ثبت اطلاعات تماس
-                      </Button>
-
-                    </div>
-
-
-                    {contactConflictPending && (
-
-                      <Alert variant="warning">
-
-                        <p>
-                          ثبت این اطلاعات تماس به‌صورت مشترک را تأیید می‌کنی؟
-                        </p>
-
-                        <div className="party-details-actions">
-
-                          <Button
-                            type="button"
-                            variant="warning"
-                            size="small"
-                            loading={isWorking}
-                            onClick={() => handleAddContact(true)}
-                          >
-                            تأیید اطلاعات تماس مشترک
-                          </Button>
-
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="small"
-                            disabled={isWorking}
-                            onClick={() => {
-                              setContactConflictPending(false);
-                              setActionError('');
-                            }}
-                          >
-                            انصراف
-                          </Button>
-
-                        </div>
-
-                      </Alert>
-
-                    )}
-
-                  </form>
-
-                </div>
-
-              )}
-
-            </section>
-
-
-            {!party.isActive && (
-
-              <Alert variant="info">
-
-                این پرونده غیرفعال است. برای مدیریت نقش‌ها و اطلاعات تماس، ابتدا پرونده را فعال کن.
-
-              </Alert>
-
-            )}
-
-          </>
-
-        ) : null}
-
-      </ModalShell.Body>
-
-
-      <ModalShell.Footer>
-
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={isWorking}
-          onClick={onClose}
-        >
-          بستن
-        </Button>
-
-      </ModalShell.Footer>
-
+          </ModalShell.Body>
+
+          <ModalShell.Footer>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={isSaving}
+              disabled={!hasChanges || isSaving}
+            >
+              ذخیره تغییرات
+            </Button>
+          </ModalShell.Footer>
+        </form>
+      ) : null}
     </ModalShell>
-
   );
-
 }
-
 
 export default PartyDetailsModal;

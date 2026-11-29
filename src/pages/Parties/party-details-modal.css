@@ -331,6 +331,36 @@
   gap: 10px;
 }
 
+/* =========================================
+   فرم یکپارچه ویرایش اطلاعات طرف‌حساب
+========================================= */
+
+.party-details-contact--editing {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.party-details-contact--editing .party-details-contact__main {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.party-details-contact--editing .party-details-contact__main input {
+  width: 100%;
+  min-width: 0;
+}
+
+.party-details-contact--editing .party-details-contact__actions {
+  justify-content: space-between;
+}
+
+.party-details-list__item input[type="checkbox"] {
+  accent-color: var(--color-primary);
+}
+
 
 /* =========================================
    نمایشگرهای کوچک
@@ -366,6 +396,14 @@
   }
 
   .party-details-contact__badges {
+    justify-content: flex-start;
+  }
+
+  .party-details-contact--editing .party-details-contact__main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .party-details-contact--editing .party-details-contact__actions {
     justify-content: flex-start;
   }
 

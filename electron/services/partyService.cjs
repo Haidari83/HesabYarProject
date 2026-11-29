@@ -1784,8 +1784,10 @@ function getPartyDetails(
     throw new Error('طرف‌حساب موردنظر پیدا نشد.');
   }
 
-
-  return party;
+  return {
+    ...party,
+    roleOptions: getPartyRoleOptions(database, actor),
+  };
 
 }
 
@@ -2646,6 +2648,736 @@ function setPartyRoleActive(
   }
 
 }
+
+function savePartyDetails(database, actor, partyId, input) {
+  if (
+    typeof partyId !== 'string' ||
+    !partyId.trim()
+  ) {
+    throw new Error('شناسه طرف‌حساب معتبر نیست.');
+  }
+
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    Array.isArray(input)
+  ) {
+    throw new Error('اطلاعات ویرایش طرف‌حساب معتبر نیست.');
+  }
+
+  const name =
+    typeof input.name === 'string'
+      ? input.name.trim()
+      : '';
+
+  if (!name || name.length > 150) {
+    throw new Error('نام طرف‌حساب معتبر نیست.');
+  }
+
+  if (typeof input.isActive !== 'boolean') {
+    throw new Error('وضعیت طرف‌حساب معتبر نیست.');
+  }
+
+  if (!Array.isArray(input.contacts)) {
+    throw new Error('فهرست اطلاعات تماس معتبر نیست.');
+  }
+
+  if (!Array.isArray(input.deactivateContactIds)) {
+    throw new Error('فهرست اطلاعات تماس غیرفعال‌شونده معتبر نیست.');
+  }
+
+  if (!Array.isArray(input.roles)) {
+    throw new Error(
+      'فهرست نقش‌های طرف‌حساب معتبر نیست.'
+    );
+  }
+
+  const roles = validatePartyRoles(input.roles);
+
+  const validatedContacts = validatePartyContacts(
+    input.contacts.map((contact) => ({
+      type: contact?.type,
+      value: contact?.value,
+      label: contact?.label,
+      isPrimary: contact?.isPrimary,
+    }))
+  ).map((contact, index) => ({
+    ...contact,
+    id: input.contacts[index]?.id ?? null,
+  }));
+
+  const normalizedName = normalizePartyText(name);
+  const updatedAt = new Date().toISOString();
+
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    const party = database.prepare(`
+      SELECT
+        id,
+        party_type,
+        name,
+        normalized_name,
+        is_active
+      FROM parties
+      WHERE id = ?
+      LIMIT 1
+    `).get(partyId);
+
+    if (!party) {
+      throw new Error('طرف‌حساب موردنظر پیدا نشد.');
+    }
+
+    const isActive = input.isActive;
+
+    if (
+      party.party_type === 'system' &&
+      (
+        name !== party.name ||
+        !isActive
+      )
+    ) {
+      throw new Error(
+        'اطلاعات هویتی یا وضعیت طرف‌حساب سیستمی قابل تغییر نیست.'
+      );
+    }
+
+    const nameChanged = name !== party.name;
+    const statusChanged =
+      Boolean(party.is_active) !== isActive;
+
+    const activeContacts = database.prepare(`
+      SELECT
+        id,
+        contact_type,
+        contact_value,
+        normalized_value,
+        label,
+        is_primary
+      FROM party_contacts
+      WHERE party_id = ?
+        AND is_active = 1
+    `).all(partyId);
+
+    const activeContactMap = new Map(
+      activeContacts.map((contact) => [
+        contact.id,
+        contact,
+      ])
+    );
+
+    const requestedIds = new Set();
+    const deactivateIds = new Set();
+
+    for (const id of input.deactivateContactIds) {
+      if (
+        typeof id !== 'string' ||
+        !id.trim() ||
+        deactivateIds.has(id)
+      ) {
+        throw new Error(
+          'شناسه اطلاعات تماس برای غیرفعال‌سازی معتبر نیست.'
+        );
+      }
+
+      deactivateIds.add(id);
+    }
+
+    const contactsToUpdate = [];
+    const contactsToAdd = [];
+    const contactsToReplace = [];
+
+    for (const contact of validatedContacts) {
+      if (contact.id === null) {
+        contactsToAdd.push(contact);
+        continue;
+      }
+
+      if (
+        typeof contact.id !== 'string' ||
+        !contact.id.trim() ||
+        requestedIds.has(contact.id)
+      ) {
+        throw new Error(
+          'شناسه اطلاعات تماس تکراری یا نامعتبر است.'
+        );
+      }
+
+      requestedIds.add(contact.id);
+
+      if (deactivateIds.has(contact.id)) {
+        throw new Error(
+          'یک اطلاعات تماس هم‌زمان برای فعال‌بودن و غیرفعال‌شدن انتخاب شده است.'
+        );
+      }
+
+      const existing = activeContactMap.get(contact.id);
+
+      if (!existing) {
+        throw new Error(
+          'اطلاعات تماس انتخاب‌شده متعلق به این پرونده نیست یا قبلاً غیرفعال شده است.'
+        );
+      }
+
+      const identityChanged =
+        existing.contact_type !== contact.type ||
+        existing.contact_value !== contact.value;
+
+      if (identityChanged) {
+        contactsToReplace.push({
+          previous: existing,
+          next: contact,
+        });
+        contactsToAdd.push(contact);
+      } else {
+        contactsToUpdate.push({
+          previous: existing,
+          next: contact,
+        });
+      }
+    }
+
+    for (const id of deactivateIds) {
+      if (!activeContactMap.has(id)) {
+        throw new Error(
+          'اطلاعات تماس برای غیرفعال‌سازی پیدا نشد.'
+        );
+      }
+    }
+
+    const contactsToDeactivate = new Set([
+      ...deactivateIds,
+      ...contactsToReplace.map(
+        (item) => item.previous.id
+      ),
+    ]);
+
+    for (const contact of activeContacts) {
+      if (
+        !requestedIds.has(contact.id) &&
+        !contactsToDeactivate.has(contact.id)
+      ) {
+        throw new Error(
+          'فهرست اطلاعات تماس ناقص است؛ لطفاً فرم را دوباره باز کنید.'
+        );
+      }
+    }
+
+    const currentRoleRows = database.prepare(`
+      SELECT role_code
+      FROM party_role_assignments
+      WHERE party_id = ?
+        AND is_active = 1
+    `).all(partyId);
+
+    const currentRoleCodes = new Set(
+      currentRoleRows.map((row) => row.role_code)
+    );
+
+    const desiredRoleCodes = new Set(roles);
+
+    const rolesToDeactivate = [
+      ...currentRoleCodes,
+    ].filter((code) => !desiredRoleCodes.has(code));
+
+    const rolesToAdd = roles.filter(
+      (code) => !currentRoleCodes.has(code)
+    );
+
+    if (
+      party.party_type === 'system' &&
+      roles.some((code) => code !== 'customer')
+    ) {
+      throw new Error(
+        'طرف‌حساب سیستمی فقط می‌تواند نقش مشتری داشته باشد.'
+      );
+    }
+
+    for (const code of rolesToAdd) {
+      const role = database.prepare(`
+        SELECT role_code, is_active
+        FROM party_roles
+        WHERE role_code = ?
+      `).get(code);
+
+      if (!role || !role.is_active) {
+        throw new Error(
+          'یکی از نقش‌های انتخاب‌شده وجود ندارد یا غیرفعال است.'
+        );
+      }
+    }
+
+    const contactsChanged =
+      contactsToAdd.length > 0 ||
+      contactsToDeactivate.size > 0 ||
+      contactsToUpdate.some(({ previous, next }) => (
+        previous.label !== next.label ||
+        Boolean(previous.is_primary) !== next.isPrimary
+      ));
+
+    const rolesChanged =
+      rolesToAdd.length > 0 ||
+      rolesToDeactivate.length > 0;
+
+    if (nameChanged) {
+      assertPermission(
+        database,
+        actor,
+        'parties.update'
+      );
+    }
+
+    if (statusChanged) {
+      assertPermission(
+        database,
+        actor,
+        'parties.deactivate'
+      );
+    }
+
+    if (contactsChanged) {
+      assertPermission(
+        database,
+        actor,
+        'parties.contacts.manage'
+      );
+    }
+
+    if (rolesChanged) {
+      assertPermission(
+        database,
+        actor,
+        'parties.roles.manage'
+      );
+    }
+
+    const hasChanges =
+      nameChanged ||
+      statusChanged ||
+      contactsChanged ||
+      rolesChanged;
+
+    if (!hasChanges) {
+      database.exec('COMMIT');
+      return selectPartyById(database, partyId);
+    }
+
+    if (nameChanged) {
+      const matches = findPartyIdentityMatchesInternal(
+        database,
+        name,
+        normalizedName,
+        []
+      );
+
+      const otherCandidates = matches.candidates.filter(
+        (candidate) => candidate.id !== partyId
+      );
+
+      if (
+        otherCandidates.length > 0 &&
+        input.confirmNameConflict !== true
+      ) {
+        throw new Error(
+          'نام مشابه در پرونده دیگری وجود دارد. پس از بررسی، تأیید تشابه را انتخاب و دوباره ذخیره کنید.'
+        );
+      }
+
+      if (otherCandidates.length > 0) {
+        writePartyIdentityDecision(
+          database,
+          actor,
+          {
+            name,
+            normalizedName,
+            contacts: [],
+          },
+          otherCandidates.map((candidate) => candidate.id),
+          'kept_separate',
+          partyId,
+          'تأیید حفظ هویت مستقل هنگام ویرایش اطلاعات',
+          updatedAt
+        );
+      }
+    }
+
+    const sharedContactDecisions = [];
+
+    for (const contact of contactsToAdd) {
+      const owners = findContactOwners(
+        database,
+        contact.type,
+        contact.normalizedValue
+      );
+
+      const otherOwners = owners.filter(
+        (owner) => owner.id !== partyId
+      );
+
+      if (
+        otherOwners.length > 0 &&
+        input.confirmSharedContacts !== true
+      ) {
+        throw new Error(
+          'یکی از اطلاعات تماس در پرونده دیگری نیز ثبت شده است. پس از بررسی، استفاده مشترک را تأیید و دوباره ذخیره کنید.'
+        );
+      }
+
+      if (otherOwners.length > 0) {
+        sharedContactDecisions.push({
+          contact,
+          otherOwners,
+        });
+      }
+    }
+
+    if (
+      !party.is_active &&
+      !isActive &&
+      (
+        contactsToAdd.length > 0 ||
+        rolesToAdd.length > 0
+      )
+    ) {
+      throw new Error(
+        'برای افزودن اطلاعات تماس یا نقش جدید، ابتدا پرونده را فعال کنید.'
+      );
+    }
+
+    // فعال‌سازی زودتر انجام می‌شود تا درج تماس و نقش جدید مجاز باشد.
+    if (!party.is_active && isActive) {
+      database.prepare(`
+        UPDATE parties
+        SET
+          is_active = 1,
+          deactivated_at = NULL,
+          deactivated_by_user_id = NULL
+        WHERE id = ?
+      `).run(partyId);
+
+      writePartyAudit(
+        database,
+        actor,
+        'parties.activated',
+        partyId,
+        {
+          previousStatus: false,
+          newStatus: true,
+        },
+        updatedAt
+      );
+    }
+
+    if (nameChanged) {
+      database.prepare(`
+        UPDATE parties
+        SET
+          name = ?,
+          normalized_name = ?
+        WHERE id = ?
+      `).run(name, normalizedName, partyId);
+
+      writePartyAudit(
+        database,
+        actor,
+        'parties.updated',
+        partyId,
+        {
+          previousName: party.name,
+          newName: name,
+        },
+        updatedAt
+      );
+    }
+
+    // غیرفعال‌سازی تماس‌های حذف‌شده یا جایگزین‌شده
+    for (const contactId of contactsToDeactivate) {
+      const previous = activeContactMap.get(contactId);
+
+      database.prepare(`
+        UPDATE party_contacts
+        SET
+          is_active = 0,
+          is_primary = 0,
+          deactivated_at = ?,
+          deactivated_by_user_id = ?
+        WHERE id = ?
+      `).run(updatedAt, actor.id, contactId);
+
+      const replacement = contactsToReplace.find(
+        (item) => item.previous.id === contactId
+      );
+
+      writePartyAudit(
+        database,
+        actor,
+        replacement
+          ? 'parties.contact.replaced'
+          : 'parties.contact.deactivated',
+        partyId,
+        {
+          contactId,
+          previousValue: previous.contact_value,
+          previousType: previous.contact_type,
+          newValue: replacement?.next.value ?? null,
+          newType: replacement?.next.type ?? null,
+        },
+        updatedAt
+      );
+    }
+
+    // ویرایش عنوان و وضعیت اصلی تماس بدون تغییر هویت رکورد
+    for (const { previous, next } of contactsToUpdate) {
+      const labelChanged =
+        (previous.label || '') !== next.label;
+
+      const primaryChanged =
+        Boolean(previous.is_primary) !== next.isPrimary;
+
+      if (!labelChanged && !primaryChanged) {
+        continue;
+      }
+
+      if (next.isPrimary) {
+        database.prepare(`
+          UPDATE party_contacts
+          SET is_primary = 0
+          WHERE party_id = ?
+            AND contact_type = ?
+            AND is_active = 1
+            AND id <> ?
+        `).run(partyId, next.type, previous.id);
+      }
+
+      database.prepare(`
+        UPDATE party_contacts
+        SET
+          label = ?,
+          is_primary = ?
+        WHERE id = ?
+      `).run(
+        next.label || null,
+        next.isPrimary ? 1 : 0,
+        previous.id
+      );
+
+      writePartyAudit(
+        database,
+        actor,
+        'parties.contact.updated',
+        partyId,
+        {
+          contactId: previous.id,
+          previousValue: previous.contact_value,
+          newValue: next.value,
+          previousLabel: previous.label || '',
+          newLabel: next.label,
+          previousPrimary: Boolean(previous.is_primary),
+          newPrimary: next.isPrimary,
+        },
+        updatedAt
+      );
+    }
+
+    // افزودن تماس‌های جدید و نسخه جدید تماس‌های ویرایش‌شده
+    for (const contact of contactsToAdd) {
+      if (contact.isPrimary) {
+        database.prepare(`
+          UPDATE party_contacts
+          SET is_primary = 0
+          WHERE party_id = ?
+            AND contact_type = ?
+            AND is_active = 1
+        `).run(partyId, contact.type);
+      }
+
+      const newContactId = crypto.randomUUID();
+
+      database.prepare(`
+        INSERT INTO party_contacts (
+          id,
+          party_id,
+          contact_type,
+          contact_value,
+          normalized_value,
+          label,
+          is_primary,
+          is_active,
+          created_at,
+          created_by_user_id
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+      `).run(
+        newContactId,
+        partyId,
+        contact.type,
+        contact.value,
+        contact.normalizedValue,
+        contact.label || null,
+        contact.isPrimary ? 1 : 0,
+        updatedAt,
+        actor.id
+      );
+
+      const replacement = contactsToReplace.find(
+        (item) => item.next === contact
+      );
+
+      if (!replacement) {
+        writePartyAudit(
+          database,
+          actor,
+          'parties.contact.added',
+          partyId,
+          {
+            contactId: newContactId,
+            previousValue: null,
+            newValue: contact.value,
+            contactType: contact.type,
+          },
+          updatedAt
+        );
+      }
+    }
+
+    for (const { contact, otherOwners } of sharedContactDecisions) {
+      const currentParty = {
+        name,
+        normalizedName,
+      };
+
+      writePartyIdentityDecision(
+        database,
+        actor,
+        {
+          name: currentParty.name,
+          normalizedName: currentParty.normalizedName,
+          contacts: [contact],
+        },
+        otherOwners.map((owner) => owner.id),
+        'kept_separate',
+        partyId,
+        'تأیید استفاده مشترک از اطلاعات تماس',
+        updatedAt
+      );
+    }
+
+    // غیرفعال‌سازی نقش‌هایی که از فرم برداشته شده‌اند
+    for (const roleCode of rolesToDeactivate) {
+      const assignment = database.prepare(`
+        SELECT id
+        FROM party_role_assignments
+        WHERE party_id = ?
+          AND role_code = ?
+          AND is_active = 1
+        LIMIT 1
+      `).get(partyId, roleCode);
+
+      if (!assignment) {
+        continue;
+      }
+
+      database.prepare(`
+        UPDATE party_role_assignments
+        SET
+          is_active = 0,
+          deactivated_at = ?,
+          deactivated_by_user_id = ?
+        WHERE id = ?
+      `).run(updatedAt, actor.id, assignment.id);
+
+      writePartyAudit(
+        database,
+        actor,
+        'parties.role.deactivated',
+        partyId,
+        {
+          roleCode,
+          isActive: false,
+        },
+        updatedAt
+      );
+    }
+
+    // افزودن نقش‌های جدید؛ سوابق قبلی دست‌نخورده باقی می‌مانند.
+    for (const roleCode of rolesToAdd) {
+      database.prepare(`
+        INSERT INTO party_role_assignments (
+          id,
+          party_id,
+          role_code,
+          is_active,
+          created_at,
+          created_by_user_id
+        )
+        VALUES (?, ?, ?, 1, ?, ?)
+      `).run(
+        crypto.randomUUID(),
+        partyId,
+        roleCode,
+        updatedAt,
+        actor.id
+      );
+
+      writePartyAudit(
+        database,
+        actor,
+        'parties.role.activated',
+        partyId,
+        {
+          roleCode,
+          isActive: true,
+        },
+        updatedAt
+      );
+    }
+
+    // غیرفعال‌سازی پرونده در انتها انجام می‌شود.
+    if (party.is_active && !isActive) {
+      database.prepare(`
+        UPDATE parties
+        SET
+          is_active = 0,
+          deactivated_at = ?,
+          deactivated_by_user_id = ?
+        WHERE id = ?
+      `).run(updatedAt, actor.id, partyId);
+
+      writePartyAudit(
+        database,
+        actor,
+        'parties.deactivated',
+        partyId,
+        {
+          previousStatus: true,
+          newStatus: false,
+        },
+        updatedAt
+      );
+    }
+
+    database.prepare(`
+      UPDATE parties
+      SET
+        updated_at = ?,
+        updated_by_user_id = ?
+      WHERE id = ?
+    `).run(updatedAt, actor.id, partyId);
+
+    database.exec('COMMIT');
+
+    return selectPartyById(database, partyId);
+
+  } catch (error) {
+    try {
+      database.exec('ROLLBACK');
+    } catch {
+      // خطای احتمالی بازگشت تراکنش نادیده گرفته می‌شود.
+    }
+
+    throw error;
+  }
+}
 /* =========================================
    دریافت فهرست نقش‌های فعال طرف‌حساب
 ========================================= */
@@ -2714,5 +3446,6 @@ module.exports = {
   normalizePartyContact,
 
   getPartyRoleOptions,
+  savePartyDetails,
 
 };

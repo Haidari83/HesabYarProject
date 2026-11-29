@@ -140,6 +140,13 @@ contextBridge.exposeInMainWorld('hesabyar', {
         'parties:details',
         partyId
       ),
+    // ذخیره یکپارچه اطلاعات طرف‌حساب
+    saveDetails: (partyId, input) =>
+      ipcRenderer.invoke(
+        'parties:save-details',
+        partyId,
+        input
+      ),
 
 
     // ایجاد طرف‌حساب

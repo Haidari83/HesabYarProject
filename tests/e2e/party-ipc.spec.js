@@ -129,6 +129,7 @@ test(
         'getDetails',
         'list',
         'listRoles',
+        'saveDetails',
         'setActive',
         'setContactActive',
         'setRoleActive',
@@ -304,6 +305,29 @@ test(
           created.id
         );
 
+        // آزمون مسیر جدید ذخیره یکپارچه
+        const unifiedSaved = await api.saveDetails(
+          created.id,
+          {
+            name: 'طرف‌حساب ذخیره یکپارچه IPC',
+
+            isActive: true,
+
+            roles: ['customer'],
+
+            contacts: finalDetails.contacts
+              .filter((contact) => contact.isActive)
+              .map((contact) => ({
+                id: contact.id,
+                type: contact.type,
+                value: contact.value,
+                label: contact.label,
+                isPrimary: contact.isPrimary,
+              })),
+
+            deactivateContactIds: [],
+          }
+        );
 
         return {
 
@@ -359,9 +383,9 @@ test(
           partyWasReactivated:
             partyEnabled.isActive === true,
 
-          finalPartyName: finalDetails.name,
+          finalPartyName: unifiedSaved.name,
 
-          finalPartyActive: finalDetails.isActive,
+          finalPartyActive: unifiedSaved.isActive,
 
         };
 
@@ -397,7 +421,7 @@ test(
       expect(partyResult.partyWasReactivated).toBe(true);
 
       expect(partyResult.finalPartyName)
-        .toBe('طرف‌حساب ویرایش‌شده IPC');
+        .toBe('طرف‌حساب ذخیره یکپارچه IPC');
 
       expect(partyResult.finalPartyActive).toBe(true);
 
