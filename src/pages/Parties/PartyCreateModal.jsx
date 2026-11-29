@@ -500,6 +500,8 @@ function PartyCreateModal({
 
         name: payload.name,
 
+        partyType: payload.partyType,
+
         contacts: payload.contacts,
 
       });

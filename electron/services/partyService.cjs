@@ -631,7 +631,8 @@ function findPartyIdentityMatchesInternal(
   database,
   name,
   normalizedName,
-  contacts
+  contacts,
+  partyType = null
 ) {
 
   const candidateMap = new Map();
@@ -801,6 +802,11 @@ function findPartyIdentityMatchesInternal(
 
     exactNameMatches.length === 1 &&
 
+      (
+        !partyType ||
+        exactNameMatches[0].partyType === partyType
+      ) &&
+
       contacts.length > 0 &&
 
       contactOwnerIds.length === 1 &&
@@ -896,12 +902,22 @@ function findPartyIdentityMatches(
   const contacts = validatePartyContacts(
     input.contacts
   );
+  const partyType = input.partyType ?? null;
 
+  if (
+    partyType !== null &&
+    !['person', 'company'].includes(partyType)
+  ) {
+    throw new Error(
+      'نوع هویت طرف‌حساب معتبر نیست.'
+    );
+  }
   const matches = findPartyIdentityMatchesInternal(
     database,
     name,
     normalizedName,
-    contacts
+    contacts,
+    partyType
   );
 
   return {
@@ -1246,7 +1262,9 @@ function createParty(database, actor, input) {
 
     validated.normalizedName,
 
-    validated.contacts
+    validated.contacts,
+
+    validated.partyType
 
   );
 

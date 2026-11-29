@@ -303,7 +303,95 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
 
     }
   );
+  it(
+    'برای دو نوع هویت متفاوت، تطبیق خودکار انجام نمی‌دهد',
+    () => {
 
+      // ابتدا یک شرکت با شماره تماس مشخص ایجاد می‌کنیم.
+      const company = createTestParty({
+        partyType: 'company',
+      });
+
+
+      // اکنون می‌خواهیم شخصی با همان نام و شماره تماس ثبت کنیم.
+      const matches = findPartyIdentityMatches(
+        database,
+        admin,
+        {
+          name: company.name,
+
+          partyType: 'person',
+
+          contacts: [
+            {
+              type: 'phone',
+              value: '+93 700 123 456',
+              isPrimary: true,
+            },
+          ],
+        }
+      );
+
+
+      // شرکت باید به‌عنوان پرونده مشابه شناسایی شود،
+      // اما نباید تطبیق خودکار انجام شود.
+      expect(matches).toMatchObject({
+
+        recommendedAction: 'contact_conflict',
+
+        requiresDecision: true,
+
+      });
+
+
+      expect(matches.candidates).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: company.id,
+            partyType: 'company',
+          }),
+        ])
+      );
+
+
+      // با تصمیم صریح کاربر، پرونده شخص جداگانه ایجاد می‌شود.
+      const person = createParty(
+        database,
+        admin,
+        {
+
+          name: company.name,
+
+          partyType: 'person',
+
+          roles: ['customer'],
+
+          contacts: [
+            {
+              type: 'phone',
+              value: '+93 700 123 456',
+              isPrimary: true,
+            },
+          ],
+
+          identityResolution: {
+            action: 'create_new',
+          },
+
+        }
+      );
+
+
+      expect(person.created).toBe(true);
+
+      expect(person.partyType).toBe('person');
+
+      expect(person.id).not.toBe(company.id);
+
+      expect(person.identityDecision).toBe('kept_separate');
+
+    }
+  );
 
   it(
     'در تشابه نام بدون شماره تماس، قبل از ایجاد پرونده تصمیم می‌خواهد',
