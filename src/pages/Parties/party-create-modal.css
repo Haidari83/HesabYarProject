@@ -1,0 +1,394 @@
+/* =========================================
+   پنجره ایجاد طرف‌حساب
+========================================= */
+
+.party-create-modal {
+  --ui-modal-max-width: 820px;
+}
+
+
+/* بدنه فرم */
+
+.party-create-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+
+/* =========================================
+   بخش‌های فرم
+========================================= */
+
+.party-create-section,
+.party-create-review {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  min-width: 0;
+  padding: 16px;
+
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+
+  background-color: var(--color-surface);
+}
+
+
+/* عنوان و توضیحات هر بخش */
+
+.party-create-section__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.party-create-section__heading h3 {
+  margin: 0;
+
+  color: var(--color-text);
+
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.party-create-section__heading p {
+  margin: 0;
+
+  color: var(--color-text-muted);
+
+  font-size: var(--font-size-2xs);
+  line-height: var(--line-height-relaxed);
+}
+
+
+/* =========================================
+   اطلاعات پایه
+========================================= */
+
+.party-create-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+
+/* =========================================
+   نقش‌های طرف‌حساب
+========================================= */
+
+.party-create-role-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.party-create-role-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+
+  min-height: 38px;
+  padding: 7px 11px;
+
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+
+  background-color: var(--color-surface);
+  color: var(--color-text-secondary);
+
+  font-size: var(--font-size-xs-compact);
+
+  cursor: pointer;
+}
+
+.party-create-role-option:has(input:checked) {
+  border-color: var(--color-accent);
+  background-color: var(--color-primary-soft-bg);
+  color: var(--color-primary-soft-text);
+}
+
+.party-create-role-option input,
+.party-create-primary-contact input,
+.party-create-candidate input {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+
+  margin: 0;
+
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.party-create-role-option input:disabled,
+.party-create-primary-contact input:disabled {
+  cursor: not-allowed;
+}
+
+.party-create-role-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.party-create-muted {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs-compact);
+}
+
+
+/* =========================================
+   اطلاعات تماس
+========================================= */
+
+.party-create-contacts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.party-create-contact {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+
+  min-width: 0;
+  padding: 13px;
+
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+
+  background-color: var(--color-surface-subtle);
+}
+
+.party-create-contact__fields {
+  display: grid;
+  grid-template-columns:
+    minmax(130px, 0.85fr) minmax(160px, 1.3fr) minmax(130px, 0.85fr);
+
+  gap: 11px;
+  align-items: start;
+
+  min-width: 0;
+}
+
+.party-create-contact__fields input[dir="ltr"] {
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.party-create-contact__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+
+  padding-top: 8px;
+
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.party-create-primary-contact {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+
+  color: var(--color-text-secondary);
+
+  font-size: var(--font-size-2xs);
+
+  cursor: pointer;
+}
+
+
+/* دکمه افزودن اطلاعات تماس */
+
+.party-create-add-contact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.party-create-add-contact>span {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+
+/* =========================================
+   مرحله بررسی هویت
+========================================= */
+
+.party-create-review {
+  gap: 16px;
+}
+
+.party-create-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+
+  padding: 14px;
+
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+
+  background-color: var(--color-surface-subtle);
+}
+
+.party-create-summary>div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+
+  min-width: 0;
+}
+
+.party-create-summary span {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+}
+
+.party-create-summary strong {
+  color: var(--color-text);
+  font-size: var(--font-size-xs-compact);
+  overflow-wrap: anywhere;
+}
+
+
+/* فهرست پرونده‌های مشابه */
+
+.party-create-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.party-create-candidate {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+
+  min-width: 0;
+  padding: 13px;
+
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+
+  background-color: var(--color-surface);
+
+  cursor: pointer;
+}
+
+.party-create-candidate:has(input:checked) {
+  border-color: var(--color-accent);
+  background-color: var(--color-primary-soft-bg);
+}
+
+.party-create-candidate input {
+  margin-top: 4px;
+}
+
+.party-create-candidate.is-disabled {
+  background-color: var(--color-surface-subtle);
+  cursor: not-allowed;
+}
+
+.party-create-candidate.is-disabled .party-create-candidate__content {
+  opacity: 0.65;
+}
+
+.party-create-candidate__content {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+
+  min-width: 0;
+}
+
+.party-create-candidate__content>strong {
+  color: var(--color-text);
+  font-size: var(--font-size-xs-compact);
+}
+
+.party-create-candidate__content>span {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+  overflow-wrap: anywhere;
+}
+
+.party-create-candidate__reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.party-create-candidate__reasons small {
+  padding: 3px 7px;
+
+  border-radius: var(--radius-sm);
+
+  background-color: var(--color-surface-muted);
+  color: var(--color-text-secondary);
+
+  font-size: var(--font-size-2xs);
+}
+
+.party-create-candidate__warning {
+  color: var(--color-danger-text);
+  font-size: var(--font-size-2xs);
+}
+
+.party-create-candidate--new {
+  border-style: dashed;
+}
+
+
+/* =========================================
+   واکنش‌گرایی
+========================================= */
+
+@media (max-width: 700px) {
+
+  .party-create-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .party-create-contact__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+}
+
+
+@media (max-width: 480px) {
+
+  .party-create-section,
+  .party-create-review {
+    padding: 12px;
+  }
+
+  .party-create-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .party-create-contact {
+    padding: 10px;
+  }
+
+  .party-create-add-contact {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .party-create-add-contact .ui-button {
+    width: 100%;
+  }
+
+}

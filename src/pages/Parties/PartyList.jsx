@@ -8,6 +8,7 @@ import EmptyState from '../../components/ui/EmptyState';
 import FormField from '../../components/ui/FormField';
 import KeyboardSelect from '../../components/ui/KeyboardSelect';
 import StatusBadge from '../../components/ui/StatusBadge';
+import PartyCreateModal from './PartyCreateModal';
 
 import { formatNumber } from '../../utils/numberFormat';
 
@@ -95,14 +96,22 @@ function PartyRoles({ roles = [] }) {
 
 
 // صفحه فهرست طرف‌حساب‌ها
-function PartyList() {
+function PartyList({ currentUser }) {
 
+  // بررسی مجوز ایجاد طرف‌حساب
+  const canCreateParties =
+    currentUser?.role === 'admin' ||
+    currentUser?.permissions?.includes('parties.create') === true;
   // داده‌های دریافتی از SQLite
   const [parties, setParties] = useState([]);
 
   const [totalCount, setTotalCount] = useState(0);
 
+  // وضعیت نمایش فرم ایجاد طرف‌حساب
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
+  // پیام موفقیت ایجاد یا تکمیل پرونده
+  const [successMessage, setSuccessMessage] = useState('');
   // عبارت جست‌وجوی واردشده توسط کاربر
   const [searchInput, setSearchInput] = useState('');
 
@@ -124,13 +133,6 @@ function PartyList() {
   const [loadError, setLoadError] = useState('');
 
   const [reloadToken, setReloadToken] = useState(0);
-
-
-  // تعداد کل صفحات
-  const totalPages = Math.max(
-    1,
-    Math.ceil(totalCount / PAGE_SIZE)
-  );
 
 
   // دریافت اطلاعات واقعی طرف‌حساب‌ها از SQLite
@@ -168,7 +170,7 @@ function PartyList() {
 
           status: statusFilter,
 
-          limit: PAGE_SIZE,
+          // limit: PAGE_SIZE,
 
           offset: (currentPage - 1) * PAGE_SIZE,
 
@@ -288,17 +290,46 @@ function PartyList() {
 
   }
 
+  // نمایش موقت پیام موفقیت به مدت سه ثانیه
+  useEffect(() => {
 
-  // اطلاعات صفحه‌بندی
-  const firstItemNumber = totalCount === 0
-    ? 0
-    : (currentPage - 1) * PAGE_SIZE + 1;
+    if (!successMessage) {
+      return undefined;
+    }
 
-  const lastItemNumber = Math.min(
-    currentPage * PAGE_SIZE,
-    totalCount
-  );
+    const timerId = window.setTimeout(() => {
+      setSuccessMessage('');
+    }, 3000);
 
+    return () => {
+      window.clearTimeout(timerId);
+    };
+
+  }, [successMessage]);
+
+
+  // دریافت نتیجه موفق ایجاد طرف‌حساب
+  function handlePartyCreated(result) {
+
+    setIsCreateModalOpen(false);
+
+    // بازگشت فهرست به حالت پیش‌فرض
+    setSearchInput('');
+    setSearch('');
+    setStatusFilter('active');
+    setCurrentPage(1);
+
+    // دریافت دوباره اطلاعات از دیتابیس
+    setReloadToken((previous) => previous + 1);
+
+    // نمایش پیام متناسب با نتیجه Backend
+    setSuccessMessage(
+      result.created
+        ? `طرف‌حساب «${result.name}» با موفقیت ایجاد شد.`
+        : `اطلاعات جدید به پرونده «${result.name}» افزوده شد.`
+    );
+
+  }
 
   // محتوای صفحه
   return (
@@ -381,56 +412,26 @@ function PartyList() {
           `${formatNumber(totalCount)} طرف‌حساب`
         }
 
-        className="party-list-table-shell"
+        // نمایش عملیات ایجاد فقط برای کاربر دارای مجوز
+        actions={
+          canCreateParties ? (
 
-        bordered
-
-        pagination={
-          totalCount > 0 ? (
-
-            <div className="party-list-pagination">
-
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                disabled={isLoading || currentPage <= 1}
-                onClick={() =>
-                  setCurrentPage((page) => page - 1)
-                }
-              >
-                قبلی
-              </Button>
-
-
-              <span>
-                نمایش {formatNumber(firstItemNumber)}
-                {' تا '}
-                {formatNumber(lastItemNumber)}
-                {' از '}
-                {formatNumber(totalCount)}
-              </span>
-
-
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                disabled={
-                  isLoading ||
-                  currentPage >= totalPages
-                }
-                onClick={() =>
-                  setCurrentPage((page) => page + 1)
-                }
-              >
-                بعدی
-              </Button>
-
-            </div>
+            <Button
+              type="button"
+              variant="primary"
+              size="small"
+              onClick={() => setIsCreateModalOpen(true)}
+              startIcon={<span aria-hidden="true">+</span>}
+            >
+              ایجاد طرف‌حساب
+            </Button>
 
           ) : null
         }
+
+        className="party-list-table-shell"
+
+        bordered
 
       >
 
@@ -639,7 +640,37 @@ function PartyList() {
 
       </DataTableShell>
 
-    </section>
+      {/* فرم ایجاد طرف‌حساب */}
+      {
+        isCreateModalOpen && (
+
+          <PartyCreateModal
+
+            onClose={() => setIsCreateModalOpen(false)}
+
+            onCreated={handlePartyCreated}
+
+          />
+
+        )
+      }
+
+
+      {/* پیام موفقیت عملیات */}
+      {
+        successMessage && (
+
+          <div
+            className="party-list-toast"
+            role="status"
+            aria-live="polite"
+          >
+            {successMessage}
+          </div>
+
+        )
+      }
+    </section >
 
   );
 

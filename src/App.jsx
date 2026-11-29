@@ -150,7 +150,7 @@ function ApplicationShell({
             ) : activePageId === 'new-sale' ? (
               <SalesEntry currentUser={currentUser} />
             ) : activePageId === 'parties' ? (
-              <PartyList />
+              <PartyList currentUser={currentUser} />
             ) : activePageId === 'users' ? (
               <UserManagement />
             ) : (

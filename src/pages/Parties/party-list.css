@@ -203,6 +203,31 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* =========================================
+   پیام موفقیت عملیات طرف‌حساب
+========================================= */
+
+.party-list-toast {
+  position: fixed;
+  z-index: 1500;
+  bottom: 20px;
+  left: 20px;
+
+  max-width: min(420px, calc(100vw - 40px));
+  padding: 12px 16px;
+
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-control);
+
+  background-color: var(--color-success-bg);
+  color: var(--color-success-text);
+
+  box-shadow: var(--shadow-overlay);
+
+  font-size: var(--font-size-xs-compact);
+  line-height: var(--line-height-relaxed);
+}
+
 
 /* =========================================
    نمایشگرهای کوچک
@@ -230,6 +255,18 @@
 
   .party-list-pagination {
     gap: 8px;
+  }
+
+}
+
+@media (max-width: 480px) {
+
+  .party-list-toast {
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+
+    max-width: none;
   }
 
 }
