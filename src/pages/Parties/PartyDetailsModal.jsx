@@ -548,6 +548,7 @@ function PartyDetailsModal({
       ) : party && draft ? (
         <form
           id="party-details-edit-form"
+          className='ui-modal__form'
           onSubmit={handleSave}
         >
           <ModalShell.Body
@@ -744,26 +745,6 @@ function PartyDetailsModal({
                   );
                 })}
               </div>
-
-              {party.roles.some((role) => !role.isActive) && (
-                <div className="party-details-management">
-                  <h4>سوابق نقش‌های غیرفعال</h4>
-
-                  {party.roles
-                    .filter((role) => !role.isActive)
-                    .map((role) => (
-                      <div
-                        className="party-details-list__item"
-                        key={role.id}
-                      >
-                        <strong>{role.name}</strong>
-                        <StatusBadge variant="neutral">
-                          غیرفعال
-                        </StatusBadge>
-                      </div>
-                    ))}
-                </div>
-              )}
             </section>
 
             {/* اطلاعات تماس */}
@@ -921,38 +902,6 @@ function PartyDetailsModal({
                   </div>
                 </div>
               ))}
-
-              {/* سابقه تماس‌های قبلاً غیرفعال‌شده */}
-              {party.contacts.some(
-                (contact) => !contact.isActive
-              ) && (
-                  <div className="party-details-management">
-                    <h4>سوابق اطلاعات تماس</h4>
-
-                    {party.contacts
-                      .filter((contact) => !contact.isActive)
-                      .map((contact) => (
-                        <div
-                          className="party-details-list__item"
-                          key={contact.id}
-                        >
-                          <div className="party-details-list__main">
-                            <strong>
-                              {contact.value}
-                            </strong>
-
-                            <span>
-                              {CONTACT_TYPE_LABELS[contact.type]}
-                            </span>
-                          </div>
-
-                          <StatusBadge variant="neutral">
-                            غیرفعال
-                          </StatusBadge>
-                        </div>
-                      ))}
-                  </div>
-                )}
 
               {canManageContacts && draft.isActive && (
                 <div className="party-details-management">

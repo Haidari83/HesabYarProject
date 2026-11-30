@@ -106,8 +106,22 @@
 
 .party-details-list {
   display: flex;
-  flex-direction: column;
+
+  flex-wrap: wrap;
+  align-items: stretch;
+  min-width: 0;
   gap: 8px;
+}
+
+/* هر نقش فقط به اندازه محتوایش جا می‌گیرد و هرگز از عرض والد بیشتر نمی‌شود */
+.party-details-list>.party-details-list__item {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.party-details-list__item strong {
+  overflow-wrap: anywhere;
 }
 
 .party-details-list__item,
