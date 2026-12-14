@@ -27,7 +27,7 @@ import './sales-documents.css';
 const DatePicker =
   DatePickerModule?.default?.default ??
   DatePickerModule?.default ??
-  DatePicker;
+  DatePickerModule;
 
 
 // تعداد فاکتورهای قابل نمایش در هر صفحه

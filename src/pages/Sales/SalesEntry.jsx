@@ -34,7 +34,7 @@ import './sales-entry.css';
 const DatePicker =
   DatePickerModule?.default?.default ??
   DatePickerModule?.default ??
-  DatePicker;
+  DatePickerModule;
 
 
 // حداکثر تعداد ردیف‌های فاکتور
