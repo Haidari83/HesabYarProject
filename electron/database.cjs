@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 
 /* =========================================
@@ -2252,7 +2252,7 @@ function createInitialSchema(database) {
 
 
     /* ثبت نسخه ۱ */
-    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    database.exec('PRAGMA user_version = 1');
 
     database.exec('COMMIT');
 
@@ -2268,6 +2268,347 @@ function createInitialSchema(database) {
 
   }
 
+}
+
+
+/* =========================================
+   مهاجرت نسخه ۱ به نسخه ۲؛ هسته حسابداری
+========================================= */
+
+function migrateVersion1To2(database) {
+
+  const now = new Date().toISOString();
+
+  const accounts = [
+    // دارایی‌ها
+    ['1000', 'دارایی‌ها', 'asset', 'debit', null, 0, null],
+    ['1100', 'دارایی‌های جاری', 'asset', 'debit', '1000', 0, null],
+    ['1101', 'صندوق‌ها و وجوه نقد', 'asset', 'debit', '1100', 1, 'cash'],
+    ['1102', 'موجودی بانک‌ها', 'asset', 'debit', '1100', 1, 'bank'],
+    ['1103', 'وجوه نقد در راه', 'asset', 'debit', '1100', 1, 'cash_in_transit'],
+    ['1104', 'دریافتنی از مشتریان', 'asset', 'debit', '1100', 1, 'receivables'],
+    ['1105', 'موجودی کالا', 'asset', 'debit', '1100', 1, 'inventory'],
+    ['1106', 'پیش‌پرداخت به تأمین‌کنندگان', 'asset', 'debit', '1100', 1, 'supplier_advances'],
+    ['1107', 'مالیات قابل بازیافت', 'asset', 'debit', '1100', 1, 'recoverable_tax'],
+    ['1108', 'پیش‌پرداخت‌ها و سایر دارایی‌های جاری', 'asset', 'debit', '1100', 1, 'prepayments'],
+    ['1200', 'دارایی‌های غیرجاری', 'asset', 'debit', '1000', 0, null],
+    ['1201', 'تجهیزات', 'asset', 'debit', '1200', 1, 'equipment'],
+    ['1202', 'اثاثیه و لوازم', 'asset', 'debit', '1200', 1, 'furniture'],
+    ['1291', 'استهلاک انباشته تجهیزات', 'asset', 'credit', '1200', 1, 'accumulated_depreciation_equipment'],
+    ['1292', 'استهلاک انباشته اثاثیه', 'asset', 'credit', '1200', 1, 'accumulated_depreciation_furniture'],
+
+    // بدهی‌ها
+    ['2000', 'بدهی‌ها', 'liability', 'credit', null, 0, null],
+    ['2100', 'بدهی‌های جاری', 'liability', 'credit', '2000', 0, null],
+    ['2101', 'پرداختنی به تأمین‌کنندگان', 'liability', 'credit', '2100', 1, 'payables'],
+    ['2102', 'پیش‌دریافت از مشتریان', 'liability', 'credit', '2100', 1, 'customer_advances'],
+    ['2103', 'حقوق پرداختنی', 'liability', 'credit', '2100', 1, 'wages_payable'],
+    ['2104', 'مالیات پرداختنی', 'liability', 'credit', '2100', 1, 'taxes_payable'],
+    ['2105', 'سایر پرداختنی‌ها و هزینه‌های تعهدشده', 'liability', 'credit', '2100', 1, 'other_payables'],
+    ['2106', 'وام‌های کوتاه‌مدت', 'liability', 'credit', '2100', 1, 'short_term_loans'],
+    ['2200', 'بدهی‌های غیرجاری', 'liability', 'credit', '2000', 0, null],
+    ['2201', 'وام‌های بلندمدت', 'liability', 'credit', '2200', 1, 'long_term_loans'],
+    ['2202', 'تعهدات اجاره بلندمدت', 'liability', 'credit', '2200', 1, 'long_term_lease'],
+
+    // حقوق مالکانه
+    ['3000', 'حقوق مالکانه', 'equity', 'credit', null, 0, null],
+    ['3100', 'سرمایه و حقوق مالکانه', 'equity', 'credit', '3000', 0, null],
+    ['3101', 'سرمایه مالک', 'equity', 'credit', '3100', 1, 'owner_capital'],
+    ['3102', 'آورده اضافی مالک', 'equity', 'credit', '3100', 1, 'additional_owner_contributions'],
+    ['3103', 'برداشت مالک', 'equity', 'debit', '3100', 1, 'owner_drawings'],
+    ['3104', 'سود و زیان انباشته سنوات قبل', 'equity', 'credit', '3100', 1, 'retained_earnings'],
+    ['3199', 'حساب موقت افتتاحیه', 'equity', 'credit', '3100', 1, 'opening_balance_clearing'],
+
+    // درآمدها
+    ['4000', 'درآمدها', 'revenue', 'credit', null, 0, null],
+    ['4100', 'درآمد عملیاتی', 'revenue', 'credit', '4000', 0, null],
+    ['4101', 'فروش کالا', 'revenue', 'credit', '4100', 1, 'sales_revenue'],
+    ['4102', 'برگشت از فروش', 'revenue', 'debit', '4100', 1, 'sales_returns'],
+    ['4103', 'تخفیف فروش', 'revenue', 'debit', '4100', 1, 'sales_discounts'],
+    ['4200', 'سایر درآمدهای عملیاتی', 'revenue', 'credit', '4000', 0, null],
+    ['4201', 'سایر درآمدهای عملیاتی', 'revenue', 'credit', '4200', 1, 'other_revenue'],
+    ['4202', 'سود حاصل از تعدیل موجودی', 'revenue', 'credit', '4200', 1, 'inventory_adjustment_gain'],
+    ['4300', 'درآمدهای غیرعملیاتی و ارزی', 'revenue', 'credit', '4000', 0, null],
+    ['4301', 'سود تحقق‌یافته ارز', 'revenue', 'credit', '4300', 1, 'realized_fx_gain'],
+    ['4302', 'سود تحقق‌نیافته ارز', 'revenue', 'credit', '4300', 1, 'unrealized_fx_gain'],
+
+    // بهای تمام‌شده و هزینه‌ها
+    ['5000', 'بهای تمام‌شده و هزینه‌ها', 'expense', 'debit', null, 0, null],
+    ['5100', 'بهای تمام‌شده و زیان موجودی', 'expense', 'debit', '5000', 0, null],
+    ['5101', 'بهای تمام‌شده کالای فروش‌رفته', 'expense', 'debit', '5100', 1, 'cost_of_goods_sold'],
+    ['5102', 'کسری و ضایعات موجودی', 'expense', 'debit', '5100', 1, 'inventory_loss'],
+    ['5103', 'کاهش ارزش موجودی', 'expense', 'debit', '5100', 1, 'inventory_write_down'],
+    ['5200', 'هزینه‌های عملیاتی', 'expense', 'debit', '5000', 0, null],
+    ['5201', 'حقوق و دستمزد', 'expense', 'debit', '5200', 1, 'wages_expense'],
+    ['5202', 'کرایه و اجاره', 'expense', 'debit', '5200', 1, 'rent_expense'],
+    ['5203', 'آب، برق و خدمات', 'expense', 'debit', '5200', 1, 'utilities_expense'],
+    ['5204', 'حمل و توزیع', 'expense', 'debit', '5200', 1, 'delivery_expense'],
+    ['5205', 'بسته‌بندی فروش', 'expense', 'debit', '5200', 1, 'packaging_expense'],
+    ['5206', 'تعمیر و نگهداری', 'expense', 'debit', '5200', 1, 'repair_expense'],
+    ['5207', 'تبلیغات و بازاریابی', 'expense', 'debit', '5200', 1, 'advertising_expense'],
+    ['5208', 'هزینه استهلاک', 'expense', 'debit', '5200', 1, 'depreciation_expense'],
+    ['5209', 'مطالبات سوخت‌شده', 'expense', 'debit', '5200', 1, 'bad_debt_expense'],
+    ['5210', 'کارمزد بانک و خدمات پرداخت', 'expense', 'debit', '5200', 1, 'bank_charges'],
+    ['5211', 'هزینه‌های اداری و عمومی', 'expense', 'debit', '5200', 1, 'administrative_expense'],
+    ['5300', 'زیان‌های مالی و ارزی', 'expense', 'debit', '5000', 0, null],
+    ['5301', 'زیان تحقق‌یافته ارز', 'expense', 'debit', '5300', 1, 'realized_fx_loss'],
+    ['5302', 'زیان تحقق‌نیافته ارز', 'expense', 'debit', '5300', 1, 'unrealized_fx_loss'],
+    ['5303', 'سایر هزینه‌های مالی', 'expense', 'debit', '5300', 1, 'other_financial_charges'],
+  ];
+
+  const mappings = [
+    ['cash', '1101'], ['bank', '1102'], ['cash_in_transit', '1103'],
+    ['receivables', '1104'], ['inventory', '1105'],
+    ['supplier_advances', '1106'], ['recoverable_tax', '1107'],
+    ['payables', '2101'], ['customer_advances', '2102'],
+    ['sales_revenue', '4101'], ['sales_returns', '4102'],
+    ['sales_discounts', '4103'], ['other_revenue', '4201'],
+    ['inventory_adjustment_gain', '4202'],
+    ['cost_of_goods_sold', '5101'], ['inventory_loss', '5102'],
+    ['opening_balance_clearing', '3199'],
+    ['realized_fx_gain', '4301'], ['realized_fx_loss', '5301'],
+    ['wages_expense', '5201'], ['rent_expense', '5202'],
+    ['utilities_expense', '5203'], ['delivery_expense', '5204'],
+    ['packaging_expense', '5205'], ['repair_expense', '5206'],
+    ['advertising_expense', '5207'], ['depreciation_expense', '5208'],
+    ['bad_debt_expense', '5209'], ['bank_charges', '5210'],
+    ['administrative_expense', '5211'],
+  ];
+
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS chart_of_accounts (
+        id TEXT PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        account_type TEXT NOT NULL CHECK (
+          account_type IN ('asset', 'liability', 'equity', 'revenue', 'expense')
+        ),
+        normal_side TEXT NOT NULL CHECK (normal_side IN ('debit', 'credit')),
+        parent_id TEXT,
+        is_postable INTEGER NOT NULL DEFAULT 0 CHECK (is_postable IN (0, 1)),
+        is_system INTEGER NOT NULL DEFAULT 1 CHECK (is_system IN (0, 1)),
+        system_key TEXT UNIQUE,
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT,
+        FOREIGN KEY (parent_id) REFERENCES chart_of_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS money_locations (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        location_type TEXT NOT NULL CHECK (location_type IN ('cash', 'bank')),
+        account_id TEXT NOT NULL,
+        currency_code TEXT NOT NULL,
+        bank_name TEXT,
+        account_reference TEXT,
+        notes TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT,
+        FOREIGN KEY (account_id) REFERENCES chart_of_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (currency_code) REFERENCES currencies(code) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS account_mappings (
+        mapping_key TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (account_id) REFERENCES chart_of_accounts(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS journal_entries (
+        id TEXT PRIMARY KEY,
+        entry_number TEXT NOT NULL UNIQUE,
+        entry_date TEXT NOT NULL CHECK (date(entry_date) IS NOT NULL AND date(entry_date) = entry_date),
+        memo TEXT NOT NULL CHECK (length(trim(memo)) > 0),
+        source_type TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        total_debit_base_scaled INTEGER NOT NULL CHECK (total_debit_base_scaled > 0),
+        total_credit_base_scaled INTEGER NOT NULL CHECK (total_credit_base_scaled > 0),
+        status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('posted', 'reversed')),
+        reversal_of_entry_id TEXT,
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT NOT NULL,
+        UNIQUE (source_type, source_id, event_type),
+        CHECK (total_debit_base_scaled = total_credit_base_scaled),
+        FOREIGN KEY (reversal_of_entry_id) REFERENCES journal_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS journal_lines (
+        id TEXT PRIMARY KEY,
+        journal_entry_id TEXT NOT NULL,
+        line_number INTEGER NOT NULL CHECK (line_number > 0),
+        account_id TEXT NOT NULL,
+        side TEXT NOT NULL CHECK (side IN ('debit', 'credit')),
+        amount_scaled INTEGER NOT NULL CHECK (amount_scaled > 0),
+        currency_code TEXT NOT NULL,
+        rate_num INTEGER NOT NULL CHECK (rate_num > 0),
+        rate_den INTEGER NOT NULL CHECK (rate_den > 0),
+        base_amount_scaled INTEGER NOT NULL CHECK (base_amount_scaled > 0),
+        party_id TEXT,
+        money_location_id TEXT,
+        description TEXT,
+        UNIQUE (journal_entry_id, line_number),
+        FOREIGN KEY (journal_entry_id) REFERENCES journal_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (account_id) REFERENCES chart_of_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (currency_code) REFERENCES currencies(code) ON DELETE RESTRICT,
+        FOREIGN KEY (party_id) REFERENCES parties(id) ON DELETE RESTRICT,
+        FOREIGN KEY (money_location_id) REFERENCES money_locations(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS accounting_periods (
+        id TEXT PRIMARY KEY,
+        period_name TEXT NOT NULL UNIQUE,
+        starts_on TEXT NOT NULL CHECK (date(starts_on) IS NOT NULL),
+        ends_on TEXT NOT NULL CHECK (date(ends_on) IS NOT NULL),
+        is_closed INTEGER NOT NULL DEFAULT 0 CHECK (is_closed IN (0, 1)),
+        closed_at TEXT,
+        closed_by_user_id TEXT,
+        created_at TEXT NOT NULL,
+        CHECK (date(starts_on) <= date(ends_on)),
+        FOREIGN KEY (closed_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_coa_parent_code
+        ON chart_of_accounts(parent_id, code);
+      CREATE INDEX IF NOT EXISTS idx_journal_entries_date
+        ON journal_entries(entry_date DESC, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_journal_entries_source
+        ON journal_entries(source_type, source_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_journal_entries_one_reversal
+        ON journal_entries(reversal_of_entry_id)
+        WHERE reversal_of_entry_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_journal_lines_account
+        ON journal_lines(account_id, journal_entry_id);
+      CREATE INDEX IF NOT EXISTS idx_journal_lines_party
+        ON journal_lines(party_id, account_id);
+      CREATE INDEX IF NOT EXISTS idx_journal_lines_money_location
+        ON journal_lines(money_location_id, currency_code);
+
+      CREATE TRIGGER IF NOT EXISTS prevent_journal_entry_update
+      BEFORE UPDATE ON journal_entries BEGIN
+        SELECT RAISE(ABORT, 'Posted journal entries are immutable.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_journal_entry_delete
+      BEFORE DELETE ON journal_entries BEGIN
+        SELECT RAISE(ABORT, 'Posted journal entries cannot be deleted.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_journal_line_update
+      BEFORE UPDATE ON journal_lines BEGIN
+        SELECT RAISE(ABORT, 'Posted journal lines are immutable.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_journal_line_delete
+      BEFORE DELETE ON journal_lines BEGIN
+        SELECT RAISE(ABORT, 'Posted journal lines cannot be deleted.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_system_account_delete
+      BEFORE DELETE ON chart_of_accounts WHEN OLD.is_system = 1 BEGIN
+        SELECT RAISE(ABORT, 'System accounts cannot be deleted.');
+      END;
+    `);
+
+    const insertAccount = database.prepare(`
+      INSERT OR IGNORE INTO chart_of_accounts (
+        id, code, name, account_type, normal_side, parent_id,
+        is_postable, is_system, system_key, is_active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?)
+    `);
+
+    for (const [code, name, type, normalSide, parentCode, isPostable, systemKey] of accounts) {
+      const parentId = parentCode ? `account-${parentCode}` : null;
+      insertAccount.run(
+        `account-${code}`,
+        code,
+        name,
+        type,
+        normalSide,
+        parentId,
+        isPostable,
+        systemKey,
+        now
+      );
+    }
+
+    const insertMapping = database.prepare(`
+      INSERT OR IGNORE INTO account_mappings (mapping_key, account_id, updated_at)
+      VALUES (?, ?, ?)
+    `);
+
+    for (const [mappingKey, accountCode] of mappings) {
+      insertMapping.run(mappingKey, `account-${accountCode}`, now);
+    }
+
+    // تأمین‌کننده عمومی برای خریدهایی که نام تأمین‌کننده در سند ثبت نشده است.
+    // این رکورد مانده‌های بدون طرف‌حساب مشخص را در دفتر تفصیلی قابل ردیابی نگه می‌دارد.
+    database.prepare(`
+      INSERT OR IGNORE INTO parties (
+        id, party_code, party_type, name, normalized_name,
+        system_code, is_active, created_at, created_by_user_id
+      )
+      VALUES (
+        'system-party-public-supplier', 'SYS-PUBLIC-SUPPLIER', 'company',
+        'تأمین‌کننده عمومی', 'تأمین‌کننده عمومی',
+        NULL, 1, ?, NULL
+      )
+    `).run(now);
+
+    database.prepare(`
+      INSERT OR IGNORE INTO party_role_assignments (
+        id, party_id, role_code, is_active, created_at, created_by_user_id
+      )
+      VALUES (
+        'system-public-supplier-role', 'system-party-public-supplier',
+        'supplier', 1, ?, NULL
+      )
+    `).run(now);
+
+    // صندوق اصلی افغانی به‌صورت خودکار ساخته می‌شود.
+    database.prepare(`
+      INSERT OR IGNORE INTO money_locations (
+        id, name, location_type, account_id, currency_code,
+        is_active, created_at, created_by_user_id
+      )
+      VALUES ('money-location-main-afn', 'صندوق اصلی', 'cash', 'account-1101', 'AFN', 1, ?, ?)
+    `).run(now, getSystemActorId(database));
+
+    database.exec('PRAGMA user_version = 2');
+    database.exec('COMMIT');
+
+  } catch (error) {
+
+    try {
+      database.exec('ROLLBACK');
+    } catch {
+      // خطای ثانویه بازگشت تراکنش نادیده گرفته می‌شود.
+    }
+
+    throw error;
+
+  }
+
+}
+
+// شناسه مدیر اولیه برای ثبت مالکیت صندوق پیش‌فرض در زمان مهاجرت.
+// اگر پایگاه داده هنوز مدیر نداشته باشد (اجرای نصب اولیه)، ایجاد صندوق به پس از setup موکول نمی‌شود؛
+// به همین دلیل ستون مالک ایجادکننده برای صندوق پیش‌فرض در نسخه ۲ اختیاری باقی می‌ماند.
+function getSystemActorId(database) {
+  const row = database.prepare(`
+    SELECT id FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1
+  `).get();
+  return row?.id || null;
 }
 
 
@@ -2308,17 +2649,25 @@ function openDatabase(databasePath) {
       );
     }
 
-    // ایجاد پایگاه داده در اولین اجرا
+    // ایجاد ساختار پایه برای پایگاه داده تازه
     if (currentVersion === 0) {
       createInitialSchema(database);
     }
 
-    // فقط نسخه ۱ پشتیبانی می‌شود
-    else if (currentVersion !== SCHEMA_VERSION) {
-      throw new Error(
-        'نسخه ساختار پایگاه داده پشتیبانی نمی‌شود. '
-        + 'برای استفاده از این نسخه، فایل پایگاه داده قبلی را حذف کنید.'
-      );
+    // اجرای مهاجرت‌های ترتیبی بدون حذف اطلاعات قبلی
+    let appliedVersion = Number(
+      database.prepare('PRAGMA user_version').get().user_version
+    );
+
+    while (appliedVersion < SCHEMA_VERSION) {
+      if (appliedVersion === 1) {
+        migrateVersion1To2(database);
+        appliedVersion = 2;
+      } else {
+        throw new Error(
+          `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`
+        );
+      }
     }
 
     return database;

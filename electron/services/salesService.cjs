@@ -4,6 +4,10 @@ const {
   assertPermission,
 } = require('./authorizationService.cjs');
 
+const {
+  postSalesDocumentAccounting,
+} = require('./accountingService.cjs');
+
 
 // مقیاس ذخیره مقدار و قیمت در پایگاه داده
 const VALUE_SCALE = 1_000_000n;
@@ -1581,7 +1585,8 @@ function postSalesDocument(
         document_type,
         document_date,
         status,
-        source_party_name
+        source_party_name,
+        party_id
       FROM inventory_documents
       WHERE id = ?
       LIMIT 1
@@ -2116,6 +2121,15 @@ function postSalesDocument(
       };
 
     });
+
+
+    // ثبت درآمد، دریافتنی مشتری و بهای تمام‌شده در همان تراکنش FIFO.
+    // اگر ثبت حسابداری شکست بخورد، خروج کالا و تخصیص FIFO نیز rollback می‌شود.
+    postSalesDocumentAccounting(
+      database,
+      actor,
+      document
+    );
 
 
     // ثبت فعالیت کاربر

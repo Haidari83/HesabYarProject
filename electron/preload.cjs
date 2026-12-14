@@ -433,4 +433,20 @@ contextBridge.exposeInMainWorld('hesabyar', {
         'inventory:stock:list'
       ),
   },
+
+  // API محدود و امن بخش مالی و حسابداری
+  finance: {
+    getOverview: () => ipcRenderer.invoke('finance:overview:get'),
+    getReports: (filters) => ipcRenderer.invoke('finance:reports:get', filters),
+    listAccounts: () => ipcRenderer.invoke('finance:accounts:list'),
+    listJournalEntries: (filters) => ipcRenderer.invoke('finance:journal:list', filters),
+    reverseJournalEntry: (entryId, reason) => ipcRenderer.invoke('finance:journal:reverse', entryId, reason),
+    getAccountLedger: (accountId) => ipcRenderer.invoke('finance:account:ledger', accountId),
+    listMoneyLocations: () => ipcRenderer.invoke('finance:money-locations:list'),
+    getOptions: () => ipcRenderer.invoke('finance:options:get'),
+    createMoneyLocation: (input) => ipcRenderer.invoke('finance:money-location:create', input),
+    createAccount: (input) => ipcRenderer.invoke('finance:account:create', input),
+    updateAccount: (accountId, input) => ipcRenderer.invoke('finance:account:update', accountId, input),
+    createVoucher: (input) => ipcRenderer.invoke('finance:voucher:create', input),
+  },
 });

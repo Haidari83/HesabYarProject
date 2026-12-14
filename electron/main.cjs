@@ -84,6 +84,21 @@ const {
   getSalesDocumentDetails,
 } = require('./services/salesService.cjs');
 
+const {
+  getOverview: getAccountingOverview,
+  getFinancialReports: getAccountingReports,
+  getAccounts: getAccountingAccounts,
+  getJournalEntries: getAccountingJournalEntries,
+  reverseJournalEntry: reverseAccountingJournalEntry,
+  getAccountLedger: getAccountingAccountLedger,
+  getMoneyLocations,
+  getAccountingOptions,
+  createMoneyLocation,
+  createCustomAccount,
+  updateCustomAccount,
+  createFinancialVoucher,
+} = require('./services/accountingService.cjs');
+
 // سرویس مدیریت طرف‌حساب‌ها
 const {
   findPartyIdentityMatches,
@@ -1350,6 +1365,70 @@ function registerIpcHandlers() {
 
     }
   );
+
+  /* =========================================
+     امور مالی و حسابداری
+  ========================================= */
+
+  ipcMain.handle('finance:overview:get', (event) => {
+    const actor = requireAuthenticatedSession(event);
+    return getAccountingOverview(database, actor);
+  });
+
+  ipcMain.handle('finance:reports:get', (event, filters) => {
+    const actor = requireAuthenticatedSession(event);
+    return getAccountingReports(database, actor, filters);
+  });
+
+  ipcMain.handle('finance:accounts:list', (event) => {
+    const actor = requireAuthenticatedSession(event);
+    return getAccountingAccounts(database, actor);
+  });
+
+  ipcMain.handle('finance:journal:list', (event, filters) => {
+    const actor = requireAuthenticatedSession(event);
+    return getAccountingJournalEntries(database, actor, filters);
+  });
+
+  ipcMain.handle('finance:journal:reverse', (event, entryId, reason) => {
+    const actor = requireAuthenticatedSession(event);
+    return reverseAccountingJournalEntry(database, actor, entryId, reason);
+  });
+
+  ipcMain.handle('finance:account:ledger', (event, accountId) => {
+    const actor = requireAuthenticatedSession(event);
+    return getAccountingAccountLedger(database, actor, accountId);
+  });
+
+  ipcMain.handle('finance:money-locations:list', (event) => {
+    const actor = requireAuthenticatedSession(event);
+    return getMoneyLocations(database, actor);
+  });
+
+  ipcMain.handle('finance:options:get', (event) => {
+    const actor = requireAuthenticatedSession(event);
+    return getAccountingOptions(database, actor);
+  });
+
+  ipcMain.handle('finance:money-location:create', (event, input) => {
+    const actor = requireAuthenticatedSession(event);
+    return createMoneyLocation(database, actor, input);
+  });
+
+  ipcMain.handle('finance:account:create', (event, input) => {
+    const actor = requireAuthenticatedSession(event);
+    return createCustomAccount(database, actor, input);
+  });
+
+  ipcMain.handle('finance:account:update', (event, accountId, input) => {
+    const actor = requireAuthenticatedSession(event);
+    return updateCustomAccount(database, actor, accountId, input);
+  });
+
+  ipcMain.handle('finance:voucher:create', (event, input) => {
+    const actor = requireAuthenticatedSession(event);
+    return createFinancialVoucher(database, actor, input);
+  });
 
 }
 

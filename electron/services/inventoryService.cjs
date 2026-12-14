@@ -7,6 +7,10 @@ const {
   assertPermission,
 } = require('./authorizationService.cjs');
 
+const {
+  postInventoryDocumentAccounting,
+} = require('./accountingService.cjs');
+
 
 // انواع اسناد ورودی و مجوز موردنیاز هرکدام
 const INVENTORY_ENTRY_TYPES = {
@@ -1385,7 +1389,9 @@ function postInventoryDocument(
         document_number,
         document_type,
         document_date,
-        status
+        status,
+        party_id,
+        source_party_name
       FROM inventory_documents
       WHERE id = ?
       LIMIT 1
@@ -1439,12 +1445,15 @@ function postInventoryDocument(
     const items = database.prepare(`
       SELECT
         id,
+        line_number,
         product_id,
         product_name_snapshot,
 
+        quantity_scaled,
         base_quantity_scaled,
 
         unit_price_scaled,
+        currency_code,
 
         conversion_num,
         conversion_den,
@@ -1733,6 +1742,16 @@ function postInventoryDocument(
       );
 
     }
+
+
+    // ثبت سند حسابداری در همان تراکنش ثبت گردش و لایه‌های FIFO.
+    // در صورت شکست ثبت مالی، کل ثبت نهایی سند انبار نیز بازگردانده می‌شود.
+    postInventoryDocumentAccounting(
+      database,
+      actor,
+      document,
+      validatedItems
+    );
 
 
     // ثبت فعالیت کاربر در تاریخچه سیستم

@@ -128,6 +128,22 @@ const PERMISSION_GROUPS = [
 
 
   {
+    id: 'finance',
+    label: 'امور مالی و حسابداری',
+    permissions: [
+      { key: 'finance.overview.view', label: 'مشاهده وضعیت مالی' },
+      { key: 'finance.accounts.view', label: 'مشاهده سرفصل‌های مالی' },
+      { key: 'finance.accounts.manage', label: 'مدیریت سرفصل‌های درآمد و هزینه' },
+      { key: 'finance.money.view', label: 'مشاهده صندوق‌ها و بانک‌ها' },
+      { key: 'finance.money.manage', label: 'مدیریت صندوق‌ها و بانک‌ها' },
+      { key: 'finance.transactions.create', label: 'ثبت دریافت، پرداخت و انتقال وجه' },
+      { key: 'finance.journal.view', label: 'مشاهده اسناد حسابداری' },
+      { key: 'finance.journal.reverse', label: 'برگشت اسناد حسابداری' },
+      { key: 'finance.reports.view', label: 'مشاهده گزارش‌های مالی' },
+    ],
+  },
+
+  {
     id: 'parties',
     label: 'طرف‌حساب‌ها',
     permissions: [

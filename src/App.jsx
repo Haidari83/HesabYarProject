@@ -17,6 +17,7 @@ import SalesDocuments from './pages/Sales/SalesDocuments';
 import SalesEntry from './pages/Sales/SalesEntry';
 import PartyList from './pages/Parties/PartyList';
 import UserManagement from './pages/Users/UserManagement';
+import FinanceDashboard from './pages/Finance/FinanceDashboard';
 
 import {
   navigationItems,
@@ -153,6 +154,11 @@ function ApplicationShell({
               <PartyList currentUser={currentUser} />
             ) : activePageId === 'users' ? (
               <UserManagement />
+            ) : activePageId?.startsWith('finance-') ? (
+              <FinanceDashboard
+                currentUser={currentUser}
+                initialTab={activePageId.replace('finance-', '')}
+              />
             ) : (
               <div className="page-demo-content">
                 <h2>{currentPage.title}</h2>
