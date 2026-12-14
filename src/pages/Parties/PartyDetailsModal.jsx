@@ -16,12 +16,6 @@ const CONTACT_TYPE_OPTIONS = [
   { value: 'other', label: 'سایر' },
 ];
 
-const CONTACT_TYPE_LABELS = {
-  phone: 'شماره تماس',
-  email: 'ایمیل',
-  address: 'نشانی',
-  other: 'سایر',
-};
 
 function hasPermission(user, permission) {
   return (

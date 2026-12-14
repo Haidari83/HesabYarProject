@@ -44,7 +44,7 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
   const [options, setOptions] = useState({ currencies: [], parties: [], baseCurrencyCode: 'AFN' });
   const [accountLedger, setAccountLedger] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
+  const [loadedContextKey, setLoadedContextKey] = useState(''); const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState(null);
 
@@ -90,6 +90,11 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
     ? initialTab
     : 'overview';
 
+  const dataContextKey = `${currentUser?.id ?? 'anonymous'}:${activeTab}`;
+
+  const isPageLoading =
+    isLoading || loadedContextKey !== dataContextKey;
+
   const sortedAccounts = useMemo(() => accounts.slice().sort((a, b) => a.code.localeCompare(b.code)), [accounts]);
 
   const incomeAccounts = useMemo(
@@ -117,57 +122,145 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  async function refreshData() {
+  async function refreshData(shouldApply = () => true) {
+    const requests = [];
+
+    if (canOverview) {
+      requests.push([
+        'overview',
+        window.hesabyar?.finance?.getOverview?.(),
+      ]);
+    }
+
+    if (canReports && activeTab === 'reports') {
+      requests.push([
+        'reports',
+        window.hesabyar?.finance?.getReports?.(reportRange),
+      ]);
+    }
+
+    if (canAccounts || canManageAccounts || canCreateTransactions) {
+      requests.push([
+        'accounts',
+        window.hesabyar?.finance?.listAccounts?.(),
+      ]);
+    }
+
+    if (canJournal) {
+      requests.push([
+        'journal',
+        window.hesabyar?.finance?.listJournalEntries?.({ limit: 100 }),
+      ]);
+    }
+
+    if (canMoney || canManageMoney || canCreateTransactions) {
+      requests.push([
+        'money',
+        window.hesabyar?.finance?.listMoneyLocations?.(),
+      ]);
+    }
+
+    if (canOverview || canCreateTransactions || canManageAccounts || canManageMoney) {
+      requests.push([
+        'options',
+        window.hesabyar?.finance?.getOptions?.(),
+      ]);
+    }
+
+    const results = await Promise.allSettled(
+      requests.map(async ([key, promise]) => {
+        if (!promise) {
+          throw new Error('سرویس مالی در دسترس نیست.');
+        }
+
+        return [key, await promise];
+      })
+    );
+
+    // اگر درخواست مربوط به تب قبلی باشد، نتیجه آن اعمال نمی‌شود.
+    if (!shouldApply()) return;
+
+    setError('');
+
+    const failures = [];
+
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        failures.push(
+          result.reason?.message ||
+          'دریافت بخشی از اطلاعات مالی ناموفق بود.'
+        );
+
+        continue;
+      }
+
+      const [key, data] = result.value;
+
+      if (key === 'overview') setOverview(data);
+      if (key === 'reports') setReportsData(data);
+      if (key === 'accounts') setAccounts(data);
+      if (key === 'journal') setJournalEntries(data);
+      if (key === 'money') setMoneyLocations(data);
+      if (key === 'options') setOptions(data);
+    }
+
+    if (
+      failures.length &&
+      !overview &&
+      !accounts.length &&
+      !journalEntries.length &&
+      !moneyLocations.length
+    ) {
+      setError(failures[0]);
+    }
+  }
+
+  async function refreshAfterAction() {
     setIsLoading(true);
     setError('');
 
-    const requests = [];
-    if (canOverview) requests.push(['overview', window.hesabyar?.finance?.getOverview?.()]);
-    if (canReports && activeTab === 'reports') requests.push(['reports', window.hesabyar?.finance?.getReports?.(reportRange)]);
-    if (canAccounts || canManageAccounts || canCreateTransactions) requests.push(['accounts', window.hesabyar?.finance?.listAccounts?.()]);
-    if (canJournal) requests.push(['journal', window.hesabyar?.finance?.listJournalEntries?.({ limit: 100 })]);
-    if (canMoney || canManageMoney || canCreateTransactions) requests.push(['money', window.hesabyar?.finance?.listMoneyLocations?.()]);
-    if (canOverview || canCreateTransactions || canManageAccounts || canManageMoney) requests.push(['options', window.hesabyar?.finance?.getOptions?.()]);
-
     try {
-      const results = await Promise.allSettled(
-        requests.map(async ([key, promise]) => {
-          if (!promise) throw new Error('سرویس مالی در دسترس نیست.');
-          return [key, await promise];
-        })
-      );
-
-      const failures = [];
-      for (const result of results) {
-        if (result.status === 'rejected') {
-          failures.push(result.reason?.message || 'دریافت بخشی از اطلاعات مالی ناموفق بود.');
-          continue;
-        }
-
-        const [key, data] = result.value;
-        if (key === 'overview') setOverview(data);
-        if (key === 'reports') setReportsData(data);
-        if (key === 'accounts') setAccounts(data);
-        if (key === 'journal') setJournalEntries(data);
-        if (key === 'money') setMoneyLocations(data);
-        if (key === 'options') setOptions(data);
-      }
-
-      if (failures.length && !overview && !accounts.length && !journalEntries.length && !moneyLocations.length) {
-        setError(failures[0]);
-      }
+      await refreshData();
     } catch (loadError) {
-      setError(loadError.message || 'بارگذاری اطلاعات مالی ناموفق بود.');
+      setError(
+        loadError?.message ||
+        'به‌روزرسانی اطلاعات مالی ناموفق بود.'
+      );
     } finally {
       setIsLoading(false);
     }
   }
 
   useEffect(() => {
-    refreshData();
-    // دسترسی‌ها با نشست کاربر ثابت می‌مانند؛ بارگذاری فقط هنگام ورود صفحه انجام می‌شود.
+    let isCurrent = true;
+
+    async function loadPageData() {
+      try {
+        await refreshData(() => isCurrent);
+      } catch (loadError) {
+        if (isCurrent) {
+          setError(
+            loadError?.message ||
+            'بارگذاری اطلاعات مالی ناموفق بود.'
+          );
+        }
+      } finally {
+        if (isCurrent) {
+          setLoadedContextKey(dataContextKey);
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void loadPageData();
+
+    return () => {
+      isCurrent = false;
+    };
+
+    // بارگذاری بر اساس کاربر و بخش مالی فعلی انجام می‌شود.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser?.id, activeTab]);
+  }, [dataContextKey]);
 
   async function handleLoadReports(event) {
     event.preventDefault();
@@ -197,7 +290,7 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
       });
       notify('success', `تراکنش با شماره ${result.entryNumber} ثبت شد.`);
       setVoucherForm((previous) => ({ ...previous, amount: '', memo: '', partyId: '' }));
-      await refreshData();
+      await refreshAfterAction();
     } catch (saveError) {
       setError(saveError.message || 'ثبت تراکنش مالی ناموفق بود.');
     } finally {
@@ -214,7 +307,7 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
       await window.hesabyar.finance.createMoneyLocation(locationForm);
       notify('success', 'محل نگهداری پول با موفقیت ایجاد شد.');
       setLocationForm((previous) => ({ ...previous, name: '', bankName: '', accountReference: '', notes: '' }));
-      await refreshData();
+      await refreshAfterAction();
     } catch (saveError) {
       setError(saveError.message || 'ایجاد صندوق یا حساب بانکی ناموفق بود.');
     } finally {
@@ -231,7 +324,7 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
       await window.hesabyar.finance.createAccount(accountForm);
       notify('success', 'سرفصل مالی جدید ایجاد شد.');
       setAccountForm((previous) => ({ ...previous, name: '' }));
-      await refreshData();
+      await refreshAfterAction();
     } catch (saveError) {
       setError(saveError.message || 'ایجاد سرفصل مالی ناموفق بود.');
     } finally {
@@ -249,7 +342,7 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
       notify('success', 'نام سرفصل تغییر کرد.');
       setRenameAccount(null);
       setRenameValue('');
-      await refreshData();
+      await refreshAfterAction();
     } catch (saveError) {
       setError(saveError.message || 'ویرایش سرفصل ناموفق بود.');
     } finally {
@@ -280,7 +373,7 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
         'اصلاح یا لغو ثبت قبلی'
       );
       notify('success', `سند ${result.reversedEntryNumber} با سند معکوس ${result.entryNumber} برگشت داده شد.`);
-      await refreshData();
+      await refreshAfterAction();
     } catch (reverseError) {
       setError(reverseError.message || 'برگشت سند حسابداری ناموفق بود.');
     }
@@ -473,11 +566,11 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
           <div><h2>اسناد ثبت‌شده حسابداری</h2><p>اسناد خرید و فروش به‌صورت خودکار ثبت می‌شوند؛ اصلاح سند ثبت‌شده با حذف یا ویرایش مستقیم انجام نمی‌شود.</p></div>
         </div>
         <JournalTable
-        entries={journalEntries}
-        baseCurrencyCode={options.baseCurrencyCode}
-        canReverse={canReverseJournal}
-        onReverse={handleReverseJournal}
-      />
+          entries={journalEntries}
+          baseCurrencyCode={options.baseCurrencyCode}
+          canReverse={canReverseJournal}
+          onReverse={handleReverseJournal}
+        />
       </section>
     );
   }
@@ -773,8 +866,13 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
   return (
     <div className="finance-dashboard">
       {error && <Alert variant="danger" inline closable onClose={() => setError('')}>{error}</Alert>}
-      {isLoading && <div className="finance-dashboard__loading">در حال دریافت اطلاعات مالی...</div>}
-      {!isLoading && content}
+      {isPageLoading && (
+        <div className="finance-dashboard__loading">
+          در حال دریافت اطلاعات مالی...
+        </div>
+      )}
+
+      {!isPageLoading && content}
       {toast && (
         <div className="finance-dashboard__toast" role="status" aria-live="polite">
           <Alert variant={toast.type === 'success' ? 'success' : 'danger'}>{toast.message}</Alert>
