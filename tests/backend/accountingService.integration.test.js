@@ -23,6 +23,7 @@ const {
   createMoneyLocation,
   getAccounts,
   getFinancialReports,
+  getDashboardData,
   getJournalEntries,
   getMoneyLocations,
   getOverview,
@@ -196,6 +197,111 @@ describe('موتور حسابداری یکپارچه', () => {
 
     const foreignKeyErrors = database.prepare('PRAGMA foreign_key_check').all();
     expect(foreignKeyErrors).toHaveLength(0);
+  });
+
+  it('قرض دریافتی، قرض پرداخت‌شده و بازپرداخت‌ها را مستقل از درآمد و هزینه ثبت می‌کند', () => {
+    addParty({ id: 'loan-counterparty', code: 'PTY-LOAN-01', name: 'طرف‌حساب قرض', role: 'customer' });
+    const cash = getMoneyLocations(database, admin)[0];
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      amount: '1000',
+      memo: 'سرمایه اولیه آزمون قرض',
+    });
+    createFinancialVoucher(database, admin, {
+      transactionType: 'loan_received',
+      loanTerm: 'short',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-counterparty',
+      amount: '300',
+      memo: 'دریافت قرض کوتاه‌مدت',
+    });
+    createFinancialVoucher(database, admin, {
+      transactionType: 'loan_repayment_made',
+      loanTerm: 'short',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-counterparty',
+      amount: '100',
+      memo: 'بازپرداخت بخشی از قرض دریافتی',
+    });
+    createFinancialVoucher(database, admin, {
+      transactionType: 'loan_given',
+      loanTerm: 'short',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-counterparty',
+      amount: '200',
+      memo: 'پرداخت قرض به طرف‌حساب',
+    });
+    createFinancialVoucher(database, admin, {
+      transactionType: 'loan_repayment_received',
+      loanTerm: 'short',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-counterparty',
+      amount: '50',
+      memo: 'دریافت بخشی از قرض پرداخت‌شده',
+    });
+
+    const dashboard = getDashboardData(database, admin, {
+      fromDate: '2026-01-01',
+      toDate: '2026-12-14',
+      groupBy: 'month',
+    });
+    const borrowedAccount = getAccounts(database, admin).find((account) => account.code === '2106');
+    const lentAccount = getAccounts(database, admin).find((account) => account.code === '1109');
+
+    expect(borrowedAccount.balanceBase).toBe(200);
+    expect(lentAccount.balanceBase).toBe(150);
+    expect(dashboard.position.cash).toBe(1050);
+    expect(dashboard.position.borrowedLoans).toBe(200);
+    expect(dashboard.position.lentLoans).toBe(150);
+    expect(dashboard.performance.revenue).toBe(0);
+    expect(dashboard.performance.expenses).toBe(0);
+    expect(dashboard.balanceSheet.difference).toBe(0);
+    expect(dashboard.transactionHistory.length).toBe(5);
+  });
+
+  it('مبلغ اضافه در وصول مشتری را بدون تأیید به پیش‌دریافت تبدیل نمی‌کند', () => {
+    addParty({ id: 'customer-extra', code: 'CUS-EXTRA-01', name: 'مشتری اضافه‌پرداخت', role: 'customer' });
+    const cash = getMoneyLocations(database, admin)[0];
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      amount: '100',
+      memo: 'تأمین وجه آزمون پیش‌دریافت',
+    });
+
+    expect(() => createFinancialVoucher(database, admin, {
+      transactionType: 'customer_receipt',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'customer-extra',
+      amount: '20',
+      memo: 'دریافت بیشتر از طلب',
+    })).toThrow('تأیید کن');
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'customer_receipt',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'customer-extra',
+      amount: '20',
+      memo: 'دریافت بیشتر از طلب با تأیید',
+      confirmExcessAdvance: true,
+    });
+
+    const reports = getFinancialReports(database, admin, {
+      fromDate: '2026-01-01',
+      toDate: '2026-12-14',
+    });
+    expect(reports.partyBalances.find((row) => row.accountCode === '2102')?.balance).toBe(20);
   });
 
   it('خرید و فروش موجودی را در همان تراکنش با حسابداری و FIFO ثبت می‌کند', () => {

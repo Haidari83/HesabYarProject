@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 
 /* =========================================
@@ -2601,6 +2601,67 @@ function migrateVersion1To2(database) {
 
 }
 
+/* =========================================
+   مهاجرت نسخه ۲ به نسخه ۳؛ حساب‌های قرض
+========================================= */
+function migrateVersion2To3(database) {
+  const now = new Date().toISOString();
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    const accounts = [
+      ['1109', 'قرض‌های پرداخت‌شده کوتاه‌مدت', 'asset', 'debit', '1100'],
+      ['1203', 'قرض‌های پرداخت‌شده بلندمدت', 'asset', 'debit', '1200'],
+    ];
+
+    const insertAccount = database.prepare(`
+      INSERT OR IGNORE INTO chart_of_accounts (
+        id, code, name, account_type, normal_side, parent_id,
+        is_postable, is_system, system_key, is_active, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, 1, ?)
+    `);
+
+    for (const [code, name, type, normalSide, parentCode] of accounts) {
+      insertAccount.run(
+        'account-' + code,
+        code,
+        name,
+        type,
+        normalSide,
+        'account-' + parentCode,
+        code === '1109' ? 'short_term_loan_receivable' : 'long_term_loan_receivable',
+        now
+      );
+    }
+
+    const mappings = [
+      ['short_term_loan_receivable', '1109'],
+      ['long_term_loan_receivable', '1203'],
+      ['short_term_loans', '2106'],
+      ['long_term_loans', '2201'],
+    ];
+    const insertMapping = database.prepare(`
+      INSERT OR IGNORE INTO account_mappings (mapping_key, account_id, updated_at)
+      VALUES (?, ?, ?)
+    `);
+
+    for (const [mappingKey, accountCode] of mappings) {
+      const account = database.prepare(
+        'SELECT id FROM chart_of_accounts WHERE code = ? AND is_active = 1 LIMIT 1'
+      ).get(accountCode);
+      if (!account) throw new Error('حساب موردنیاز برای مهاجرت مالی پیدا نشد: ' + accountCode);
+      insertMapping.run(mappingKey, account.id, now);
+    }
+
+    database.exec('PRAGMA user_version = 3');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
 // شناسه مدیر اولیه برای ثبت مالکیت صندوق پیش‌فرض در زمان مهاجرت.
 // اگر پایگاه داده هنوز مدیر نداشته باشد (اجرای نصب اولیه)، ایجاد صندوق به پس از setup موکول نمی‌شود؛
 // به همین دلیل ستون مالک ایجادکننده برای صندوق پیش‌فرض در نسخه ۲ اختیاری باقی می‌ماند.
@@ -2663,6 +2724,9 @@ function openDatabase(databasePath) {
       if (appliedVersion === 1) {
         migrateVersion1To2(database);
         appliedVersion = 2;
+      } else if (appliedVersion === 2) {
+        migrateVersion2To3(database);
+        appliedVersion = 3;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`

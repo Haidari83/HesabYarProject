@@ -4,1371 +4,858 @@ import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
 import FormField from '../../components/ui/FormField';
-import { hasPermission } from '../../routes/pageRegistry';
-
 import ModalShell from '../../components/ui/ModalShell';
+import PersianDatePicker from '../../components/ui/PersianDatePicker';
+import PartyCreateModal from '../Parties/PartyCreateModal';
+
+import {
+  formatPersianDate,
+  getTodayGregorianDate,
+  toGregorianDate,
+  toPersianDate,
+} from '../../utils/dateUtils';
+
 import FinanceDashboardCharts from './FinanceDashboardCharts';
+import './finance-unified.css';
 
-import './finance-dashboard.css';
+const PERIODS = [
+  { value: 'week', label: 'هفته' },
+  { value: 'month', label: 'ماه' },
+  { value: 'threeMonths', label: '۳ ماه' },
+  { value: 'sixMonths', label: '۶ ماه' },
+  { value: 'year', label: 'سال' },
+];
 
-function getLocalIsoDate(date = new Date()) {
-  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return localDate.toISOString().slice(0, 10);
-}
+const RECEIVE_TYPES = [
+  { value: 'customer_receipt', label: 'وصول طلب مشتری' },
+  { value: 'customer_advance', label: 'دریافت پیش‌پرداخت مشتری' },
+  { value: 'loan_received', label: 'دریافت قرض یا وام' },
+  { value: 'loan_repayment_received', label: 'دریافت بازپرداخت قرض داده‌شده' },
+  { value: 'owner_contribution', label: 'آورده مالک' },
+];
 
-const TODAY = getLocalIsoDate();
+const PAYMENT_TYPES = [
+  { value: 'supplier_payment', label: 'پرداخت بدهی تأمین‌کننده' },
+  { value: 'supplier_advance', label: 'پرداخت پیش‌پرداخت به تأمین‌کننده' },
+  { value: 'loan_given', label: 'قرض دادن به دیگران' },
+  { value: 'loan_repayment_made', label: 'بازپرداخت قرض دریافتی' },
+  { value: 'owner_withdrawal', label: 'برداشت مالک' },
+];
 
-function formatMoney(value, currency = 'AFN') {
+const TYPE_LABELS = {
+  income: 'ثبت درآمد',
+  expense: 'ثبت هزینه',
+  customer_receipt: 'وصول طلب مشتری',
+  customer_advance: 'دریافت پیش‌پرداخت مشتری',
+  supplier_payment: 'پرداخت بدهی تأمین‌کننده',
+  supplier_advance: 'پرداخت پیش‌پرداخت به تأمین‌کننده',
+  loan_received: 'دریافت قرض یا وام',
+  loan_given: 'قرض دادن به دیگران',
+  loan_repayment_received: 'دریافت بازپرداخت قرض',
+  loan_repayment_made: 'بازپرداخت قرض دریافتی',
+  owner_contribution: 'آورده مالک',
+  owner_withdrawal: 'برداشت مالک',
+};
+
+const PARTY_ROLES = {
+  customer_receipt: 'customer',
+  customer_advance: 'customer',
+  supplier_payment: 'supplier',
+  supplier_advance: 'supplier',
+};
+
+function formatMoney(value, currencyCode = 'AFN') {
   const amount = Number(value || 0);
-  return `${new Intl.NumberFormat('fa-AF', {
-    minimumFractionDigits: 0,
+  return new Intl.NumberFormat('fa-AF', {
     maximumFractionDigits: 2,
-  }).format(amount)} ${currency}`;
+    minimumFractionDigits: 0,
+  }).format(amount) + ' ' + currencyCode;
 }
 
 function formatDate(value) {
-  if (!value) return '—';
-  return new Intl.DateTimeFormat('fa-AF').format(new Date(`${value}T00:00:00`));
+  return formatPersianDate(value, 'DD MMMM YYYY');
 }
 
-function can(user, permission) {
-  return hasPermission(user, permission);
+function getWeekStart(today) {
+  const [year, month, day] = today.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const daysSinceSaturday = (date.getUTCDay() + 1) % 7;
+  date.setUTCDate(date.getUTCDate() - daysSinceSaturday);
+  return date.toISOString().slice(0, 10);
 }
 
-function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
-  const [overview, setOverview] = useState(null);
-  const [reportsData, setReportsData] = useState(null);
-  const [reportRange, setReportRange] = useState({
-    fromDate: `${TODAY.slice(0, 4)}-01-01`,
-    toDate: TODAY,
-  });
-  const [accounts, setAccounts] = useState([]);
-  const [journalEntries, setJournalEntries] = useState([]);
-  const [moneyLocations, setMoneyLocations] = useState([]);
-  const [options, setOptions] = useState({ currencies: [], parties: [], baseCurrencyCode: 'AFN' });
-  const [accountLedger, setAccountLedger] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadedContextKey, setLoadedContextKey] = useState(''); const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [toast, setToast] = useState(null);
+function getPresetRange(period, today = getTodayGregorianDate()) {
+  if (period === 'week') {
+    return {
+      fromDate: getWeekStart(today),
+      toDate: today,
+      groupBy: 'day',
+    };
+  }
 
+  const persianToday = toPersianDate(today);
+  const start = persianToday;
+  start.set('day', 1);
 
-  const [dashboardRange, setDashboardRange] = useState('month');
-  const [analytics, setAnalytics] = useState(null);
-  const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(false);
-  const [quickMenuOpen, setQuickMenuOpen] = useState(false);
-  const [quickAction, setQuickAction] = useState('');
+  if (period === 'threeMonths') {
+    start.subtract(2, 'month');
+  } else if (period === 'sixMonths') {
+    start.subtract(5, 'month');
+  } else if (period === 'year') {
+    start.set('month', 1);
+  }
 
+  return {
+    fromDate: toGregorianDate(start),
+    toDate: today,
+    groupBy: period === 'month' ? 'day' : period === 'threeMonths' ? 'week' : 'month',
+  };
+}
 
-  const [voucherForm, setVoucherForm] = useState({
-    transactionType: 'income',
-    entryDate: TODAY,
-    moneyLocationId: '',
-    destinationMoneyLocationId: '',
+function getOperationTypeOptions(action) {
+  if (action === 'receive') return RECEIVE_TYPES;
+  if (action === 'pay') return PAYMENT_TYPES;
+  return [{ value: action, label: TYPE_LABELS[action] }];
+}
+
+function getEmptyVoucher(type, defaultLocationId = '') {
+  return {
+    transactionType: type,
+    entryDate: getTodayGregorianDate(),
+    moneyLocationId: defaultLocationId,
     categoryAccountId: '',
     partyId: '',
     amount: '',
     memo: '',
-  });
+    loanTerm: 'short',
+    confirmExcessAdvance: false,
+  };
+}
 
-  const [locationForm, setLocationForm] = useState({
-    name: '',
-    locationType: 'cash',
-    currencyCode: 'AFN',
-    bankName: '',
-    accountReference: '',
-    notes: '',
-  });
+function getPartyBalance(data, partyId, accountCode, currencyCode) {
+  return (data?.partyBalances || []).find((row) =>
+    row.partyId === partyId &&
+    row.accountCode === accountCode &&
+    row.currencyCode === currencyCode
+  )?.balance || 0;
+}
 
-  const [accountForm, setAccountForm] = useState({
-    accountType: 'expense',
-    name: '',
-  });
+function FinanceDashboard({ currentUser }) {
+  const canCreateTransactions = currentUser?.role === 'admin' ||
+    currentUser?.permissions?.includes('finance.transactions.create') === true;
 
-  const [renameAccount, setRenameAccount] = useState(null);
-  const [renameValue, setRenameValue] = useState('');
+  const [period, setPeriod] = useState('month');
+  const filters = useMemo(() => getPresetRange(period), [period]);
+  const [dashboard, setDashboard] = useState(null);
+  const [options, setOptions] = useState({ parties: [], allParties: [], currencies: [], baseCurrencyCode: 'AFN' });
+  const [accounts, setAccounts] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  const [quickAction, setQuickAction] = useState('');
+  const [voucher, setVoucher] = useState(getEmptyVoucher('income'));
+  const [isSaving, setIsSaving] = useState(false);
+  const [isPartyModalOpen, setIsPartyModalOpen] = useState(false);
+  const [partyDefaultRoles, setPartyDefaultRoles] = useState([]);
+  const [detailView, setDetailView] = useState('');
+  const [ledger, setLedger] = useState(null);
+  const [isLedgerLoading, setIsLedgerLoading] = useState(false);
 
-  const canOverview = can(currentUser, 'finance.overview.view');
-  const canAccounts = can(currentUser, 'finance.accounts.view');
-  const canManageAccounts = can(currentUser, 'finance.accounts.manage');
-  const canJournal = can(currentUser, 'finance.journal.view');
-  const canReverseJournal = can(currentUser, 'finance.journal.reverse');
-  const canReports = can(currentUser, 'finance.reports.view');
-  const canMoney = can(currentUser, 'finance.money.view');
-  const canManageMoney = can(currentUser, 'finance.money.manage');
-  const canCreateTransactions = can(currentUser, 'finance.transactions.create');
-
-  const activeTab = 'overview';
-
-  const dataContextKey = `${currentUser?.id ?? 'anonymous'}:${activeTab}`;
-
-  const isPageLoading =
-    isLoading || loadedContextKey !== dataContextKey;
-
-  const sortedAccounts = useMemo(() => accounts.slice().sort((a, b) => a.code.localeCompare(b.code)), [accounts]);
+  const activeLocations = useMemo(
+    () => (dashboard?.position?.cashLocations || []).filter((item) => item.isActive),
+    [dashboard]
+  );
 
   const incomeAccounts = useMemo(
-    () => sortedAccounts.filter((account) => account.isPostable && account.isActive && account.accountType === 'revenue' && account.code.startsWith('42')),
-    [sortedAccounts]
+    () => accounts.filter((item) => item.isActive && item.isPostable && item.accountType === 'revenue' && item.code.startsWith('42')),
+    [accounts]
   );
 
   const expenseAccounts = useMemo(
-    () => sortedAccounts.filter((account) => account.isPostable && account.isActive && account.accountType === 'expense' && account.code.startsWith('52')),
-    [sortedAccounts]
+    () => accounts.filter((item) => item.isActive && item.isPostable && item.accountType === 'expense' && item.code.startsWith('52')),
+    [accounts]
   );
 
-  const selectedMoneyLocation = moneyLocations.find((item) => item.id === voucherForm.moneyLocationId);
-  const transferDestinations = moneyLocations.filter((item) =>
-    item.isActive && item.currencyCode === selectedMoneyLocation?.currencyCode && item.id !== selectedMoneyLocation?.id
-  );
-
-  function notify(type, message) {
-    setToast({ type, message });
-  }
-
-  useEffect(() => {
-    if (!toast) return undefined;
-    const timer = window.setTimeout(() => setToast(null), 3000);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
-
-  async function refreshData(shouldApply = () => true) {
-    const requests = [];
-
-    if (canOverview) {
-      requests.push([
-        'overview',
-        window.hesabyar?.finance?.getOverview?.(),
-      ]);
-    }
-
-    if (canReports && activeTab === 'reports') {
-      requests.push([
-        'reports',
-        window.hesabyar?.finance?.getReports?.(reportRange),
-      ]);
-    }
-
-    if (canAccounts || canManageAccounts || canCreateTransactions) {
-      requests.push([
-        'accounts',
-        window.hesabyar?.finance?.listAccounts?.(),
-      ]);
-    }
-
-    if (canJournal) {
-      requests.push([
-        'journal',
-        window.hesabyar?.finance?.listJournalEntries?.({ limit: 100 }),
-      ]);
-    }
-
-    if (canMoney || canManageMoney || canCreateTransactions) {
-      requests.push([
-        'money',
-        window.hesabyar?.finance?.listMoneyLocations?.(),
-      ]);
-    }
-
-    if (canOverview || canCreateTransactions || canManageAccounts || canManageMoney) {
-      requests.push([
-        'options',
-        window.hesabyar?.finance?.getOptions?.(),
-      ]);
-    }
-
-    const results = await Promise.allSettled(
-      requests.map(async ([key, promise]) => {
-        if (!promise) {
-          throw new Error('سرویس مالی در دسترس نیست.');
-        }
-
-        return [key, await promise];
-      })
-    );
-
-    // اگر درخواست مربوط به تب قبلی باشد، نتیجه آن اعمال نمی‌شود.
-    if (!shouldApply()) return;
-
-    setError('');
-
-    const failures = [];
-
-    for (const result of results) {
-      if (result.status === 'rejected') {
-        failures.push(
-          result.reason?.message ||
-          'دریافت بخشی از اطلاعات مالی ناموفق بود.'
-        );
-
-        continue;
-      }
-
-      const [key, data] = result.value;
-
-      if (key === 'overview') setOverview(data);
-      if (key === 'reports') setReportsData(data);
-      if (key === 'accounts') setAccounts(data);
-      if (key === 'journal') setJournalEntries(data);
-      if (key === 'money') setMoneyLocations(data);
-      if (key === 'options') setOptions(data);
-    }
-
-    if (
-      failures.length &&
-      !overview &&
-      !accounts.length &&
-      !journalEntries.length &&
-      !moneyLocations.length
-    ) {
-      setError(failures[0]);
-    }
-  }
-
-  async function refreshAfterAction() {
-    setIsLoading(true);
-    setError('');
-
-    try {
-      await refreshData();
-    } catch (loadError) {
-      setError(
-        loadError?.message ||
-        'به‌روزرسانی اطلاعات مالی ناموفق بود.'
+  const selectedLocation = activeLocations.find((item) => item.id === voucher.moneyLocationId);
+  const typeOptions = getOperationTypeOptions(quickAction);
+  const typeNeedsCategory = ['income', 'expense'].includes(voucher.transactionType);
+  const requiredPartyRole = PARTY_ROLES[voucher.transactionType] || '';
+  const typeNeedsParty = Boolean(requiredPartyRole) || [
+    'loan_received',
+    'loan_given',
+    'loan_repayment_received',
+    'loan_repayment_made',
+  ].includes(voucher.transactionType);
+  const partyIsOptional = typeNeedsCategory;
+  const partyChoices = useMemo(() => {
+    const source = options.allParties?.length ? options.allParties : options.parties;
+    if (requiredPartyRole) {
+      return source.filter((party) =>
+        party.roles?.includes(requiredPartyRole) || party.roleCode === requiredPartyRole
       );
-    } finally {
-      setIsLoading(false);
     }
+    return source;
+  }, [options, requiredPartyRole]);
+
+  const categoryChoices = voucher.transactionType === 'income' ? incomeAccounts : expenseAccounts;
+
+  const outstandingBeforePayment = useMemo(() => {
+    if (!selectedLocation || !voucher.partyId) return 0;
+    if (voucher.transactionType === 'customer_receipt') {
+      return getPartyBalance(dashboard, voucher.partyId, '1104', selectedLocation.currencyCode);
+    }
+    if (voucher.transactionType === 'supplier_payment') {
+      return getPartyBalance(dashboard, voucher.partyId, '2101', selectedLocation.currencyCode);
+    }
+    return 0;
+  }, [dashboard, selectedLocation, voucher.partyId, voucher.transactionType]);
+
+  const excessAmount = ['customer_receipt', 'supplier_payment'].includes(voucher.transactionType)
+    ? Math.max(0, Number(voucher.amount || 0) - outstandingBeforePayment)
+    : 0;
+
+  async function loadAuxiliaryData() {
+    const api = window.hesabyar?.finance;
+    if (!api?.getOptions) return;
+    const [nextOptions, nextAccounts] = await Promise.all([
+      api.getOptions(),
+      canCreateTransactions && api.listAccounts
+        ? api.listAccounts().catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    setOptions(nextOptions || { parties: [], allParties: [], currencies: [], baseCurrencyCode: 'AFN' });
+    setAccounts(Array.isArray(nextAccounts) ? nextAccounts : []);
   }
 
   useEffect(() => {
     let isCurrent = true;
 
-    async function loadPageData() {
+    async function loadDashboard() {
+      setIsLoading(true);
+      setError('');
       try {
-        await refreshData(() => isCurrent);
+        const api = window.hesabyar?.finance;
+        if (typeof api?.getDashboardData !== 'function') {
+          throw new Error('سرویس داشبورد مالی در دسترس نیست. برنامه را به‌روزرسانی کن.');
+        }
+        const [result, auxiliary] = await Promise.all([
+          api.getDashboardData(filters),
+          api.getOptions ? api.getOptions().catch(() => null) : Promise.resolve(null),
+        ]);
+        let nextAccounts = [];
+        if (canCreateTransactions && api.listAccounts) {
+          nextAccounts = await api.listAccounts().catch(() => []);
+        }
+        if (!isCurrent) return;
+        setDashboard(result);
+        if (auxiliary) setOptions(auxiliary);
+        setAccounts(Array.isArray(nextAccounts) ? nextAccounts : []);
       } catch (loadError) {
-        if (isCurrent) {
-          setError(
-            loadError?.message ||
-            'بارگذاری اطلاعات مالی ناموفق بود.'
-          );
-        }
+        if (isCurrent) setError(loadError?.message || 'بارگذاری داشبورد مالی ناموفق بود.');
       } finally {
-        if (isCurrent) {
-          setLoadedContextKey(dataContextKey);
-          setIsLoading(false);
-        }
+        if (isCurrent) setIsLoading(false);
       }
     }
 
-    void loadPageData();
-
-    return () => {
-      isCurrent = false;
-    };
-
-    // بارگذاری بر اساس کاربر و بخش مالی فعلی انجام می‌شود.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataContextKey]);
-
-  async function handleLoadReports(event) {
-    event.preventDefault();
-    if (!canReports) return;
-
-    setIsLoading(true);
-    setError('');
-    try {
-      const result = await window.hesabyar.finance.getReports(reportRange);
-      setReportsData(result);
-    } catch (reportError) {
-      setError(reportError.message || 'دریافت گزارش‌های مالی ناموفق بود.');
-    } finally {
-      setIsLoading(false);
-    }
-  }
-
-
-  async function handleCreateVoucher(event) {
-    event.preventDefault();
-    if (isSaving) return false;
-
-    setIsSaving(true);
-    setError('');
-
-    try {
-      const result = await window.hesabyar.finance.createVoucher({
-        ...voucherForm,
-      });
-
-      notify('success', `تراکنش با شماره ${result.entryNumber} ثبت شد.`);
-      setVoucherForm((previous) => ({
-        ...previous,
-        amount: '',
-        memo: '',
-        partyId: '',
-        categoryAccountId: '',
-      }));
-
-      await refreshAfterAction();
-      await loadDashboardAnalytics();
-      return true;
-    } catch (saveError) {
-      setError(saveError.message || 'ثبت تراکنش مالی ناموفق بود.');
-      return false;
-    } finally {
-      setIsSaving(false);
-    }
-  }
-
-
-  async function handleCreateLocation(event) {
-    event.preventDefault();
-    if (isSaving) return;
-
-    setIsSaving(true);
-    try {
-      await window.hesabyar.finance.createMoneyLocation(locationForm);
-      notify('success', 'محل نگهداری پول با موفقیت ایجاد شد.');
-      setLocationForm((previous) => ({ ...previous, name: '', bankName: '', accountReference: '', notes: '' }));
-      await refreshAfterAction();
-    } catch (saveError) {
-      setError(saveError.message || 'ایجاد صندوق یا حساب بانکی ناموفق بود.');
-    } finally {
-      setIsSaving(false);
-    }
-  }
-
-  async function handleCreateAccount(event) {
-    event.preventDefault();
-    if (isSaving) return;
-
-    setIsSaving(true);
-    try {
-      await window.hesabyar.finance.createAccount(accountForm);
-      notify('success', 'سرفصل مالی جدید ایجاد شد.');
-      setAccountForm((previous) => ({ ...previous, name: '' }));
-      await refreshAfterAction();
-    } catch (saveError) {
-      setError(saveError.message || 'ایجاد سرفصل مالی ناموفق بود.');
-    } finally {
-      setIsSaving(false);
-    }
-  }
-
-  async function handleRenameAccount(event) {
-    event.preventDefault();
-    if (!renameAccount || isSaving) return;
-
-    setIsSaving(true);
-    try {
-      await window.hesabyar.finance.updateAccount(renameAccount.id, { name: renameValue });
-      notify('success', 'نام سرفصل تغییر کرد.');
-      setRenameAccount(null);
-      setRenameValue('');
-      await refreshAfterAction();
-    } catch (saveError) {
-      setError(saveError.message || 'ویرایش سرفصل ناموفق بود.');
-    } finally {
-      setIsSaving(false);
-    }
-  }
-
-  async function handleOpenAccount(accountId) {
-    setAccountLedger(null);
-    if (!canJournal) return;
-
-    try {
-      const ledger = await window.hesabyar.finance.getAccountLedger(accountId);
-      setAccountLedger(ledger);
-    } catch (ledgerError) {
-      setError(ledgerError.message || 'دریافت گردش حساب ناموفق بود.');
-    }
-  }
-
-  async function handleReverseJournal(entry) {
-    if (!canReverseJournal || entry.isReversal || entry.isReversed) return;
-    const confirmed = window.confirm(`سند ${entry.entryNumber} برگشت داده شود؟ این کار سند معکوس جدید می‌سازد و سند اصلی را حذف نمی‌کند.`);
-    if (!confirmed) return;
-
-    try {
-      const result = await window.hesabyar.finance.reverseJournalEntry(
-        entry.id,
-        'اصلاح یا لغو ثبت قبلی'
-      );
-      notify('success', `سند ${result.reversedEntryNumber} با سند معکوس ${result.entryNumber} برگشت داده شد.`);
-      await refreshAfterAction();
-    } catch (reverseError) {
-      setError(reverseError.message || 'برگشت سند حسابداری ناموفق بود.');
-    }
-  }
-
-
-  function renderOverview() {
-    if (!canOverview) {
-      return (
-        <EmptyState
-          title="دسترسی به داشبورد مالی ندارید."
-          description="برای مشاهده اطلاعات مالی، مجوز مربوطه باید به حساب کاربری داده شود."
-        />
-      );
-    }
-
-    if (!overview) {
-      return (
-        <EmptyState
-          title="اطلاعات مالی هنوز آماده نیست."
-          description="با ثبت خرید، فروش و تراکنش‌های مالی، اطلاعات این داشبورد تکمیل می‌شود."
-        />
-      );
-    }
-
-    const currency = overview.baseCurrencyCode;
-
-    const cards = [
-      {
-        label: 'پول موجود',
-        value: overview.moneyAvailableBase,
-        icon: '◉',
-        tone: 'primary',
-      },
-      {
-        label: 'طلب از مشتریان',
-        value: overview.receivablesBase,
-        icon: '↙',
-        tone: 'blue',
-      },
-      {
-        label: 'بدهی به تأمین‌کنندگان',
-        value: overview.payablesBase,
-        icon: '↗',
-        tone: 'orange',
-      },
-      {
-        label: 'ارزش موجودی کالا',
-        value: overview.inventoryValueBase,
-        icon: '▦',
-        tone: 'purple',
-      },
-      {
-        label: 'درآمد سال جاری',
-        value: overview.yearRevenueBase,
-        icon: '+',
-        tone: 'green',
-      },
-      {
-        label: 'سود خالص سال جاری',
-        value: overview.yearProfitBase,
-        icon: '=',
-        tone: 'green',
-      },
-    ];
-
-    const ranges = [
-      { value: 'week', label: 'هفته' },
-      { value: 'month', label: 'ماه' },
-      { value: 'threeMonths', label: 'سه ماه' },
-      { value: 'year', label: 'سال' },
-    ];
-
-    const quickActions = [
-      { value: 'customer_receipt', label: 'پول گرفتم', symbol: '↓' },
-      { value: 'supplier_payment', label: 'پول دادم', symbol: '↑' },
-      { value: 'expense', label: 'ثبت هزینه', symbol: '−' },
-      { value: 'income', label: 'ثبت درآمد', symbol: '+' },
-    ];
-
-    function openQuickAction(action) {
-      setQuickAction(action);
-      setQuickMenuOpen(false);
-
-      setVoucherForm((previous) => ({
-        ...previous,
-        transactionType: action,
-        entryDate: TODAY,
-        amount: '',
-        memo: '',
-        partyId: '',
-        categoryAccountId: '',
-        moneyLocationId: moneyLocations.find((item) => item.isActive)?.id || '',
-      }));
-    }
-
-    const actionTitle = {
-      customer_receipt: 'ثبت دریافت از مشتری',
-      supplier_payment: 'ثبت پرداخت به تأمین‌کننده',
-      expense: 'ثبت هزینه جدید',
-      income: 'ثبت درآمد جدید',
-    };
-
-    const needsParty = ['customer_receipt', 'supplier_payment'].includes(
-      voucherForm.transactionType
-    );
-
-    const needsCategory = ['income', 'expense'].includes(
-      voucherForm.transactionType
-    );
-
-    const filteredParties = options.parties.filter((party) => (
-      party.roleCode === (
-        voucherForm.transactionType === 'customer_receipt'
-          ? 'customer'
-          : 'supplier'
-      )
-    ));
-
-    const categoryOptions = voucherForm.transactionType === 'income'
-      ? incomeAccounts
-      : expenseAccounts;
-
-    const activeLocations = moneyLocations.filter((item) => item.isActive);
-
-    return (
-      <>
-        <section className="finance-dashboard__welcome">
-          <div>
-            <span>نمای کلی وضعیت کسب‌وکار</span>
-            <h2>داشبورد مالی</h2>
-            <p>وضعیت پول، مطالبات، بدهی‌ها و عملکرد مالی فروشگاه</p>
-          </div>
-          <div className="finance-dashboard__date">
-            <span>امروز</span>
-            <strong>{formatDate(TODAY)}</strong>
-          </div>
-        </section>
-
-        <section className="finance-dashboard__summary-grid finance-dashboard__summary-grid--modern">
-          {cards.map((card) => (
-            <article className="finance-kpi-card" key={card.label}>
-              <div className="finance-kpi-card__top">
-                <span>{card.label}</span>
-                <span className={`finance-kpi-card__icon finance-kpi-card__icon--${card.tone}`}>
-                  {card.icon}
-                </span>
-              </div>
-              <strong>{formatMoney(card.value, currency)}</strong>
-            </article>
-          ))}
-        </section>
-
-        <section className="finance-dashboard__period">
-          <div>
-            <h2>عملکرد مالی</h2>
-            <p>درآمد، هزینه و گردش پول را در بازه‌های مختلف بررسی کن.</p>
-          </div>
-
-          <div className="finance-dashboard__range-switch" role="group" aria-label="بازه نمودار">
-            {ranges.map((range) => (
-              <button
-                key={range.value}
-                type="button"
-                className={dashboardRange === range.value ? 'is-active' : ''}
-                aria-pressed={dashboardRange === range.value}
-                onClick={() => setDashboardRange(range.value)}
-              >
-                {range.label}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {isAnalyticsLoading ? (
-          <div className="finance-dashboard__loading">
-            در حال دریافت آمار این بازه...
-          </div>
-        ) : (
-          <FinanceDashboardCharts data={analytics} />
-        )}
-
-        <section className="finance-dashboard__bottom-grid">
-          <article className="finance-panel">
-            <div className="finance-panel__heading">
-              <div>
-                <h2>خلاصه وضعیت مالی</h2>
-                <p>مجموع دارایی‌ها و بدهی‌های ثبت‌شده</p>
-              </div>
-            </div>
-
-            <div className="finance-dashboard__detail-row">
-              <span>مجموع دارایی‌ها</span>
-              <strong>{formatMoney(overview.assetsBase, currency)}</strong>
-            </div>
-            <div className="finance-dashboard__detail-row">
-              <span>مجموع بدهی‌ها</span>
-              <strong>{formatMoney(overview.liabilitiesBase, currency)}</strong>
-            </div>
-            <div className="finance-dashboard__detail-row">
-              <span>درآمد سال جاری</span>
-              <strong>{formatMoney(overview.yearRevenueBase, currency)}</strong>
-            </div>
-            <div className="finance-dashboard__detail-row">
-              <span>هزینه سال جاری</span>
-              <strong>{formatMoney(overview.yearExpensesBase, currency)}</strong>
-            </div>
-          </article>
-
-          <article className="finance-panel">
-            <div className="finance-panel__heading">
-              <div>
-                <h2>صندوق و بانک</h2>
-                <p>مانده محل‌های نگهداری پول</p>
-              </div>
-            </div>
-
-            {moneyLocations.filter((item) => item.isActive).length ? (
-              moneyLocations.filter((item) => item.isActive).map((location) => (
-                <div className="finance-dashboard__detail-row" key={location.id}>
-                  <span>
-                    {location.name}
-                    <small>{location.locationType === 'cash' ? 'صندوق' : 'بانک'} · {location.currencyCode}</small>
-                  </span>
-                  <strong>{formatMoney(location.balance, location.currencyCode)}</strong>
-                </div>
-              ))
-            ) : (
-              <EmptyState title="صندوق یا حساب بانکی فعالی وجود ندارد." />
-            )}
-          </article>
-        </section>
-
-        <Alert variant="info" inline>
-          دریافت پول از مشتری، درآمد جدید محسوب نمی‌شود؛ بلکه طلب قبلی را کاهش می‌دهد.
-          همچنین پرداخت به تأمین‌کننده، هزینه جدید نیست و بدهی قبلی را کاهش می‌دهد.
-        </Alert>
-
-        {canCreateTransactions && (
-          <div className="finance-quick-actions">
-            {quickMenuOpen && (
-              <div className="finance-quick-actions__menu">
-                <strong>چه عملیاتی می‌خواهی انجام بدهی؟</strong>
-                {quickActions.map((action) => (
-                  <button
-                    type="button"
-                    key={action.value}
-                    onClick={() => openQuickAction(action.value)}
-                  >
-                    <span>{action.symbol}</span>
-                    {action.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <button
-              type="button"
-              className="finance-quick-actions__trigger"
-              aria-label="عملیات مالی جدید"
-              aria-expanded={quickMenuOpen}
-              onClick={() => setQuickMenuOpen((value) => !value)}
-            >
-              {quickMenuOpen ? '×' : '+'}
-            </button>
-          </div>
-        )}
-
-        <ModalShell
-          open={Boolean(quickAction)}
-          onClose={() => !isSaving && setQuickAction('')}
-          size="medium"
-          ariaLabel={actionTitle[quickAction] || 'ثبت عملیات مالی'}
-          closeDisabled={isSaving}
-        >
-          <ModalShell.Header
-            title={actionTitle[quickAction] || 'ثبت عملیات مالی'}
-            description="اطلاعات عملیات را وارد و ثبت کن."
-            onClose={() => setQuickAction('')}
-            closeDisabled={isSaving}
-          />
-
-          <form onSubmit={async (event) => {
-            const saved = await handleCreateVoucher(event);
-            if (saved) setQuickAction('');
-          }}>
-            <ModalShell.Body className="finance-quick-actions__form">
-              <FormField label="تاریخ">
-                <input
-                  type="date"
-                  required
-                  max={TODAY}
-                  value={voucherForm.entryDate}
-                  onChange={(event) => setVoucherForm((previous) => ({
-                    ...previous,
-                    entryDate: event.target.value,
-                  }))}
-                />
-              </FormField>
-
-              {needsParty && (
-                <FormField label={voucherForm.transactionType === 'customer_receipt' ? 'مشتری' : 'تأمین‌کننده'}>
-                  <select
-                    required
-                    value={voucherForm.partyId}
-                    onChange={(event) => setVoucherForm((previous) => ({
-                      ...previous,
-                      partyId: event.target.value,
-                    }))}
-                  >
-                    <option value="">انتخاب کن</option>
-                    {filteredParties.map((party) => (
-                      <option key={party.id} value={party.id}>{party.name}</option>
-                    ))}
-                  </select>
-                </FormField>
-              )}
-
-              {needsCategory && (
-                <FormField label={voucherForm.transactionType === 'income' ? 'دسته درآمد' : 'دسته هزینه'}>
-                  <select
-                    required
-                    value={voucherForm.categoryAccountId}
-                    onChange={(event) => setVoucherForm((previous) => ({
-                      ...previous,
-                      categoryAccountId: event.target.value,
-                    }))}
-                  >
-                    <option value="">انتخاب کن</option>
-                    {categoryOptions.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-              )}
-
-              <FormField label="صندوق یا حساب بانکی">
-                <select
-                  required
-                  value={voucherForm.moneyLocationId}
-                  onChange={(event) => setVoucherForm((previous) => ({
-                    ...previous,
-                    moneyLocationId: event.target.value,
-                  }))}
-                >
-                  <option value="">انتخاب کن</option>
-                  {activeLocations.map((location) => (
-                    <option key={location.id} value={location.id}>
-                      {location.name} ـ {location.currencyCode}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-
-              <FormField label="مبلغ">
-                <input
-                  required
-                  min="0.01"
-                  step="0.01"
-                  type="number"
-                  inputMode="decimal"
-                  dir="ltr"
-                  value={voucherForm.amount}
-                  onChange={(event) => setVoucherForm((previous) => ({
-                    ...previous,
-                    amount: event.target.value,
-                  }))}
-                  placeholder="0.00"
-                />
-              </FormField>
-
-              <FormField label="توضیحات">
-                <textarea
-                  required
-                  rows={3}
-                  maxLength={300}
-                  value={voucherForm.memo}
-                  onChange={(event) => setVoucherForm((previous) => ({
-                    ...previous,
-                    memo: event.target.value,
-                  }))}
-                  placeholder="شرح کوتاه عملیات..."
-                />
-              </FormField>
-
-              {!activeLocations.length && (
-                <Alert variant="warning" inline>
-                  برای ثبت عملیات، ابتدا باید صندوق یا حساب بانکی فعال داشته باشی.
-                </Alert>
-              )}
-            </ModalShell.Body>
-
-            <ModalShell.Footer>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={isSaving}
-                onClick={() => setQuickAction('')}
-              >
-                انصراف
-              </Button>
-              <Button
-                type="submit"
-                loading={isSaving}
-                disabled={!activeLocations.length}
-              >
-                ثبت عملیات
-              </Button>
-            </ModalShell.Footer>
-          </form>
-        </ModalShell>
-      </>
-    );
-  }
-
-  function getDepth(account) {
-    let depth = 0;
-    let parentId = account.parentId;
-    const visited = new Set();
-    const accountById = new Map(accounts.map((item) => [item.id, item]));
-    while (parentId && !visited.has(parentId)) {
-      visited.add(parentId);
-      depth += 1;
-      parentId = accountById.get(parentId)?.parentId || null;
-    }
-    return depth;
-  }
-
-  function renderAccounts() {
-    if (!canAccounts && !canManageAccounts) return <EmptyState title="دسترسی به سرفصل‌های مالی ندارید." />;
-
-    return (
-      <>
-        {canManageAccounts && (
-          <form className="finance-panel finance-inline-form" onSubmit={handleCreateAccount}>
-            <div className="finance-panel__heading">
-              <div>
-                <h2>افزودن سرفصل درآمد یا هزینه</h2>
-                <p>حساب جدید فقط زیر گروه درآمدهای دیگر یا هزینه‌های عملیاتی ساخته می‌شود.</p>
-              </div>
-            </div>
-            <div className="finance-form-grid">
-              <FormField label="نوع سرفصل">
-                <select value={accountForm.accountType} onChange={(event) => setAccountForm((previous) => ({ ...previous, accountType: event.target.value }))}>
-                  <option value="expense">هزینه</option>
-                  <option value="income">درآمد</option>
-                </select>
-              </FormField>
-              <FormField label="نام سرفصل">
-                <input required maxLength={100} value={accountForm.name} onChange={(event) => setAccountForm((previous) => ({ ...previous, name: event.target.value }))} placeholder="مثلاً هزینه اینترنت" />
-              </FormField>
-              <div className="finance-form-grid__action">
-                <Button type="submit" loading={isSaving}>افزودن سرفصل</Button>
-              </div>
-            </div>
-          </form>
-        )}
-
-        <section className="finance-panel">
-          <div className="finance-panel__heading">
-            <div>
-              <h2>درخت سرفصل‌های مالی</h2>
-              <p>گروه‌های اصلی و حساب‌های قابل ثبت در یک ساختار نمایش داده می‌شوند.</p>
-            </div>
-          </div>
-          {accounts.length ? (
-            <div className="finance-table-wrap">
-              <table className="finance-table">
-                <thead><tr><th>کد</th><th>نام سرفصل</th><th>نوع</th><th>مانده ({options.baseCurrencyCode})</th><th>عملیات</th></tr></thead>
-                <tbody>
-                  {sortedAccounts.map((account) => (
-                    <tr key={account.id} className={!account.isPostable ? 'finance-table__group-row' : ''}>
-                      <td dir="ltr">{account.code}</td>
-                      <td>
-                        <span style={{ paddingInlineStart: `${getDepth(account) * 18}px` }}>
-                          {account.isPostable ? '↳ ' : '▸ '}{account.name}
-                        </span>
-                      </td>
-                      <td>{({ asset: 'دارایی', liability: 'بدهی', equity: 'حقوق مالکانه', revenue: 'درآمد', expense: 'هزینه' })[account.accountType]}</td>
-                      <td dir="ltr">{formatMoney(account.balanceBase, options.baseCurrencyCode)}</td>
-                      <td className="finance-table__actions">
-                        {account.isPostable && canJournal && (
-                          <Button variant="secondary" size="small" onClick={() => handleOpenAccount(account.id)}>گردش حساب</Button>
-                        )}
-                        {!account.isSystem && canManageAccounts && (
-                          <Button variant="ghost" size="small" onClick={() => { setRenameAccount(account); setRenameValue(account.name); }}>تغییر نام</Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <EmptyState title="سرفصلی برای نمایش پیدا نشد." />
-          )}
-        </section>
-
-        {renameAccount && (
-          <form className="finance-panel finance-inline-form" onSubmit={handleRenameAccount}>
-            <h3>تغییر نام {renameAccount.code}</h3>
-            <div className="finance-form-grid">
-              <FormField label="نام جدید">
-                <input required maxLength={100} value={renameValue} onChange={(event) => setRenameValue(event.target.value)} />
-              </FormField>
-              <div className="finance-form-grid__action">
-                <Button type="submit" loading={isSaving}>ذخیره</Button>
-                <Button type="button" variant="secondary" onClick={() => setRenameAccount(null)}>انصراف</Button>
-              </div>
-            </div>
-          </form>
-        )}
-
-        {accountLedger && (
-          <section className="finance-panel">
-            <div className="finance-panel__heading">
-              <div>
-                <h2>گردش حساب {accountLedger.account.code} ـ {accountLedger.account.name}</h2>
-                <p>آخرین ۳۰۰ ردیف ثبت‌شده این حساب</p>
-              </div>
-              <Button size="small" variant="ghost" onClick={() => { setAccountLedger(null); }}>بستن</Button>
-            </div>
-            <JournalTable entries={accountLedger.transactions.map((item) => ({
-              ...item,
-              entryNumber: item.entryNumber,
-              entryDate: item.entryDate,
-              memo: item.memo,
-              totalBase: item.baseAmount,
-              side: item.side,
-            }))} baseCurrencyCode={options.baseCurrencyCode} isLedger />
-          </section>
-        )}
-      </>
-    );
-  }
-
-  function renderJournal() {
-    if (!canJournal) return <EmptyState title="دسترسی به اسناد حسابداری ندارید." />;
-    return (
-      <section className="finance-panel">
-        <div className="finance-panel__heading">
-          <div><h2>اسناد ثبت‌شده حسابداری</h2><p>اسناد خرید و فروش به‌صورت خودکار ثبت می‌شوند؛ اصلاح سند ثبت‌شده با حذف یا ویرایش مستقیم انجام نمی‌شود.</p></div>
-        </div>
-        <JournalTable
-          entries={journalEntries}
-          baseCurrencyCode={options.baseCurrencyCode}
-          canReverse={canReverseJournal}
-          onReverse={handleReverseJournal}
-        />
-      </section>
-    );
-  }
-
-  function renderReports() {
-    if (!canReports) return <EmptyState title="دسترسی به گزارش‌های مالی ندارید." />;
-    if (!reportsData) return <EmptyState title="برای نمایش گزارش، بازه زمانی را انتخاب و گزارش را دریافت کن." />;
-
-    const report = reportsData;
-    const statementDifference = Math.abs(report.balanceSheet.difference);
-    const trialDifference = Math.abs(report.trialBalance.difference);
-    const assetRows = report.balanceSheet.assetAccounts.map((row) => ({
-      ...row,
-      reportBalance: row.debit - row.credit,
-    }));
-    const liabilityRows = report.balanceSheet.liabilityAccounts.map((row) => ({
-      ...row,
-      reportBalance: row.credit - row.debit,
-    }));
-    const equityRows = report.balanceSheet.equityAccounts.map((row) => ({
-      ...row,
-      reportBalance: row.credit - row.debit,
-    }));
-
-    return (
-      <>
-        <form className="finance-panel finance-inline-form" onSubmit={handleLoadReports}>
-          <div className="finance-panel__heading">
-            <div><h2>بازه گزارش</h2><p>صورت سود و زیان برای بازه انتخابی و وضعیت مالی تا تاریخ پایان محاسبه می‌شود.</p></div>
-          </div>
-          <div className="finance-form-grid finance-form-grid--three">
-            <FormField label="از تاریخ">
-              <input type="date" required max={reportRange.toDate || TODAY} value={reportRange.fromDate} onChange={(event) => setReportRange((previous) => ({ ...previous, fromDate: event.target.value }))} />
-            </FormField>
-            <FormField label="تا تاریخ">
-              <input type="date" required max={TODAY} min={reportRange.fromDate} value={reportRange.toDate} onChange={(event) => setReportRange((previous) => ({ ...previous, toDate: event.target.value }))} />
-            </FormField>
-            <div className="finance-form-grid__action"><Button type="submit" loading={isLoading}>دریافت گزارش</Button></div>
-          </div>
-        </form>
-
-        <section className="finance-panel">
-          <div className="finance-panel__heading"><div><h2>صورت سود و زیان</h2><p>از {formatDate(report.fromDate)} تا {formatDate(report.toDate)}</p></div></div>
-          <div className="finance-dashboard__summary-grid finance-dashboard__summary-grid--compact">
-            <article className="finance-summary-card finance-summary-card--subtle"><span>درآمد</span><strong>{formatMoney(report.profitLoss.revenue, report.baseCurrencyCode)}</strong></article>
-            <article className="finance-summary-card finance-summary-card--subtle"><span>هزینه و بهای تمام‌شده</span><strong>{formatMoney(report.profitLoss.expenses, report.baseCurrencyCode)}</strong></article>
-            <article className="finance-summary-card finance-summary-card--subtle"><span>سود / زیان خالص دوره</span><strong>{formatMoney(report.profitLoss.netProfit, report.baseCurrencyCode)}</strong></article>
-          </div>
-          <div className="finance-report-grid">
-            <ReportAccountTable title="درآمدها" rows={report.profitLoss.revenueAccounts} amountKey="net" currencyCode={report.baseCurrencyCode} />
-            <ReportAccountTable title="هزینه‌ها" rows={report.profitLoss.expenseAccounts} amountKey="net" currencyCode={report.baseCurrencyCode} />
-          </div>
-        </section>
-
-        <section className="finance-panel">
-          <div className="finance-panel__heading"><div><h2>وضعیت دارایی‌ها و بدهی‌ها</h2><p>مانده حساب‌ها تا {formatDate(report.toDate)}؛ سود انباشته ثبت‌نشده به‌صورت نتیجه جاری نمایش داده شده است.</p></div></div>
-          <div className="finance-dashboard__summary-grid finance-dashboard__summary-grid--compact">
-            <article className="finance-summary-card finance-summary-card--subtle"><span>دارایی‌ها</span><strong>{formatMoney(report.balanceSheet.assets, report.baseCurrencyCode)}</strong></article>
-            <article className="finance-summary-card finance-summary-card--subtle"><span>بدهی‌ها</span><strong>{formatMoney(report.balanceSheet.liabilities, report.baseCurrencyCode)}</strong></article>
-            <article className="finance-summary-card finance-summary-card--subtle"><span>حقوق مالکانه</span><strong>{formatMoney(report.balanceSheet.equity, report.baseCurrencyCode)}</strong></article>
-            <article className="finance-summary-card finance-summary-card--subtle"><span>نتیجه انباشته تا تاریخ</span><strong>{formatMoney(report.balanceSheet.currentEarnings, report.baseCurrencyCode)}</strong></article>
-          </div>
-          <div className="finance-report-grid">
-            <ReportAccountTable title="دارایی‌ها" rows={assetRows} amountKey="reportBalance" currencyCode={report.baseCurrencyCode} />
-            <ReportAccountTable title="بدهی‌ها" rows={liabilityRows} amountKey="reportBalance" currencyCode={report.baseCurrencyCode} />
-            <ReportAccountTable title="حقوق مالکانه" rows={equityRows} amountKey="reportBalance" currencyCode={report.baseCurrencyCode} />
-          </div>
-          <Alert variant={statementDifference < 0.01 ? 'success' : 'warning'} inline>
-            اختلاف تراز دارایی‌ها با بدهی‌ها و حقوق مالکانه به‌همراه نتیجه جاری: {formatMoney(report.balanceSheet.difference, report.baseCurrencyCode)}
-          </Alert>
-        </section>
-
-        <section className="finance-panel">
-          <div className="finance-panel__heading"><div><h2>تراز آزمایشی</h2><p>مانده گردش ثبت‌شده از ابتدای اطلاعات مالی تا {formatDate(report.toDate)}</p></div></div>
-          <Alert variant={trialDifference < 0.01 ? 'success' : 'warning'} inline>
-            اختلاف جمع بدهکار و بستانکار: {formatMoney(report.trialBalance.difference, report.baseCurrencyCode)}
-          </Alert>
-          <div className="finance-table-wrap">
-            <table className="finance-table">
-              <thead><tr><th>کد</th><th>حساب</th><th>بدهکار ({report.baseCurrencyCode})</th><th>بستانکار ({report.baseCurrencyCode})</th><th>مانده ({report.baseCurrencyCode})</th></tr></thead>
-              <tbody>{report.trialBalance.accounts.map((row) => (
-                <tr key={row.id}><td dir="ltr">{row.code}</td><td>{row.name}</td><td dir="ltr">{formatMoney(row.debit, report.baseCurrencyCode)}</td><td dir="ltr">{formatMoney(row.credit, report.baseCurrencyCode)}</td><td dir="ltr">{formatMoney(row.balance, report.baseCurrencyCode)}</td></tr>
-              ))}</tbody>
-            </table>
-          </div>
-        </section>
-
-        <section className="finance-panel">
-          <div className="finance-panel__heading"><div><h2>صندوق‌ها و بانک‌ها</h2><p>مانده اصلی هر محل به ارز خودش و معادل آن به ارز مبنا</p></div></div>
-          <div className="finance-table-wrap">
-            <table className="finance-table"><thead><tr><th>محل</th><th>نوع</th><th>ارز</th><th>مانده ارزی</th><th>معادل {report.baseCurrencyCode}</th></tr></thead>
-              <tbody>{report.cashPositions.map((row) => <tr key={row.id}><td>{row.name}</td><td>{row.locationType === 'cash' ? 'صندوق' : 'بانک'}</td><td>{row.currencyCode}</td><td dir="ltr">{formatMoney(row.balance, row.currencyCode)}</td><td dir="ltr">{formatMoney(row.balanceBase, report.baseCurrencyCode)}</td></tr>)}</tbody>
-            </table>
-          </div>
-          <div className="finance-dashboard__summary-grid finance-dashboard__summary-grid--compact">
-            <article className="finance-summary-card finance-summary-card--subtle"><span>ورودی وجه دوره</span><strong>{formatMoney(report.cashMovement.inflow, report.baseCurrencyCode)}</strong></article>
-            <article className="finance-summary-card finance-summary-card--subtle"><span>خروجی وجه دوره</span><strong>{formatMoney(report.cashMovement.outflow, report.baseCurrencyCode)}</strong></article>
-            <article className="finance-summary-card finance-summary-card--subtle"><span>خالص جابه‌جایی وجه</span><strong>{formatMoney(report.cashMovement.net, report.baseCurrencyCode)}</strong></article>
-          </div>
-        </section>
-
-        <section className="finance-panel">
-          <div className="finance-panel__heading"><div><h2>مطالبات و بدهی اشخاص</h2><p>مانده دفتر تفصیلی مشتریان و تأمین‌کنندگان به تفکیک ارز</p></div></div>
-          <div className="finance-table-wrap">
-            <table className="finance-table"><thead><tr><th>نوع</th><th>طرف‌حساب</th><th>ارز</th><th>مانده ارزی</th><th>معادل {report.baseCurrencyCode}</th></tr></thead>
-              <tbody>{report.partyBalances.map((row, index) => <tr key={`${row.accountCode}-${row.partyId || 'none'}-${row.currencyCode}-${index}`}><td>{row.accountCode === '1104' ? 'طلب از مشتری' : 'بدهی به تأمین‌کننده'}</td><td>{row.partyName}</td><td>{row.currencyCode}</td><td dir="ltr">{formatMoney(row.balance, row.currencyCode)}</td><td dir="ltr">{formatMoney(row.balanceBase, report.baseCurrencyCode)}</td></tr>)}</tbody>
-            </table>
-            {!report.partyBalances.length && <EmptyState title="مانده باز برای مشتری یا تأمین‌کننده ثبت نشده است." />}
-          </div>
-        </section>
-
-        <section className="finance-panel">
-          <div className="finance-panel__heading"><div><h2>ارزش‌گذاری موجودی کالا</h2><p>مانده لایه‌های FIFO تا تاریخ گزارش</p></div></div>
-          <div className="finance-table-wrap">
-            <table className="finance-table"><thead><tr><th>کالا</th><th>مقدار باقی‌مانده</th><th>ارز ارزش‌گذاری</th><th>ارزش موجودی</th></tr></thead>
-              <tbody>{report.inventoryValuation.map((row) => <tr key={`${row.productId}-${row.currencyCode}`}><td>{row.productName}</td><td dir="ltr">{new Intl.NumberFormat('fa-AF', { maximumFractionDigits: 2 }).format(row.remainingQuantity)}</td><td>{row.currencyCode}</td><td dir="ltr">{formatMoney(row.value, row.currencyCode)}</td></tr>)}</tbody>
-            </table>
-            {!report.inventoryValuation.length && <EmptyState title="موجودی ارزش‌گذاری‌شده‌ای در این تاریخ وجود ندارد." />}
-          </div>
-        </section>
-      </>
-    );
-  }
-
-  function renderMoneyLocations() {
-    if (!canMoney && !canManageMoney) return <EmptyState title="دسترسی به صندوق‌ها و بانک‌ها ندارید." />;
-
-    return (
-      <>
-        {canManageMoney && (
-          <form className="finance-panel finance-inline-form" onSubmit={handleCreateLocation}>
-            <div className="finance-panel__heading">
-              <div><h2>افزودن صندوق یا حساب بانکی</h2><p>هر صندوق یا حساب بانکی، تفصیلیِ حساب کل وجوه نقد یا بانک است.</p></div>
-            </div>
-            <div className="finance-form-grid finance-form-grid--four">
-              <FormField label="نام محل نگهداری پول">
-                <input required maxLength={100} value={locationForm.name} onChange={(event) => setLocationForm((previous) => ({ ...previous, name: event.target.value }))} placeholder="مثلاً صندوق دوم" />
-              </FormField>
-              <FormField label="نوع">
-                <select value={locationForm.locationType} onChange={(event) => setLocationForm((previous) => ({ ...previous, locationType: event.target.value }))}>
-                  <option value="cash">صندوق نقدی</option>
-                  <option value="bank">حساب بانکی</option>
-                </select>
-              </FormField>
-              <FormField label="ارز">
-                <select value={locationForm.currencyCode} onChange={(event) => setLocationForm((previous) => ({ ...previous, currencyCode: event.target.value }))}>
-                  {options.currencies.map((currency) => <option key={currency.code} value={currency.code}>{currency.name} ({currency.code})</option>)}
-                </select>
-              </FormField>
-              {locationForm.locationType === 'bank' && (
-                <FormField label="نام بانک">
-                  <input required maxLength={100} value={locationForm.bankName} onChange={(event) => setLocationForm((previous) => ({ ...previous, bankName: event.target.value }))} />
-                </FormField>
-              )}
-              {locationForm.locationType === 'bank' && (
-                <FormField label="شماره یا شناسه حساب">
-                  <input maxLength={100} value={locationForm.accountReference} onChange={(event) => setLocationForm((previous) => ({ ...previous, accountReference: event.target.value }))} />
-                </FormField>
-              )}
-              <div className="finance-form-grid__action"><Button type="submit" loading={isSaving}>افزودن</Button></div>
-            </div>
-          </form>
-        )}
-
-        <section className="finance-panel">
-          <div className="finance-panel__heading"><div><h2>صندوق‌ها و حساب‌های بانکی</h2><p>مانده هر محل به تفکیک ارز اصلی خودش محاسبه می‌شود.</p></div></div>
-          {moneyLocations.length ? (
-            <div className="finance-table-wrap">
-              <table className="finance-table">
-                <thead><tr><th>نام</th><th>نوع</th><th>بانک</th><th>ارز</th><th>مانده</th><th>ارزش به ارز مبنا</th><th>وضعیت</th></tr></thead>
-                <tbody>
-                  {moneyLocations.map((location) => (
-                    <tr key={location.id}>
-                      <td>{location.name}</td>
-                      <td>{location.locationType === 'cash' ? 'صندوق' : 'بانک'}</td>
-                      <td>{location.bankName || '—'}</td>
-                      <td>{location.currencyCode}</td>
-                      <td>{formatMoney(location.balance, location.currencyCode)}</td>
-                      <td>{formatMoney(location.balanceBase, options.baseCurrencyCode)}</td>
-                      <td>{location.isActive ? 'فعال' : 'غیرفعال'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : <EmptyState title="هنوز صندوق یا حساب بانکی دیگری ثبت نشده است." description="صندوق اصلی افغانی به‌صورت پیش‌فرض ایجاد شده است." />}
-        </section>
-      </>
-    );
-  }
-
-  function renderVouchers() {
-    if (!canCreateTransactions) return <EmptyState title="اجازه ثبت تراکنش مالی را ندارید." />;
-
-    const needsCategory = ['income', 'expense'].includes(voucherForm.transactionType);
-    const needsParty = ['customer_receipt', 'supplier_payment'].includes(voucherForm.transactionType);
-    const filteredParties = options.parties.filter((party) =>
-      party.roleCode === (voucherForm.transactionType === 'customer_receipt' ? 'customer' : 'supplier')
-    );
-    const categoryOptions = voucherForm.transactionType === 'income' ? incomeAccounts : expenseAccounts;
-
-    return (
-      <section className="finance-panel">
-        <div className="finance-panel__heading">
-          <div><h2>ثبت تراکنش مالی</h2><p>ثبت‌ها مستقیماً به دفتر حسابداری منتقل می‌شوند و سند ثبت‌شده قابل ویرایش مستقیم نیست.</p></div>
-        </div>
-
-        {!moneyLocations.some((location) => location.isActive) && (
-          <Alert variant="warning" inline>برای ثبت دریافت یا پرداخت، ابتدا یک صندوق یا حساب بانکی فعال ایجاد کن.</Alert>
-        )}
-
-        <form className="finance-voucher-form" onSubmit={handleCreateVoucher}>
-          <div className="finance-form-grid finance-form-grid--three">
-            <FormField label="نوع عملیات">
-              <select value={voucherForm.transactionType} onChange={(event) => setVoucherForm((previous) => ({ ...previous, transactionType: event.target.value, categoryAccountId: '', partyId: '', destinationMoneyLocationId: '' }))}>
-                <option value="income">دریافت درآمد</option>
-                <option value="expense">پرداخت هزینه</option>
-                <option value="customer_receipt">دریافت از مشتری</option>
-                <option value="supplier_payment">پرداخت به تأمین‌کننده</option>
-                <option value="transfer">انتقال بین صندوق و بانک</option>
-                <option value="owner_contribution">آورده مالک</option>
-                <option value="owner_withdrawal">برداشت مالک</option>
-              </select>
-            </FormField>
-            <FormField label="تاریخ">
-              <input type="date" max={TODAY} required value={voucherForm.entryDate} onChange={(event) => setVoucherForm((previous) => ({ ...previous, entryDate: event.target.value }))} />
-            </FormField>
-            <FormField label="صندوق یا حساب بانکی">
-              <select required value={voucherForm.moneyLocationId} onChange={(event) => setVoucherForm((previous) => ({ ...previous, moneyLocationId: event.target.value, destinationMoneyLocationId: '' }))}>
-                <option value="">انتخاب کن</option>
-                {moneyLocations.filter((location) => location.isActive).map((location) => <option key={location.id} value={location.id}>{location.name} ـ {location.currencyCode}</option>)}
-              </select>
-            </FormField>
-
-            {voucherForm.transactionType === 'transfer' && (
-              <FormField label="انتقال به">
-                <select required value={voucherForm.destinationMoneyLocationId} onChange={(event) => setVoucherForm((previous) => ({ ...previous, destinationMoneyLocationId: event.target.value }))}>
-                  <option value="">انتخاب مقصد</option>
-                  {transferDestinations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
-                </select>
-              </FormField>
-            )}
-
-            {needsCategory && (
-              <FormField label={voucherForm.transactionType === 'income' ? 'سرفصل درآمد' : 'سرفصل هزینه'}>
-                <select required value={voucherForm.categoryAccountId} onChange={(event) => setVoucherForm((previous) => ({ ...previous, categoryAccountId: event.target.value }))}>
-                  <option value="">انتخاب سرفصل</option>
-                  {categoryOptions.map((account) => <option key={account.id} value={account.id}>{account.code} ـ {account.name}</option>)}
-                </select>
-              </FormField>
-            )}
-
-            {needsParty && (
-              <FormField label={voucherForm.transactionType === 'customer_receipt' ? 'مشتری' : 'تأمین‌کننده'}>
-                <select required value={voucherForm.partyId} onChange={(event) => setVoucherForm((previous) => ({ ...previous, partyId: event.target.value }))}>
-                  <option value="">انتخاب طرف‌حساب</option>
-                  {filteredParties.map((party) => <option key={party.id} value={party.id}>{party.name}</option>)}
-                </select>
-              </FormField>
-            )}
-
-            <FormField label={`مبلغ ${selectedMoneyLocation ? `(${selectedMoneyLocation.currencyCode})` : ''}`}>
-              <input required inputMode="decimal" dir="ltr" value={voucherForm.amount} onChange={(event) => setVoucherForm((previous) => ({ ...previous, amount: event.target.value }))} placeholder="0.00" />
-            </FormField>
-            <FormField label="شرح تراکنش">
-              <input required maxLength={300} value={voucherForm.memo} onChange={(event) => setVoucherForm((previous) => ({ ...previous, memo: event.target.value }))} placeholder="شرح کوتاه و روشن..." />
-            </FormField>
-          </div>
-
-          {selectedMoneyLocation && selectedMoneyLocation.currencyCode !== options.baseCurrencyCode && (
-            <Alert variant="info" inline>
-              معادل افغانی با نرخ ثبت‌شده برای تاریخ تراکنش محاسبه می‌شود؛ نرخ ثبت‌شده در این سند ثابت می‌ماند.
-            </Alert>
-          )}
-
-          <div className="finance-form-actions">
-            <Button type="submit" loading={isSaving} disabled={!moneyLocations.some((location) => location.isActive)}>ثبت تراکنش</Button>
-          </div>
-        </form>
-      </section>
-    );
-  }
-
-  const content = {
-    overview: renderOverview,
-    accounts: renderAccounts,
-    journal: renderJournal,
-    money: renderMoneyLocations,
-    vouchers: renderVouchers,
-    reports: renderReports,
-  }[activeTab]();
-
-  return (
-    <div className="finance-dashboard">
-      {error && <Alert variant="danger" inline closable onClose={() => setError('')}>{error}</Alert>}
-      {isPageLoading && (
-        <div className="finance-dashboard__loading">
-          در حال دریافت اطلاعات مالی...
-        </div>
-      )}
-
-      {!isPageLoading && content}
-      {toast && (
-        <div className="finance-dashboard__toast" role="status" aria-live="polite">
-          <Alert variant={toast.type === 'success' ? 'success' : 'danger'}>{toast.message}</Alert>
-        </div>
-      )}
-    </div>
-  );
-
-
-  function getDashboardDateRange(range) {
-    const end = new Date();
-    const start = new Date(end);
-
-    if (range === 'week') {
-      start.setDate(end.getDate() - 6);
-    } else if (range === 'month') {
-      start.setDate(1);
-    } else if (range === 'threeMonths') {
-      start.setMonth(end.getMonth() - 3);
-      start.setDate(1);
-    } else if (range === 'year') {
-      start.setMonth(0, 1);
-    }
-
-    return {
-      fromDate: getLocalIsoDate(start),
-      toDate: getLocalIsoDate(end),
-      groupBy: range === 'year'
-        ? 'month'
-        : range === 'threeMonths'
-          ? 'week'
-          : 'day',
-    };
-  }
-
-  async function loadDashboardAnalytics(range = dashboardRange) {
-    if (!canOverview) return;
-
-    setIsAnalyticsLoading(true);
-
-    try {
-      const filters = getDashboardDateRange(range);
-      const result = await window.hesabyar.finance.getDashboardAnalytics(filters);
-      setAnalytics(result);
-    } catch (loadError) {
-      setAnalytics(null);
-      setError(loadError.message || 'دریافت اطلاعات نمودارها ناموفق بود.');
-    } finally {
-      setIsAnalyticsLoading(false);
-    }
-  }
+    void loadDashboard();
+    return () => { isCurrent = false; };
+  }, [filters.fromDate, filters.toDate, filters.groupBy, currentUser?.id, canCreateTransactions]);
 
   useEffect(() => {
-    void loadDashboardAnalytics(dashboardRange);
-    // بارگذاری دوباره فقط با تغییر بازه زمانی یا کاربر
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dashboardRange, currentUser?.id]);
+    if (!toast) return undefined;
+    const timer = window.setTimeout(() => setToast(''), 3500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
-}
+  function openOperation(action) {
+    const initialType = action === 'receive'
+      ? 'customer_receipt'
+      : action === 'pay'
+        ? 'supplier_payment'
+        : action;
+    setVoucher(getEmptyVoucher(initialType, activeLocations[0]?.id || ''));
+    setQuickAction(action);
+    setError('');
+  }
 
-function ReportAccountTable({ title, rows, amountKey, currencyCode }) {
-  return (
-    <div className="finance-report-table">
-      <h3>{title}</h3>
-      <div className="finance-table-wrap">
-        <table className="finance-table">
-          <thead><tr><th>کد</th><th>حساب</th><th>مبلغ ({currencyCode})</th></tr></thead>
+  function changeTransactionType(nextType) {
+    setVoucher((previous) => ({
+      ...previous,
+      transactionType: nextType,
+      partyId: '',
+      categoryAccountId: '',
+      confirmExcessAdvance: false,
+    }));
+  }
+
+  async function refreshDashboard() {
+    const result = await window.hesabyar.finance.getDashboardData(filters);
+    setDashboard(result);
+    await loadAuxiliaryData();
+  }
+
+  async function saveVoucher(event) {
+    event.preventDefault();
+    if (isSaving) return;
+    setIsSaving(true);
+    setError('');
+
+    try {
+      const result = await window.hesabyar.finance.createVoucher({ ...voucher });
+      setToast('عملیات با شماره سند ' + result.entryNumber + ' ثبت شد.');
+      setQuickAction('');
+      await refreshDashboard();
+    } catch (saveError) {
+      setError(saveError?.message || 'ثبت عملیات مالی انجام نشد.');
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  function openCreateParty() {
+    setPartyDefaultRoles(requiredPartyRole ? [requiredPartyRole] : []);
+    setIsPartyModalOpen(true);
+  }
+
+  async function handlePartyCreated(result) {
+    setIsPartyModalOpen(false);
+    try {
+      await loadAuxiliaryData();
+    } catch (loadError) {
+      setError(loadError?.message || 'دریافت دوباره فهرست طرف‌حساب‌ها ناموفق بود.');
+    }
+    setVoucher((previous) => ({ ...previous, partyId: result.id }));
+  }
+
+  async function openPartyLedger(row) {
+    setIsLedgerLoading(true);
+    setLedger(null);
+    try {
+      const result = await window.hesabyar.finance.getPartyAccountLedger({
+        partyId: row.partyId,
+        accountCode: row.accountCode,
+        toDate: filters.toDate,
+      });
+      setLedger({ kind: 'party', title: row.partyName, data: result });
+    } catch (ledgerError) {
+      setError(ledgerError?.message || 'دریافت گردش طرف‌حساب ناموفق بود.');
+    } finally {
+      setIsLedgerLoading(false);
+    }
+  }
+
+  async function openMoneyLedger(location) {
+    setIsLedgerLoading(true);
+    setLedger(null);
+    try {
+      const result = await window.hesabyar.finance.getMoneyLocationLedger({
+        moneyLocationId: location.id,
+        toDate: filters.toDate,
+      });
+      setLedger({ kind: 'money', title: location.name, data: result });
+    } catch (ledgerError) {
+      setError(ledgerError?.message || 'دریافت گردش صندوق ناموفق بود.');
+    } finally {
+      setIsLedgerLoading(false);
+    }
+  }
+
+  const baseCurrency = dashboard?.baseCurrencyCode || options.baseCurrencyCode || 'AFN';
+  const position = dashboard?.position;
+  const performance = dashboard?.performance;
+
+  const cards = [
+    { key: 'cash', label: 'پول موجود', value: position?.cash, tone: 'blue', note: 'مانده تمام صندوق‌ها و بانک‌ها' },
+    { key: 'receivables', label: 'طلب از مشتریان', value: position?.receivables, tone: 'green', note: 'مطالبات باز تا پایان بازه' },
+    { key: 'payables', label: 'بدهی به تأمین‌کنندگان', value: position?.payables, tone: 'orange', note: 'بدهی باز تا پایان بازه' },
+    { key: 'borrowedLoans', label: 'قرض‌های دریافتی', value: position?.borrowedLoans, tone: 'red', note: 'اصل قرض‌های پرداخت‌نشده' },
+    { key: 'lentLoans', label: 'قرض‌های داده‌شده', value: position?.lentLoans, tone: 'purple', note: 'اصل قرض‌های وصول‌نشده' },
+    { key: 'inventory', label: 'ارزش موجودی کالا', value: position?.inventoryValue, tone: 'blue', note: 'بهای تمام‌شده موجودی' },
+    { key: 'revenue', label: 'درآمد بازه', value: performance?.revenue, tone: 'green', note: 'درآمد ثبت‌شده در دوره' },
+    { key: 'profit', label: 'سود خالص بازه', value: performance?.netProfit, tone: 'green', note: 'درآمد منهای تمام هزینه‌ها' },
+  ];
+
+  function renderPartyRows(codes) {
+    const rows = (dashboard?.partyBalances || []).filter((row) => codes.includes(row.accountCode));
+    if (!rows.length) return <EmptyState title="برای این بخش مانده‌ای ثبت نشده است." />;
+    return (
+      <div className="finance-unified__table-wrap">
+        <table className="finance-unified__table">
+          <thead><tr><th>طرف‌حساب</th><th>نوع حساب</th><th>ارز</th><th>مانده</th><th>ارزش مبنا</th><th>گردش</th></tr></thead>
           <tbody>
-            {rows.map((row) => <tr key={row.id}><td dir="ltr">{row.code}</td><td>{row.name}</td><td dir="ltr">{formatMoney(row[amountKey], currencyCode)}</td></tr>)}
-            {!rows.length && <tr><td colSpan="3">موردی برای نمایش وجود ندارد.</td></tr>}
+            {rows.map((row, index) => (
+              <tr key={row.partyId + '-' + row.accountCode + '-' + row.currencyCode + '-' + index}>
+                <td>{row.partyName}</td>
+                <td>{row.accountName}</td>
+                <td>{row.currencyCode}</td>
+                <td>{formatMoney(row.balance, row.currencyCode)}</td>
+                <td>{formatMoney(row.balanceBase, baseCurrency)}</td>
+                <td><Button size="small" variant="secondary" onClick={() => openPartyLedger(row)}>مشاهده</Button></td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
+    );
+  }
+
+  function renderDetail() {
+    if (ledger) {
+      const rows = ledger.data.transactions || [];
+      return (
+        <section className="finance-unified__detail-panel">
+          <div className="finance-unified__detail-heading">
+            <div>
+              <h2>گردش {ledger.kind === 'party' ? 'طرف‌حساب' : 'صندوق'}: {ledger.title}</h2>
+              <p>تا {formatDate(filters.toDate)} · اسناد ثبت‌شده به ترتیب جدیدترین تاریخ</p>
+            </div>
+            <Button variant="secondary" onClick={() => setLedger(null)}>بازگشت</Button>
+          </div>
+          {rows.length ? (
+            <div className="finance-unified__table-wrap">
+              <table className="finance-unified__table">
+                <thead><tr><th>تاریخ</th><th>شماره سند</th><th>شرح</th><th>حساب</th><th>طرف / محل</th><th>بدهکار</th><th>بستانکار</th><th>ارز</th></tr></thead>
+                <tbody>
+                  {rows.map((row, index) => (
+                    <tr key={row.id + '-' + index}>
+                      <td>{formatDate(row.entryDate)}</td>
+                      <td>{row.entryNumber}</td>
+                      <td>{row.description || row.memo || '—'}</td>
+                      <td>{row.accountName}</td>
+                      <td>{row.partyName || row.moneyLocationName || '—'}</td>
+                      <td>{row.side === 'debit' ? formatMoney(row.amount, row.currencyCode) : '—'}</td>
+                      <td>{row.side === 'credit' ? formatMoney(row.amount, row.currencyCode) : '—'}</td>
+                      <td>{row.currencyCode}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <EmptyState title="گردشی برای نمایش وجود ندارد." />}
+        </section>
+      );
+    }
+
+    const title = {
+      cash: 'صندوق‌ها و حساب‌های بانکی',
+      receivables: 'مطالبات از مشتریان',
+      payables: 'بدهی به تأمین‌کنندگان',
+      borrowedLoans: 'قرض‌های دریافتی',
+      lentLoans: 'قرض‌های داده‌شده',
+      inventory: 'ارزش موجودی کالا',
+      revenue: 'جزئیات درآمد دوره',
+      profit: 'گزارش سود و زیان دوره',
+      assets: 'جزئیات دارایی‌ها',
+      liabilities: 'جزئیات بدهی‌ها',
+    }[detailView] || 'جزئیات مالی';
+
+    return (
+      <section className="finance-unified__detail-panel">
+        <div className="finance-unified__detail-heading">
+          <div>
+            <h2>{title}</h2>
+            <p>بازه گزارش: {formatDate(filters.fromDate)} تا {formatDate(filters.toDate)}</p>
+          </div>
+          <Button variant="secondary" onClick={() => { setDetailView(''); setLedger(null); }}>بازگشت به نمای کلی</Button>
+        </div>
+
+        {detailView === 'cash' && (
+          <div className="finance-unified__table-wrap">
+            <table className="finance-unified__table">
+              <thead><tr><th>محل نگهداری</th><th>نوع</th><th>ارز</th><th>مانده</th><th>ارزش مبنا</th><th>گردش</th></tr></thead>
+              <tbody>
+                {(position?.cashLocations || []).map((location) => (
+                  <tr key={location.id}>
+                    <td>{location.name}{!location.isActive ? ' (غیرفعال)' : ''}</td>
+                    <td>{location.locationType === 'cash' ? 'صندوق' : 'بانک'}</td>
+                    <td>{location.currencyCode}</td>
+                    <td>{formatMoney(location.balance, location.currencyCode)}</td>
+                    <td>{formatMoney(location.balanceBase, baseCurrency)}</td>
+                    <td><Button size="small" variant="secondary" onClick={() => openMoneyLedger(location)}>مشاهده</Button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {detailView === 'receivables' && renderPartyRows(['1104'])}
+        {detailView === 'payables' && renderPartyRows(['2101'])}
+        {detailView === 'borrowedLoans' && renderPartyRows(['2106', '2201'])}
+        {detailView === 'lentLoans' && renderPartyRows(['1109', '1203'])}
+
+        {detailView === 'inventory' && (
+          <div className="finance-unified__table-wrap">
+            <table className="finance-unified__table">
+              <thead><tr><th>کالا</th><th>موجودی باقی‌مانده</th><th>ارز ارزش‌گذاری</th><th>ارزش موجودی</th></tr></thead>
+              <tbody>
+                {(dashboard?.inventoryValuation || []).map((item) => (
+                  <tr key={item.productId + '-' + item.currencyCode}>
+                    <td>{item.productName}</td>
+                    <td>{new Intl.NumberFormat('fa-AF', { maximumFractionDigits: 3 }).format(item.remainingQuantity)}</td>
+                    <td>{item.currencyCode}</td>
+                    <td>{formatMoney(item.value, item.currencyCode)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!(dashboard?.inventoryValuation || []).length && <EmptyState title="موجودی قابل ارزش‌گذاری وجود ندارد." />}
+          </div>
+        )}
+
+        {detailView === 'revenue' && (
+          <>
+            <FinanceAccountRows rows={performance?.revenueAccounts || []} currency={baseCurrency} empty="در این بازه درآمدی ثبت نشده است."/>
+            <FinanceTransactionHistory
+              rows={(dashboard?.transactionHistory || []).filter((row) => row.accountCodes?.some((code) => code.startsWith('4')))}
+              currency={baseCurrency}
+              title="تاریخچه اسناد درآمدی"
+            />
+          </>
+        )}
+
+        {detailView === 'profit' && (
+          <>
+            <div className="finance-unified__profit-summary">
+              <span>درآمد: <strong>{formatMoney(performance?.revenue, baseCurrency)}</strong></span>
+              <span>هزینه: <strong>{formatMoney(performance?.expenses, baseCurrency)}</strong></span>
+              <span>سود خالص: <strong>{formatMoney(performance?.netProfit, baseCurrency)}</strong></span>
+            </div>
+            <h3>درآمدها</h3>
+            <FinanceAccountRows rows={performance?.revenueAccounts || []} currency={baseCurrency} empty="درآمدی ثبت نشده است."/>
+            <h3>هزینه‌ها و بهای تمام‌شده</h3>
+            <FinanceAccountRows rows={performance?.expenseAccounts || []} currency={baseCurrency} empty="هزینه‌ای ثبت نشده است."/>
+            <h3>تاریخچه تراکنش‌های دوره</h3>
+            <FinanceTransactionHistory
+              rows={(dashboard?.transactionHistory || []).filter((row) =>
+                row.accountCodes?.some((code) => code.startsWith('4') || code.startsWith('5'))
+              )}
+              currency={baseCurrency}
+              title="تاریخچه سود و زیان"
+            />
+          </>
+        )}
+
+        {detailView === 'assets' && (
+          <FinanceAccountRows rows={dashboard?.balanceSheet?.assetAccounts || []} currency={baseCurrency} empty="دارایی ثبت‌شده‌ای وجود ندارد."/>
+        )}
+
+        {detailView === 'liabilities' && (
+          <FinanceAccountRows rows={dashboard?.balanceSheet?.liabilityAccounts || []} currency={baseCurrency} empty="بدهی ثبت‌شده‌ای وجود ندارد."/>
+        )}
+      </section>
+    );
+  }
+
+  if (isLoading) {
+    return <div className="finance-unified__loading">در حال دریافت اطلاعات مدیریت مالی...</div>;
+  }
+
+  if (!dashboard) {
+    return (
+      <div className="finance-unified">
+        {error && <Alert variant="danger" inline>{error}</Alert>}
+        <EmptyState title="اطلاعات مدیریت مالی در دسترس نیست." description="اتصال پایگاه داده و مجوز مشاهده داشبورد را بررسی کن و دوباره تلاش کن." />
+      </div>
+    );
+  }
+
+  return (
+    <div className="finance-unified" dir="rtl">
+      {error && <Alert variant="danger" inline closable onClose={() => setError('')}>{error}</Alert>}
+      {toast && <Alert variant="success" inline>{toast}</Alert>}
+
+      {detailView ? renderDetail() : (
+        <>
+          <section className="finance-unified__welcome">
+            <div>
+              <span>نمای کلی وضعیت کسب‌وکار</span>
+              <h2>مدیریت مالی</h2>
+              <p>دارایی، بدهی، گردش پول و عملکرد مالی را در یک نگاه بررسی کن.</p>
+            </div>
+            <div className="finance-unified__today">
+              <span>امروز به وقت افغانستان</span>
+              <strong>{formatDate(getTodayGregorianDate())}</strong>
+            </div>
+          </section>
+
+          <section className="finance-unified__period">
+            <div>
+              <h2>بازه گزارش</h2>
+              <p>{formatDate(filters.fromDate)} تا {formatDate(filters.toDate)}</p>
+            </div>
+            <div className="finance-unified__period-buttons" role="group" aria-label="انتخاب بازه گزارش">
+              {PERIODS.map((item) => (
+                <button
+                  type="button"
+                  key={item.value}
+                  className={period === item.value ? 'is-active' : ''}
+                  aria-pressed={period === item.value}
+                  onClick={() => { setPeriod(item.value); setLedger(null); }}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="finance-unified__kpis" aria-label="خلاصه وضعیت مالی">
+            {cards.map((card) => (
+              <button
+                type="button"
+                key={card.key}
+                className={'finance-unified__kpi finance-unified__kpi--' + card.tone}
+                onClick={() => setDetailView(card.key)}
+              >
+                <span>{card.label}</span>
+                <strong>{formatMoney(card.value, baseCurrency)}</strong>
+                <small>{card.note}</small>
+                <span className="finance-unified__kpi-link">مشاهده گزارش ←</span>
+              </button>
+            ))}
+          </section>
+
+          <FinanceDashboardCharts data={dashboard} />
+
+          <section className="finance-unified__bottom-grid">
+            <article className="finance-unified__panel">
+              <div className="finance-unified__panel-heading">
+                <div><h2>خلاصه تراز مالی</h2><p>وضعیت در تاریخ پایان بازه</p></div>
+              </div>
+              <button type="button" className="finance-unified__metric-row" onClick={() => setDetailView('assets')}>
+                <span>مجموع دارایی‌ها</span><strong>{formatMoney(position?.assets, baseCurrency)}</strong>
+              </button>
+              <button type="button" className="finance-unified__metric-row" onClick={() => setDetailView('liabilities')}>
+                <span>مجموع بدهی‌ها</span><strong>{formatMoney(position?.liabilities, baseCurrency)}</strong>
+              </button>
+              <div className="finance-unified__metric-row">
+                <span>حقوق مالکانه</span><strong>{formatMoney(position?.equity, baseCurrency)}</strong>
+              </div>
+              <button type="button" className="finance-unified__metric-row" onClick={() => setDetailView('receivables')}>
+                <span>پیش‌پرداخت‌های مشتریان</span><strong>{formatMoney(position?.customerAdvances, baseCurrency)}</strong>
+              </button>
+              <button type="button" className="finance-unified__metric-row" onClick={() => setDetailView('payables')}>
+                <span>پیش‌پرداخت به تأمین‌کنندگان</span><strong>{formatMoney(position?.supplierAdvances, baseCurrency)}</strong>
+              </button>
+              <div className="finance-unified__equation">
+                دارایی = بدهی + حقوق مالکانه
+              </div>
+            </article>
+
+            <article className="finance-unified__panel">
+              <div className="finance-unified__panel-heading">
+                <div><h2>صندوق و بانک</h2><p>مانده هر محل نگهداری پول</p></div>
+                <Button size="small" variant="secondary" onClick={() => setDetailView('cash')}>همه صندوق‌ها</Button>
+              </div>
+              {(position?.cashLocations || []).filter((location) => location.isActive).slice(0, 5).map((location) => (
+                <button type="button" className="finance-unified__metric-row" key={location.id} onClick={() => { setDetailView('cash'); void openMoneyLedger(location); }}>
+                  <span>{location.name}<small>{location.locationType === 'cash' ? 'صندوق' : 'بانک'} · {location.currencyCode}</small></span>
+                  <strong>{formatMoney(location.balance, location.currencyCode)}</strong>
+                </button>
+              ))}
+              {!activeLocations.length && <EmptyState title="صندوق فعالی ثبت نشده است."/>}
+            </article>
+          </section>
+
+          <section className="finance-unified__operations">
+            <div>
+              <h2>عملیات مالی</h2>
+              <p>هر عملیات در دفتر حسابداری با ماهیت صحیح خود ثبت می‌شود.</p>
+            </div>
+            {canCreateTransactions ? (
+              <div className="finance-unified__operation-buttons">
+                <Button onClick={() => openOperation('receive')}>↓ پول گرفتم</Button>
+                <Button onClick={() => openOperation('pay')} variant="secondary">↑ پول دادم</Button>
+                <Button onClick={() => openOperation('income')} variant="secondary">+ ثبت درآمد</Button>
+                <Button onClick={() => openOperation('expense')} variant="secondary">− ثبت هزینه</Button>
+              </div>
+            ) : (
+              <span className="finance-unified__muted">برای ثبت عملیات، مجوز ثبت تراکنش مالی لازم است.</span>
+            )}
+          </section>
+        </>
+      )}
+
+      {isLedgerLoading && <div className="finance-unified__ledger-loading">در حال دریافت تاریخچه...</div>}
+
+      <ModalShell
+        open={Boolean(quickAction)}
+        onClose={() => !isSaving && setQuickAction('')}
+        size="medium"
+        ariaLabel="ثبت عملیات مالی"
+        closeDisabled={isSaving}
+      >
+        <ModalShell.Header
+          title={TYPE_LABELS[voucher.transactionType] || 'ثبت عملیات مالی'}
+          description="نوع رویداد و طرف‌حساب را مشخص کن تا سند حسابداری درست ثبت شود."
+          onClose={() => setQuickAction('')}
+          closeDisabled={isSaving}
+        />
+        <form onSubmit={saveVoucher}>
+          <ModalShell.Body className="finance-unified__form">
+            {quickAction !== 'income' && quickAction !== 'expense' && (
+              <FormField label={quickAction === 'receive' ? 'نوع دریافت' : 'نوع پرداخت'} required>
+                <select value={voucher.transactionType} onChange={(event) => changeTransactionType(event.target.value)}>
+                  {typeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                </select>
+              </FormField>
+            )}
+
+            <FormField label="تاریخ عملیات" required>
+              <PersianDatePicker
+                value={toPersianDate(voucher.entryDate)}
+                maxDate={toPersianDate(getTodayGregorianDate())}
+                onChange={(value) => value && setVoucher((previous) => ({ ...previous, entryDate: toGregorianDate(value) }))}
+                format="DD MMMM YYYY"
+                calendarPosition="bottom-right"
+                editable={false}
+                inputClass="finance-unified__date-input"
+              />
+            </FormField>
+
+            {typeNeedsParty && (
+              <FormField label={requiredPartyRole === 'customer' ? 'مشتری' : requiredPartyRole === 'supplier' ? 'تأمین‌کننده' : 'طرف‌حساب'} required>
+                <div className="finance-unified__party-field">
+                  <select required value={voucher.partyId} onChange={(event) => setVoucher((previous) => ({ ...previous, partyId: event.target.value, confirmExcessAdvance: false }))}>
+                    <option value="">انتخاب طرف‌حساب</option>
+                    {partyChoices.map((party) => <option key={party.id} value={party.id}>{party.name}</option>)}
+                  </select>
+                  <Button type="button" variant="secondary" size="small" onClick={openCreateParty}>افزودن طرف‌حساب</Button>
+                </div>
+              </FormField>
+            )}
+
+            {partyIsOptional && (
+              <FormField label="طرف‌حساب (اختیاری)">
+                <div className="finance-unified__party-field">
+                  <select value={voucher.partyId} onChange={(event) => setVoucher((previous) => ({ ...previous, partyId: event.target.value }))}>
+                    <option value="">بدون طرف‌حساب</option>
+                    {(options.allParties || []).map((party) => <option key={party.id} value={party.id}>{party.name}</option>)}
+                  </select>
+                  <Button type="button" variant="secondary" size="small" onClick={openCreateParty}>افزودن طرف‌حساب</Button>
+                </div>
+              </FormField>
+            )}
+
+            {['loan_received', 'loan_given', 'loan_repayment_received', 'loan_repayment_made'].includes(voucher.transactionType) && (
+              <FormField label="مدت قرض" required>
+                <select value={voucher.loanTerm} onChange={(event) => setVoucher((previous) => ({ ...previous, loanTerm: event.target.value }))}>
+                  <option value="short">کوتاه‌مدت</option>
+                  <option value="long">بلندمدت</option>
+                </select>
+              </FormField>
+            )}
+
+            {typeNeedsCategory && (
+              <FormField label={voucher.transactionType === 'income' ? 'دسته درآمد' : 'دسته هزینه'} required>
+                <select required value={voucher.categoryAccountId} onChange={(event) => setVoucher((previous) => ({ ...previous, categoryAccountId: event.target.value }))}>
+                  <option value="">انتخاب دسته</option>
+                  {categoryChoices.map((account) => <option key={account.id} value={account.id}>{account.code} ـ {account.name}</option>)}
+                </select>
+              </FormField>
+            )}
+
+            <FormField label="صندوق یا حساب بانکی" required>
+              <select required value={voucher.moneyLocationId} onChange={(event) => setVoucher((previous) => ({ ...previous, moneyLocationId: event.target.value, confirmExcessAdvance: false }))}>
+                <option value="">انتخاب محل پول</option>
+                {activeLocations.map((location) => (
+                  <option key={location.id} value={location.id}>{location.name} ـ {location.currencyCode}</option>
+                ))}
+              </select>
+            </FormField>
+
+            <FormField label={'مبلغ ' + (selectedLocation ? '(' + selectedLocation.currencyCode + ')' : '')} required>
+              <input
+                required
+                type="number"
+                min="0.01"
+                step="0.01"
+                inputMode="decimal"
+                dir="ltr"
+                value={voucher.amount}
+                onChange={(event) => setVoucher((previous) => ({ ...previous, amount: event.target.value, confirmExcessAdvance: false }))}
+                placeholder="0.00"
+              />
+            </FormField>
+
+            {excessAmount > 0 && (
+              <Alert variant="warning" inline>
+                مبلغ عملیات از مانده قبلی این طرف‌حساب بیشتر است. مبلغ اضافه ({formatMoney(excessAmount, selectedLocation?.currencyCode)}) به‌عنوان پیش‌پرداخت ثبت خواهد شد. برای ادامه این تخصیص را تأیید کن.
+                <label className="finance-unified__confirm-excess">
+                  <input
+                    type="checkbox"
+                    checked={voucher.confirmExcessAdvance}
+                    onChange={(event) => setVoucher((previous) => ({ ...previous, confirmExcessAdvance: event.target.checked }))}
+                  />
+                  <span>ثبت مبلغ اضافه به‌عنوان پیش‌پرداخت را تأیید می‌کنم.</span>
+                </label>
+              </Alert>
+            )}
+
+            <FormField label="شرح عملیات" required>
+              <textarea required rows={3} maxLength={300} value={voucher.memo} onChange={(event) => setVoucher((previous) => ({ ...previous, memo: event.target.value }))} placeholder="علت و توضیح روشن عملیات را بنویس..." />
+            </FormField>
+
+            {!activeLocations.length && <Alert variant="warning" inline>برای ثبت عملیات ابتدا یک صندوق یا حساب بانکی فعال ایجاد کن.</Alert>}
+            {error && <Alert variant="danger" inline>{error}</Alert>}
+          </ModalShell.Body>
+          <ModalShell.Footer>
+            <Button type="button" variant="secondary" disabled={isSaving} onClick={() => setQuickAction('')}>انصراف</Button>
+            <Button type="submit" loading={isSaving} disabled={!activeLocations.length || (excessAmount > 0 && !voucher.confirmExcessAdvance)}>ثبت عملیات</Button>
+          </ModalShell.Footer>
+        </form>
+      </ModalShell>
+
+      {isPartyModalOpen && (
+        <PartyCreateModal
+          onClose={() => setIsPartyModalOpen(false)}
+          onCreated={handlePartyCreated}
+          defaultRoles={partyDefaultRoles}
+        />
+      )}
     </div>
   );
 }
 
-function JournalTable({ entries, baseCurrencyCode = 'AFN', isLedger = false, canReverse = false, onReverse }) {
-  if (!entries?.length) return <EmptyState title="هنوز سندی ثبت نشده است." description="با ثبت نهایی خرید یا فروش و ثبت تراکنش‌های مالی، اسناد این قسمت ساخته می‌شوند." />;
-
+function FinanceTransactionHistory({ rows, currency, title }) {
+  if (!rows?.length) {
+    return <EmptyState title="سندی در این بازه برای نمایش تاریخچه پیدا نشد." />;
+  }
   return (
-    <div className="finance-table-wrap">
-      <table className="finance-table">
-        <thead>
-          <tr>
-            <th>شماره سند</th>
-            <th>تاریخ</th>
-            <th>شرح</th>
-            {isLedger && <th>طرف</th>}
-            {isLedger && <th>نوع</th>}
-            <th>مبلغ ({baseCurrencyCode})</th>
-            {!isLedger && <th>ثبت‌کننده</th>}
-            {!isLedger && canReverse && <th>عملیات</th>}
-          </tr>
-        </thead>
+    <section className="finance-unified__history">
+      {title && <h3>{title}</h3>}
+      <div className="finance-unified__table-wrap">
+        <table className="finance-unified__table">
+          <thead><tr><th>تاریخ</th><th>شماره سند</th><th>شرح</th><th>طرف‌حساب</th><th>مبلغ سند</th></tr></thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id}>
+                <td>{formatDate(row.entryDate)}</td>
+                <td>{row.entryNumber}</td>
+                <td>{row.memo}</td>
+                <td>{row.partyNames?.join('، ') || '—'}</td>
+                <td>{formatMoney(row.amountBase, currency)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function FinanceAccountRows({ rows, currency, empty }) {
+  if (!rows?.length) return <EmptyState title={empty} />;
+  return (
+    <div className="finance-unified__table-wrap">
+      <table className="finance-unified__table">
+        <thead><tr><th>کد</th><th>عنوان حساب</th><th>مبلغ</th></tr></thead>
         <tbody>
-          {entries.map((entry, index) => (
-            <tr key={`${entry.journalEntryId || entry.id}-${index}`}>
-              <td dir="ltr">{entry.entryNumber}</td>
-              <td>{formatDate(entry.entryDate)}</td>
-              <td>{entry.memo || entry.description || '—'}</td>
-              {isLedger && <td>{entry.partyName || entry.moneyLocationName || '—'}</td>}
-              {isLedger && <td>{entry.side === 'debit' ? 'بدهکار' : 'بستانکار'}</td>}
-              <td dir="ltr">{formatMoney(entry.totalBase ?? entry.baseAmount, baseCurrencyCode)}</td>
-              {!isLedger && <td>{entry.createdBy || '—'}</td>}
-              {!isLedger && canReverse && (
-                <td>
-                  {entry.isReversal ? 'سند معکوس' : entry.isReversed ? 'برگشت داده‌شده' : entry.sourceType !== 'financial_voucher' ? 'اصلاح از سند اصلی' : (
-                    <Button
-                      variant="secondary"
-                      size="small"
-                      onClick={() => onReverse?.(entry)}
-                    >
-                      برگشت سند
-                    </Button>
-                  )}
-                </td>
-              )}
+          {rows.map((row) => (
+            <tr key={row.id}>
+              <td dir="ltr">{row.code}</td>
+              <td>{row.name}</td>
+              <td>{formatMoney(row.net, currency)}</td>
             </tr>
           ))}
         </tbody>

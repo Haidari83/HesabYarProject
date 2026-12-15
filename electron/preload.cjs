@@ -438,10 +438,13 @@ contextBridge.exposeInMainWorld('hesabyar', {
   finance: {
     getOverview: () => ipcRenderer.invoke('finance:overview:get'),
     getDashboardAnalytics: (filters) =>
-      ipcRenderer.invoke(
-        'finance:dashboard:analytics:get',
-        filters
-      ),
+      ipcRenderer.invoke('finance:dashboard:analytics:get', filters),
+    getDashboardData: (filters) =>
+      ipcRenderer.invoke('finance:dashboard:data:get', filters),
+    getPartyAccountLedger: (filters) =>
+      ipcRenderer.invoke('finance:party-ledger:get', filters),
+    getMoneyLocationLedger: (filters) =>
+      ipcRenderer.invoke('finance:money-location-ledger:get', filters),
     getReports: (filters) => ipcRenderer.invoke('finance:reports:get', filters),
     listAccounts: () => ipcRenderer.invoke('finance:accounts:list'),
     listJournalEntries: (filters) => ipcRenderer.invoke('finance:journal:list', filters),

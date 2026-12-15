@@ -22,39 +22,9 @@ export const navigationItems = [
     children: [
       {
         id: 'finance-overview',
-        label: 'وضعیت مالی فروشگاه',
-        description: 'نمای کلی موجودی پول، مطالبات، بدهی‌ها، ارزش کالا و سود دوره.',
+        label: 'مدیریت مالی',
+        description: 'داشبورد یکپارچه دارایی، بدهی، صندوق‌ها، عملکرد و عملیات مالی.',
         requiredPermission: 'finance.overview.view',
-      },
-      {
-        id: 'finance-accounts',
-        label: 'سرفصل‌های مالی',
-        description: 'مشاهده ساختار حساب‌ها و مانده هر حساب.',
-        requiredPermission: 'finance.accounts.view',
-      },
-      {
-        id: 'finance-journal',
-        label: 'اسناد حسابداری',
-        description: 'مشاهده ثبت‌های مالی خودکار و دستی.',
-        requiredPermission: 'finance.journal.view',
-      },
-      {
-        id: 'finance-money',
-        label: 'صندوق و بانک',
-        description: 'مدیریت محل‌های نگهداری پول و حساب‌های بانکی.',
-        requiredPermission: 'finance.money.view',
-      },
-      {
-        id: 'finance-vouchers',
-        label: 'ثبت دریافت و پرداخت',
-        description: 'ثبت درآمد، هزینه، دریافت از مشتری، پرداخت به تأمین‌کننده و انتقال وجه.',
-        requiredPermission: 'finance.transactions.create',
-      },
-      {
-        id: 'finance-reports',
-        label: 'گزارش‌های مالی',
-        description: 'صورت سود و زیان، وضعیت دارایی و بدهی، تراز آزمایشی، صندوق‌ها و تفصیلی اشخاص.',
-        requiredPermission: 'finance.reports.view',
       },
     ],
   },

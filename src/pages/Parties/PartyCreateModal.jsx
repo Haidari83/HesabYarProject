@@ -96,6 +96,7 @@ function buildContactPayload(contacts) {
 function PartyCreateModal({
   onClose,
   onCreated,
+  defaultRoles = [],
 }) {
 
   // کنترل اولیه برای انتقال فوکوس به ورودی نام
@@ -113,7 +114,7 @@ function PartyCreateModal({
   // نقش‌های قابل انتخاب از دیتابیس
   const [roleOptions, setRoleOptions] = useState([]);
 
-  const [selectedRoles, setSelectedRoles] = useState([]);
+  const [selectedRoles, setSelectedRoles] = useState(() => [...defaultRoles]);
 
   const [isLoadingRoles, setIsLoadingRoles] = useState(true);
 
