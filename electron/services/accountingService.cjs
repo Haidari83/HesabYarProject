@@ -1572,8 +1572,13 @@ function createFinancialVoucher(database, actor, input) {
         moneyLine('credit', sourceLocation, { partyId, description: 'پرداخت پیش‌پرداخت به تأمین‌کننده' }),
       ];
     } else if (type === 'loan_received' || type === 'loan_given') {
-      const partyId = resolveAnyActivePartyId(database, input.partyId);
-      if (!partyId) throw new Error('طرف‌حساب قرض را انتخاب کن.');
+      const requiredRole = type === 'loan_received' ? 'loan_lender' : 'loan_borrower';
+      const partyId = resolvePartyId(database, input.partyId, null, requiredRole);
+      if (!partyId) {
+        throw new Error(type === 'loan_received'
+          ? 'قرض‌دهنده را انتخاب کن.'
+          : 'قرض‌گیرنده را انتخاب کن.');
+      }
       const loanTerm = input.loanTerm === 'long' ? 'long' : 'short';
       const mappingKey = type === 'loan_received'
         ? (loanTerm === 'long' ? 'long_term_loans' : 'short_term_loans')
@@ -1589,8 +1594,13 @@ function createFinancialVoucher(database, actor, input) {
         ? [moneyLine('debit', sourceLocation, { partyId, description: 'دریافت اصل قرض' }), loanLine]
         : [loanLine, moneyLine('credit', sourceLocation, { partyId, description: 'پرداخت اصل قرض' })];
     } else if (type === 'loan_repayment_received' || type === 'loan_repayment_made') {
-      const partyId = resolveAnyActivePartyId(database, input.partyId);
-      if (!partyId) throw new Error('طرف‌حساب تسویه قرض را انتخاب کن.');
+      const requiredRole = type === 'loan_repayment_made' ? 'loan_lender' : 'loan_borrower';
+      const partyId = resolvePartyId(database, input.partyId, null, requiredRole);
+      if (!partyId) {
+        throw new Error(type === 'loan_repayment_made'
+          ? 'قرض‌دهنده را برای بازپرداخت انتخاب کن.'
+          : 'قرض‌گیرنده را برای دریافت بازپرداخت انتخاب کن.');
+      }
       const loanTerm = input.loanTerm === 'long' ? 'long' : 'short';
       const isReceived = type === 'loan_repayment_received';
       const mappingKey = isReceived
