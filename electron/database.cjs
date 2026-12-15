@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 
 /* =========================================
@@ -2201,6 +2201,8 @@ function createInitialSchema(database) {
       { code: 'landlord', name: 'صاحب‌ملک' },
       { code: 'service_provider', name: 'ارائه‌دهنده خدمات' },
       { code: 'other', name: 'سایر' },
+      { code: 'loan_lender', name: 'قرض‌دهنده' },
+      { code: 'loan_borrower', name: 'قرض‌گیرنده' },
     ];
 
     const insertRole = database.prepare(`
@@ -2662,6 +2664,32 @@ function migrateVersion2To3(database) {
   }
 }
 
+
+/* =========================================
+   مهاجرت نسخه ۳ به نسخه ۴؛ نقش‌های طرف‌حساب قرض
+========================================= */
+function migrateVersion3To4(database) {
+  const now = new Date().toISOString();
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    const insertRole = database.prepare(`
+      INSERT OR IGNORE INTO party_roles (
+        role_code, role_name, is_system_role, is_active, created_at
+      ) VALUES (?, ?, 1, 1, ?)
+    `);
+
+    insertRole.run('loan_lender', 'قرض‌دهنده', now);
+    insertRole.run('loan_borrower', 'قرض‌گیرنده', now);
+
+    database.exec('PRAGMA user_version = 4');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
 // شناسه مدیر اولیه برای ثبت مالکیت صندوق پیش‌فرض در زمان مهاجرت.
 // اگر پایگاه داده هنوز مدیر نداشته باشد (اجرای نصب اولیه)، ایجاد صندوق به پس از setup موکول نمی‌شود؛
 // به همین دلیل ستون مالک ایجادکننده برای صندوق پیش‌فرض در نسخه ۲ اختیاری باقی می‌ماند.
@@ -2727,6 +2755,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 2) {
         migrateVersion2To3(database);
         appliedVersion = 3;
+      } else if (appliedVersion === 3) {
+        migrateVersion3To4(database);
+        appliedVersion = 4;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`
