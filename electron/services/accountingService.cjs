@@ -2255,11 +2255,13 @@ function getPartyAccountLedger(database, actor, filters = {}) {
       line.base_amount_scaled AS baseAmountScaled,
       line.currency_code AS currencyCode,
       line.description,
+      party.name AS partyName,
       location.name AS moneyLocationName
     FROM journal_lines AS line
     JOIN journal_entries AS entry
       ON entry.id = line.journal_entry_id AND entry.status = 'posted'
     JOIN chart_of_accounts AS account ON account.id = line.account_id
+    LEFT JOIN parties AS party ON party.id = line.party_id
     LEFT JOIN money_locations AS location ON location.id = line.money_location_id
     WHERE line.party_id = ?
       AND account.code IN (${placeholders})
