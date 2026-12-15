@@ -267,7 +267,7 @@ describe('فهرست طرف‌حساب‌ها', () => {
 
 
       const roleSelect = screen.getByRole('button', {
-        name: 'فیلتر نقش طرف‌حساب‌ها',
+        name: 'نقش طرف‌حساب',
       });
 
 
