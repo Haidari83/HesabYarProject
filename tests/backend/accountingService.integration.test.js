@@ -126,7 +126,7 @@ function createTestProduct(name = 'کالای آزمون') {
 }
 
 describe('موتور حسابداری یکپارچه', () => {
-  it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات به نسخه ۳ مهاجرت می‌دهد', () => {
+  it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات تا نسخه ۴ مهاجرت می‌دهد', () => {
     // پایگاه داده آماده‌شده را به شکل یک نصب نسخه ۲ برمی‌گردانیم.
     database.prepare(`
       DELETE FROM account_mappings
@@ -155,7 +155,9 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(3);
+    expect(version).toBe(4);
+    expect(database.prepare("SELECT role_name FROM party_roles WHERE role_code = 'loan_lender'").get()?.role_name).toBe('قرض‌دهنده');
+    expect(database.prepare("SELECT role_name FROM party_roles WHERE role_code = 'loan_borrower'").get()?.role_name).toBe('قرض‌گیرنده');
     expect(database.prepare('SELECT id FROM chart_of_accounts WHERE code = ?').get('1109')?.id).toBe('account-1109');
     expect(database.prepare('SELECT id FROM chart_of_accounts WHERE code = ?').get('1203')?.id).toBe('account-1203');
     expect(database.prepare('SELECT account_id FROM account_mappings WHERE mapping_key = ?').get('short_term_loans')?.account_id).toBe('account-2106');
@@ -219,8 +221,28 @@ describe('موتور حسابداری یکپارچه', () => {
   });
 
   it('قرض دریافتی، قرض پرداخت‌شده و بازپرداخت‌ها را مستقل از درآمد و هزینه ثبت می‌کند', () => {
-    addParty({ id: 'loan-counterparty', code: 'PTY-LOAN-01', name: 'طرف‌حساب قرض', role: 'customer' });
+    addParty({ id: 'loan-lender', code: 'PTY-LOAN-01', name: 'قرض‌دهنده آزمون', role: 'loan_lender' });
+    addParty({ id: 'loan-borrower', code: 'PTY-LOAN-02', name: 'قرض‌گیرنده آزمون', role: 'loan_borrower' });
+    addParty({ id: 'loan-wrong-role', code: 'PTY-LOAN-03', name: 'مشتری بدون نقش قرض', role: 'customer' });
     const cash = getMoneyLocations(database, admin)[0];
+
+    expect(() => createFinancialVoucher(database, admin, {
+      transactionType: 'loan_received',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-wrong-role',
+      amount: '10',
+      memo: 'نقش اشتباه برای قرض',
+    })).toThrow('نقش لازم را ندارد');
+
+    expect(() => createFinancialVoucher(database, admin, {
+      transactionType: 'loan_received',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'system-party-public-customer',
+      amount: '10',
+      memo: 'مشتری عمومی نباید قرض‌دهنده باشد',
+    })).toThrow('نقش لازم را ندارد');
 
     createFinancialVoucher(database, admin, {
       transactionType: 'owner_contribution',
@@ -234,7 +256,7 @@ describe('موتور حسابداری یکپارچه', () => {
       loanTerm: 'short',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
-      partyId: 'loan-counterparty',
+      partyId: 'loan-lender',
       amount: '300',
       memo: 'دریافت قرض کوتاه‌مدت',
     });
@@ -243,7 +265,7 @@ describe('موتور حسابداری یکپارچه', () => {
       loanTerm: 'short',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
-      partyId: 'loan-counterparty',
+      partyId: 'loan-lender',
       amount: '100',
       memo: 'بازپرداخت بخشی از قرض دریافتی',
     });
@@ -252,7 +274,7 @@ describe('موتور حسابداری یکپارچه', () => {
       loanTerm: 'short',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
-      partyId: 'loan-counterparty',
+      partyId: 'loan-borrower',
       amount: '200',
       memo: 'پرداخت قرض به طرف‌حساب',
     });
@@ -261,7 +283,7 @@ describe('موتور حسابداری یکپارچه', () => {
       loanTerm: 'short',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
-      partyId: 'loan-counterparty',
+      partyId: 'loan-borrower',
       amount: '50',
       memo: 'دریافت بخشی از قرض پرداخت‌شده',
     });
