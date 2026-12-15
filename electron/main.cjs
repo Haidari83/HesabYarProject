@@ -91,6 +91,7 @@ const {
   getJournalEntries: getAccountingJournalEntries,
   reverseJournalEntry: reverseAccountingJournalEntry,
   getAccountLedger: getAccountingAccountLedger,
+  getDashboardAnalytics: getAccountingDashboardAnalytics,
   getMoneyLocations,
   getAccountingOptions,
   createMoneyLocation,
@@ -1374,6 +1375,19 @@ function registerIpcHandlers() {
     const actor = requireAuthenticatedSession(event);
     return getAccountingOverview(database, actor);
   });
+
+  ipcMain.handle(
+    'finance:dashboard:analytics:get',
+    (event, filters) => {
+      const actor = requireAuthenticatedSession(event);
+
+      return getAccountingDashboardAnalytics(
+        database,
+        actor,
+        filters
+      );
+    }
+  );
 
   ipcMain.handle('finance:reports:get', (event, filters) => {
     const actor = requireAuthenticatedSession(event);

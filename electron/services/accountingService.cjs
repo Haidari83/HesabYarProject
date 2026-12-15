@@ -1158,46 +1158,46 @@ function createFinancialVoucher(database, actor, input) {
     WHERE location.id = ? AND location.is_active = 1
     LIMIT 1
   `).get(input.moneyLocationId);
-  if (!sourceLocation) throw new Error('صندوق یا حساب بانکی فعال انتخاب نشده است.');
+    if (!sourceLocation) throw new Error('صندوق یا حساب بانکی فعال انتخاب نشده است.');
 
-  const requiresAvailableFunds = ['expense', 'supplier_payment', 'transfer', 'owner_withdrawal'].includes(type);
-  if (requiresAvailableFunds) {
-    const availableBalance = getMoneyLocationBalance(
-      database,
-      sourceLocation.id,
-      sourceLocation.currencyCode
-    );
-    if (BigInt(amountScaled) > availableBalance) {
-      throw new Error(
-        `موجودی ${sourceLocation.name} کافی نیست. موجودی قابل استفاده: `
-        + `${Number(availableBalance) / Number(VALUE_SCALE)} ${sourceLocation.currencyCode}.`
+    const requiresAvailableFunds = ['expense', 'supplier_payment', 'transfer', 'owner_withdrawal'].includes(type);
+    if (requiresAvailableFunds) {
+      const availableBalance = getMoneyLocationBalance(
+        database,
+        sourceLocation.id,
+        sourceLocation.currencyCode
       );
+      if (BigInt(amountScaled) > availableBalance) {
+        throw new Error(
+          `موجودی ${sourceLocation.name} کافی نیست. موجودی قابل استفاده: `
+          + `${Number(availableBalance) / Number(VALUE_SCALE)} ${sourceLocation.currencyCode}.`
+        );
+      }
     }
-  }
 
-  const baseCurrency = getBaseCurrency(database);
-  const rate = getExchangeRate(database, sourceLocation.currencyCode, baseCurrency, entryDate);
-  const baseAmountScaled = roundRatio(BigInt(amountScaled) * BigInt(rate.rateNum), BigInt(rate.rateDen));
+    const baseCurrency = getBaseCurrency(database);
+    const rate = getExchangeRate(database, sourceLocation.currencyCode, baseCurrency, entryDate);
+    const baseAmountScaled = roundRatio(BigInt(amountScaled) * BigInt(rate.rateNum), BigInt(rate.rateDen));
 
-  const moneyLine = (side, location, details = {}) => ({
-    accountId: location.accountId,
-    side,
-    amountScaled,
-    currencyCode: location.currencyCode,
-    rateNum: rate.rateNum,
-    rateDen: rate.rateDen,
-    baseAmountScaled,
-    partyId: details.partyId || null,
-    moneyLocationId: location.id,
-    description: details.description || null,
-  });
+    const moneyLine = (side, location, details = {}) => ({
+      accountId: location.accountId,
+      side,
+      amountScaled,
+      currencyCode: location.currencyCode,
+      rateNum: rate.rateNum,
+      rateDen: rate.rateDen,
+      baseAmountScaled,
+      partyId: details.partyId || null,
+      moneyLocationId: location.id,
+      description: details.description || null,
+    });
 
-  let lines;
-  let sourceType = 'financial_voucher';
-  let eventType = type;
+    let lines;
+    let sourceType = 'financial_voucher';
+    let eventType = type;
 
-  if (type === 'transfer') {
-    const destination = database.prepare(`
+    if (type === 'transfer') {
+      const destination = database.prepare(`
       SELECT location.id, location.name, location.currency_code AS currencyCode,
         location.account_id AS accountId, account.code AS accountCode
       FROM money_locations AS location
@@ -1206,154 +1206,154 @@ function createFinancialVoucher(database, actor, input) {
       LIMIT 1
     `).get(input.destinationMoneyLocationId);
 
-    if (!destination || destination.id === sourceLocation.id) throw new Error('مقصد انتقال وجه معتبر نیست.');
-    if (destination.currencyCode !== sourceLocation.currencyCode) {
-      throw new Error('انتقال مستقیم میان دو ارز متفاوت فعلاً پشتیبانی نمی‌شود؛ ابتدا تبدیل ارز را به‌عنوان عملیات جداگانه ثبت کن.');
-    }
+      if (!destination || destination.id === sourceLocation.id) throw new Error('مقصد انتقال وجه معتبر نیست.');
+      if (destination.currencyCode !== sourceLocation.currencyCode) {
+        throw new Error('انتقال مستقیم میان دو ارز متفاوت فعلاً پشتیبانی نمی‌شود؛ ابتدا تبدیل ارز را به‌عنوان عملیات جداگانه ثبت کن.');
+      }
 
-    lines = [moneyLine('debit', destination, { description: 'ورود وجه به مقصد' }), moneyLine('credit', sourceLocation, { description: 'خروج وجه از مبدأ' })];
-  } else if (type === 'income' || type === 'expense') {
-    const account = database.prepare(`
+      lines = [moneyLine('debit', destination, { description: 'ورود وجه به مقصد' }), moneyLine('credit', sourceLocation, { description: 'خروج وجه از مبدأ' })];
+    } else if (type === 'income' || type === 'expense') {
+      const account = database.prepare(`
       SELECT id, code, account_type, is_postable, is_active
       FROM chart_of_accounts WHERE id = ? LIMIT 1
     `).get(input.categoryAccountId);
-    const expectedType = type === 'income' ? 'revenue' : 'expense';
-    const expectedPrefix = type === 'income' ? '42' : '52';
-    if (!account || account.account_type !== expectedType || !account.code.startsWith(expectedPrefix) || Number(account.is_postable) !== 1 || Number(account.is_active) !== 1) {
-      throw new Error('سرفصل درآمد یا هزینه انتخاب‌شده معتبر نیست.');
-    }
+      const expectedType = type === 'income' ? 'revenue' : 'expense';
+      const expectedPrefix = type === 'income' ? '42' : '52';
+      if (!account || account.account_type !== expectedType || !account.code.startsWith(expectedPrefix) || Number(account.is_postable) !== 1 || Number(account.is_active) !== 1) {
+        throw new Error('سرفصل درآمد یا هزینه انتخاب‌شده معتبر نیست.');
+      }
 
-    lines = type === 'income'
-      ? [moneyLine('debit', sourceLocation, { description: 'دریافت درآمد' }), { accountId: account.id, side: 'credit', amountScaled, currencyCode: sourceLocation.currencyCode, rateNum: rate.rateNum, rateDen: rate.rateDen, baseAmountScaled, description: memo }]
-      : [{ accountId: account.id, side: 'debit', amountScaled, currencyCode: sourceLocation.currencyCode, rateNum: rate.rateNum, rateDen: rate.rateDen, baseAmountScaled, description: memo }, moneyLine('credit', sourceLocation, { description: 'پرداخت هزینه' })];
-  } else if (type === 'customer_receipt') {
-    const partyId = resolvePartyId(database, input.partyId, null, 'customer');
-    if (!partyId) throw new Error('مشتری را انتخاب کن.');
+      lines = type === 'income'
+        ? [moneyLine('debit', sourceLocation, { description: 'دریافت درآمد' }), { accountId: account.id, side: 'credit', amountScaled, currencyCode: sourceLocation.currencyCode, rateNum: rate.rateNum, rateDen: rate.rateDen, baseAmountScaled, description: memo }]
+        : [{ accountId: account.id, side: 'debit', amountScaled, currencyCode: sourceLocation.currencyCode, rateNum: rate.rateNum, rateDen: rate.rateDen, baseAmountScaled, description: memo }, moneyLine('credit', sourceLocation, { description: 'پرداخت هزینه' })];
+    } else if (type === 'customer_receipt') {
+      const partyId = resolvePartyId(database, input.partyId, null, 'customer');
+      if (!partyId) throw new Error('مشتری را انتخاب کن.');
 
-    const receivableCode = getMappedAccountCode(database, 'receivables');
-    const outstanding = getPartyMonetaryBalance(
-      database, receivableCode, partyId, sourceLocation.currencyCode, 'debit'
-    );
-    const allocatedNative = amountScaled < outstanding.nativeScaled
-      ? BigInt(amountScaled)
-      : outstanding.nativeScaled;
-    const excessNative = BigInt(amountScaled) - allocatedNative;
-    const carryingBase = allocatedNative > 0n && outstanding.nativeScaled > 0n
-      ? roundRatio(outstanding.baseScaled * allocatedNative, outstanding.nativeScaled)
-      : 0;
-    const excessBase = excessNative > 0n
-      ? roundRatio(excessNative * BigInt(rate.rateNum), BigInt(rate.rateDen))
-      : 0;
+      const receivableCode = getMappedAccountCode(database, 'receivables');
+      const outstanding = getPartyMonetaryBalance(
+        database, receivableCode, partyId, sourceLocation.currencyCode, 'debit'
+      );
+      const allocatedNative = amountScaled < outstanding.nativeScaled
+        ? BigInt(amountScaled)
+        : outstanding.nativeScaled;
+      const excessNative = BigInt(amountScaled) - allocatedNative;
+      const carryingBase = allocatedNative > 0n && outstanding.nativeScaled > 0n
+        ? roundRatio(outstanding.baseScaled * allocatedNative, outstanding.nativeScaled)
+        : 0;
+      const excessBase = excessNative > 0n
+        ? roundRatio(excessNative * BigInt(rate.rateNum), BigInt(rate.rateDen))
+        : 0;
 
-    lines = [moneyLine('debit', sourceLocation, { partyId, description: 'دریافت وجه از مشتری' })];
-    if (allocatedNative > 0n && carryingBase > 0) {
-      lines.push({
-        accountCode: receivableCode,
-        side: 'credit',
-        amountScaled: Number(allocatedNative),
-        currencyCode: sourceLocation.currencyCode,
-        rateNum: carryingBase,
-        rateDen: Number(allocatedNative),
-        baseAmountScaled: carryingBase,
-        partyId,
-        description: 'کاهش مطالبات مشتری به ارزش دفتری',
-      });
-    }
-    if (excessNative > 0n) {
-      lines.push({
-        accountCode: getMappedAccountCode(database, 'customer_advances'),
-        side: 'credit',
-        amountScaled: Number(excessNative),
-        currencyCode: sourceLocation.currencyCode,
-        rateNum: rate.rateNum,
-        rateDen: rate.rateDen,
-        baseAmountScaled: excessBase,
-        partyId,
-        description: 'پیش‌دریافت اضافی از مشتری',
-      });
-    }
+      lines = [moneyLine('debit', sourceLocation, { partyId, description: 'دریافت وجه از مشتری' })];
+      if (allocatedNative > 0n && carryingBase > 0) {
+        lines.push({
+          accountCode: receivableCode,
+          side: 'credit',
+          amountScaled: Number(allocatedNative),
+          currencyCode: sourceLocation.currencyCode,
+          rateNum: carryingBase,
+          rateDen: Number(allocatedNative),
+          baseAmountScaled: carryingBase,
+          partyId,
+          description: 'کاهش مطالبات مشتری به ارزش دفتری',
+        });
+      }
+      if (excessNative > 0n) {
+        lines.push({
+          accountCode: getMappedAccountCode(database, 'customer_advances'),
+          side: 'credit',
+          amountScaled: Number(excessNative),
+          currencyCode: sourceLocation.currencyCode,
+          rateNum: rate.rateNum,
+          rateDen: rate.rateDen,
+          baseAmountScaled: excessBase,
+          partyId,
+          description: 'پیش‌دریافت اضافی از مشتری',
+        });
+      }
 
-    const fxDifference = baseAmountScaled - carryingBase - excessBase;
-    if (fxDifference > 0) {
-      lines.push(createBaseCurrencyLine(
-        getMappedAccountCode(database, 'realized_fx_gain'),
-        'credit', fxDifference,
-        { currencyCode: baseCurrency, description: 'سود تحقق‌یافته تسعیر دریافتنی' }
-      ));
-    } else if (fxDifference < 0) {
-      lines.push(createBaseCurrencyLine(
-        getMappedAccountCode(database, 'realized_fx_loss'),
-        'debit', Math.abs(fxDifference),
-        { currencyCode: baseCurrency, description: 'زیان تحقق‌یافته تسعیر دریافتنی' }
-      ));
-    }
-  } else if (type === 'supplier_payment') {
-    const partyId = resolvePartyId(database, input.partyId, null, 'supplier');
-    if (!partyId) throw new Error('تأمین‌کننده را انتخاب کن.');
+      const fxDifference = baseAmountScaled - carryingBase - excessBase;
+      if (fxDifference > 0) {
+        lines.push(createBaseCurrencyLine(
+          getMappedAccountCode(database, 'realized_fx_gain'),
+          'credit', fxDifference,
+          { currencyCode: baseCurrency, description: 'سود تحقق‌یافته تسعیر دریافتنی' }
+        ));
+      } else if (fxDifference < 0) {
+        lines.push(createBaseCurrencyLine(
+          getMappedAccountCode(database, 'realized_fx_loss'),
+          'debit', Math.abs(fxDifference),
+          { currencyCode: baseCurrency, description: 'زیان تحقق‌یافته تسعیر دریافتنی' }
+        ));
+      }
+    } else if (type === 'supplier_payment') {
+      const partyId = resolvePartyId(database, input.partyId, null, 'supplier');
+      if (!partyId) throw new Error('تأمین‌کننده را انتخاب کن.');
 
-    const payableCode = getMappedAccountCode(database, 'payables');
-    const outstanding = getPartyMonetaryBalance(
-      database, payableCode, partyId, sourceLocation.currencyCode, 'credit'
-    );
-    const allocatedNative = amountScaled < outstanding.nativeScaled
-      ? BigInt(amountScaled)
-      : outstanding.nativeScaled;
-    const excessNative = BigInt(amountScaled) - allocatedNative;
-    const carryingBase = allocatedNative > 0n && outstanding.nativeScaled > 0n
-      ? roundRatio(outstanding.baseScaled * allocatedNative, outstanding.nativeScaled)
-      : 0;
-    const excessBase = excessNative > 0n
-      ? roundRatio(excessNative * BigInt(rate.rateNum), BigInt(rate.rateDen))
-      : 0;
+      const payableCode = getMappedAccountCode(database, 'payables');
+      const outstanding = getPartyMonetaryBalance(
+        database, payableCode, partyId, sourceLocation.currencyCode, 'credit'
+      );
+      const allocatedNative = amountScaled < outstanding.nativeScaled
+        ? BigInt(amountScaled)
+        : outstanding.nativeScaled;
+      const excessNative = BigInt(amountScaled) - allocatedNative;
+      const carryingBase = allocatedNative > 0n && outstanding.nativeScaled > 0n
+        ? roundRatio(outstanding.baseScaled * allocatedNative, outstanding.nativeScaled)
+        : 0;
+      const excessBase = excessNative > 0n
+        ? roundRatio(excessNative * BigInt(rate.rateNum), BigInt(rate.rateDen))
+        : 0;
 
-    lines = [];
-    if (allocatedNative > 0n && carryingBase > 0) {
-      lines.push({
-        accountCode: payableCode,
-        side: 'debit',
-        amountScaled: Number(allocatedNative),
-        currencyCode: sourceLocation.currencyCode,
-        rateNum: carryingBase,
-        rateDen: Number(allocatedNative),
-        baseAmountScaled: carryingBase,
-        partyId,
-        description: 'کاهش بدهی تأمین‌کننده به ارزش دفتری',
-      });
-    }
-    if (excessNative > 0n) {
-      lines.push({
-        accountCode: getMappedAccountCode(database, 'supplier_advances'),
-        side: 'debit',
-        amountScaled: Number(excessNative),
-        currencyCode: sourceLocation.currencyCode,
-        rateNum: rate.rateNum,
-        rateDen: rate.rateDen,
-        baseAmountScaled: excessBase,
-        partyId,
-        description: 'پیش‌پرداخت اضافی به تأمین‌کننده',
-      });
-    }
-    lines.push(moneyLine('credit', sourceLocation, { partyId, description: 'پرداخت وجه به تأمین‌کننده' }));
+      lines = [];
+      if (allocatedNative > 0n && carryingBase > 0) {
+        lines.push({
+          accountCode: payableCode,
+          side: 'debit',
+          amountScaled: Number(allocatedNative),
+          currencyCode: sourceLocation.currencyCode,
+          rateNum: carryingBase,
+          rateDen: Number(allocatedNative),
+          baseAmountScaled: carryingBase,
+          partyId,
+          description: 'کاهش بدهی تأمین‌کننده به ارزش دفتری',
+        });
+      }
+      if (excessNative > 0n) {
+        lines.push({
+          accountCode: getMappedAccountCode(database, 'supplier_advances'),
+          side: 'debit',
+          amountScaled: Number(excessNative),
+          currencyCode: sourceLocation.currencyCode,
+          rateNum: rate.rateNum,
+          rateDen: rate.rateDen,
+          baseAmountScaled: excessBase,
+          partyId,
+          description: 'پیش‌پرداخت اضافی به تأمین‌کننده',
+        });
+      }
+      lines.push(moneyLine('credit', sourceLocation, { partyId, description: 'پرداخت وجه به تأمین‌کننده' }));
 
-    const fxDifference = baseAmountScaled - carryingBase - excessBase;
-    if (fxDifference > 0) {
-      lines.push(createBaseCurrencyLine(
-        getMappedAccountCode(database, 'realized_fx_loss'),
-        'debit', fxDifference,
-        { currencyCode: baseCurrency, description: 'زیان تحقق‌یافته تسعیر پرداختنی' }
-      ));
-    } else if (fxDifference < 0) {
-      lines.push(createBaseCurrencyLine(
-        getMappedAccountCode(database, 'realized_fx_gain'),
-        'credit', Math.abs(fxDifference),
-        { currencyCode: baseCurrency, description: 'سود تحقق‌یافته تسعیر پرداختنی' }
-      ));
+      const fxDifference = baseAmountScaled - carryingBase - excessBase;
+      if (fxDifference > 0) {
+        lines.push(createBaseCurrencyLine(
+          getMappedAccountCode(database, 'realized_fx_loss'),
+          'debit', fxDifference,
+          { currencyCode: baseCurrency, description: 'زیان تحقق‌یافته تسعیر پرداختنی' }
+        ));
+      } else if (fxDifference < 0) {
+        lines.push(createBaseCurrencyLine(
+          getMappedAccountCode(database, 'realized_fx_gain'),
+          'credit', Math.abs(fxDifference),
+          { currencyCode: baseCurrency, description: 'سود تحقق‌یافته تسعیر پرداختنی' }
+        ));
+      }
+    } else if (type === 'owner_contribution') {
+      lines = [moneyLine('debit', sourceLocation), { accountCode: '3101', side: 'credit', amountScaled, currencyCode: sourceLocation.currencyCode, rateNum: rate.rateNum, rateDen: rate.rateDen, baseAmountScaled }];
+    } else {
+      lines = [{ accountCode: '3103', side: 'debit', amountScaled, currencyCode: sourceLocation.currencyCode, rateNum: rate.rateNum, rateDen: rate.rateDen, baseAmountScaled }, moneyLine('credit', sourceLocation)];
     }
-  } else if (type === 'owner_contribution') {
-    lines = [moneyLine('debit', sourceLocation), { accountCode: '3101', side: 'credit', amountScaled, currencyCode: sourceLocation.currencyCode, rateNum: rate.rateNum, rateDen: rate.rateDen, baseAmountScaled }];
-  } else {
-    lines = [{ accountCode: '3103', side: 'debit', amountScaled, currencyCode: sourceLocation.currencyCode, rateNum: rate.rateNum, rateDen: rate.rateDen, baseAmountScaled }, moneyLine('credit', sourceLocation)];
-  }
 
     const sourceId = crypto.randomUUID();
     const result = createJournalEntry(database, actor, {
@@ -1656,6 +1656,175 @@ function getFinancialReports(database, actor, filters = {}) {
   };
 }
 
+function getDashboardAnalytics(database, actor, filters = {}) {
+  assertPermission(database, actor, 'finance.overview.view');
+
+  const today = getLocalDate();
+
+  const toDate = validateDate(filters.toDate || today);
+
+  const fromDate = validateDate(
+    filters.fromDate || `${today.slice(0, 4)}-01-01`
+  );
+
+  if (fromDate > toDate) {
+    throw new Error('بازه زمانی نمودار معتبر نیست.');
+  }
+
+  const allowedGroups = new Set([
+    'day',
+    'week',
+    'month',
+  ]);
+
+  const groupBy = allowedGroups.has(filters.groupBy)
+    ? filters.groupBy
+    : 'day';
+
+  // فقط عبارت‌های ثابت و از پیش مجاز وارد SQL می‌شوند.
+  const bucketExpressions = {
+    day: `date(entry.entry_date)`,
+
+    week: `
+      date(
+        entry.entry_date,
+        '-' ||
+        (
+          (
+            CAST(strftime('%w', entry.entry_date) AS INTEGER)
+            + 6
+          ) % 7
+        ) ||
+        ' days'
+      )
+    `,
+
+    month: `strftime('%Y-%m-01', entry.entry_date)`,
+  };
+
+  const bucketExpression = bucketExpressions[groupBy];
+
+  const rows = database.prepare(`
+    SELECT
+
+      ${bucketExpression} AS bucketStart,
+
+      COALESCE(SUM(
+        CASE
+          WHEN account.account_type = 'revenue' THEN
+            CASE
+              WHEN line.side = 'credit'
+                THEN line.base_amount_scaled
+              ELSE -line.base_amount_scaled
+            END
+          ELSE 0
+        END
+      ), 0) AS revenueScaled,
+
+      COALESCE(SUM(
+        CASE
+          WHEN account.account_type = 'expense' THEN
+            CASE
+              WHEN line.side = 'debit'
+                THEN line.base_amount_scaled
+              ELSE -line.base_amount_scaled
+            END
+          ELSE 0
+        END
+      ), 0) AS expenseScaled,
+
+      COALESCE(SUM(
+        CASE
+          WHEN account.code IN ('1101', '1102')
+            AND entry.event_type <> 'transfer'
+            AND line.side = 'debit'
+          THEN line.base_amount_scaled
+          ELSE 0
+        END
+      ), 0) AS cashInflowScaled,
+
+      COALESCE(SUM(
+        CASE
+          WHEN account.code IN ('1101', '1102')
+            AND entry.event_type <> 'transfer'
+            AND line.side = 'credit'
+          THEN line.base_amount_scaled
+          ELSE 0
+        END
+      ), 0) AS cashOutflowScaled
+
+    FROM journal_entries AS entry
+
+    JOIN journal_lines AS line
+      ON line.journal_entry_id = entry.id
+
+    JOIN chart_of_accounts AS account
+      ON account.id = line.account_id
+
+    WHERE entry.status = 'posted'
+      AND date(entry.entry_date)
+        BETWEEN date(?) AND date(?)
+
+    GROUP BY bucketStart
+
+    ORDER BY bucketStart ASC
+
+  `).all(fromDate, toDate);
+
+  const points = rows.map((row) => {
+    const revenueScaled = Number(row.revenueScaled || 0);
+    const expenseScaled = Number(row.expenseScaled || 0);
+    const cashInflowScaled = Number(row.cashInflowScaled || 0);
+    const cashOutflowScaled = Number(row.cashOutflowScaled || 0);
+
+    return {
+      bucketStart: row.bucketStart,
+
+      revenue: revenueScaled / Number(VALUE_SCALE),
+
+      expenses: expenseScaled / Number(VALUE_SCALE),
+
+      netProfit:
+        (revenueScaled - expenseScaled) /
+        Number(VALUE_SCALE),
+
+      cashInflow:
+        cashInflowScaled / Number(VALUE_SCALE),
+
+      cashOutflow:
+        cashOutflowScaled / Number(VALUE_SCALE),
+    };
+  });
+
+  const totals = points.reduce((result, point) => ({
+    revenue: result.revenue + point.revenue,
+    expenses: result.expenses + point.expenses,
+    cashInflow: result.cashInflow + point.cashInflow,
+    cashOutflow: result.cashOutflow + point.cashOutflow,
+  }), {
+    revenue: 0,
+    expenses: 0,
+    cashInflow: 0,
+    cashOutflow: 0,
+  });
+
+  return {
+    baseCurrencyCode: getBaseCurrency(database),
+
+    fromDate,
+    toDate,
+    groupBy,
+
+    totals: {
+      ...totals,
+      netProfit: totals.revenue - totals.expenses,
+      netCashMovement: totals.cashInflow - totals.cashOutflow,
+    },
+
+    points,
+  };
+}
+
 function getAccountingOptions(database, actor) {
   if (actor.role !== 'admin') {
     const allowed = database.prepare(`SELECT 1 FROM user_permissions WHERE user_id = ? AND permission_key IN ('finance.overview.view', 'finance.transactions.create', 'finance.accounts.manage', 'finance.money.manage') LIMIT 1`).get(actor.id);
@@ -1680,6 +1849,7 @@ module.exports = {
   getAccountLedger,
   getMoneyLocations,
   getAccountingOptions,
+  getDashboardAnalytics,
   createMoneyLocation,
   createCustomAccount,
   updateCustomAccount,

@@ -5,6 +5,10 @@ import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
 import FormField from '../../components/ui/FormField';
 import { hasPermission } from '../../routes/pageRegistry';
+
+import ModalShell from '../../components/ui/ModalShell';
+import FinanceDashboardCharts from './FinanceDashboardCharts';
+
 import './finance-dashboard.css';
 
 function getLocalIsoDate(date = new Date()) {
@@ -48,6 +52,14 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
   const [error, setError] = useState('');
   const [toast, setToast] = useState(null);
 
+
+  const [dashboardRange, setDashboardRange] = useState('month');
+  const [analytics, setAnalytics] = useState(null);
+  const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(false);
+  const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+  const [quickAction, setQuickAction] = useState('');
+
+
   const [voucherForm, setVoucherForm] = useState({
     transactionType: 'income',
     entryDate: TODAY,
@@ -86,9 +98,7 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
   const canManageMoney = can(currentUser, 'finance.money.manage');
   const canCreateTransactions = can(currentUser, 'finance.transactions.create');
 
-  const activeTab = ['overview', 'accounts', 'journal', 'money', 'vouchers', 'reports'].includes(initialTab)
-    ? initialTab
-    : 'overview';
+  const activeTab = 'overview';
 
   const dataContextKey = `${currentUser?.id ?? 'anonymous'}:${activeTab}`;
 
@@ -278,25 +288,39 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
     }
   }
 
+
   async function handleCreateVoucher(event) {
     event.preventDefault();
-    if (isSaving) return;
+    if (isSaving) return false;
 
     setIsSaving(true);
     setError('');
+
     try {
       const result = await window.hesabyar.finance.createVoucher({
         ...voucherForm,
       });
+
       notify('success', `تراکنش با شماره ${result.entryNumber} ثبت شد.`);
-      setVoucherForm((previous) => ({ ...previous, amount: '', memo: '', partyId: '' }));
+      setVoucherForm((previous) => ({
+        ...previous,
+        amount: '',
+        memo: '',
+        partyId: '',
+        categoryAccountId: '',
+      }));
+
       await refreshAfterAction();
+      await loadDashboardAnalytics();
+      return true;
     } catch (saveError) {
       setError(saveError.message || 'ثبت تراکنش مالی ناموفق بود.');
+      return false;
     } finally {
       setIsSaving(false);
     }
   }
+
 
   async function handleCreateLocation(event) {
     event.preventDefault();
@@ -379,60 +403,414 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
     }
   }
 
-  function renderOverview() {
-    if (!canOverview) return <EmptyState title="دسترسی به وضعیت مالی ندارید." description="برای مشاهده این بخش، مجوز مربوط به امور مالی باید به حساب کاربری داده شود." />;
 
-    if (!overview) return <EmptyState title="هنوز اطلاعات مالی برای نمایش وجود ندارد." description="با ثبت خرید، فروش، دریافت، پرداخت یا هزینه، مانده‌های مالی در این صفحه نمایش داده می‌شوند." />;
+  function renderOverview() {
+    if (!canOverview) {
+      return (
+        <EmptyState
+          title="دسترسی به داشبورد مالی ندارید."
+          description="برای مشاهده اطلاعات مالی، مجوز مربوطه باید به حساب کاربری داده شود."
+        />
+      );
+    }
+
+    if (!overview) {
+      return (
+        <EmptyState
+          title="اطلاعات مالی هنوز آماده نیست."
+          description="با ثبت خرید، فروش و تراکنش‌های مالی، اطلاعات این داشبورد تکمیل می‌شود."
+        />
+      );
+    }
+
+    const currency = overview.baseCurrencyCode;
 
     const cards = [
-      ['پول موجود', overview.moneyAvailableBase],
-      ['مطالبات از مشتریان', overview.receivablesBase],
-      ['بدهی به تأمین‌کنندگان', overview.payablesBase],
-      ['ارزش موجودی کالا', overview.inventoryValueBase],
-      ['سود خالص از ابتدای سال', overview.yearProfitBase],
+      {
+        label: 'پول موجود',
+        value: overview.moneyAvailableBase,
+        icon: '◉',
+        tone: 'primary',
+      },
+      {
+        label: 'طلب از مشتریان',
+        value: overview.receivablesBase,
+        icon: '↙',
+        tone: 'blue',
+      },
+      {
+        label: 'بدهی به تأمین‌کنندگان',
+        value: overview.payablesBase,
+        icon: '↗',
+        tone: 'orange',
+      },
+      {
+        label: 'ارزش موجودی کالا',
+        value: overview.inventoryValueBase,
+        icon: '▦',
+        tone: 'purple',
+      },
+      {
+        label: 'درآمد سال جاری',
+        value: overview.yearRevenueBase,
+        icon: '+',
+        tone: 'green',
+      },
+      {
+        label: 'سود خالص سال جاری',
+        value: overview.yearProfitBase,
+        icon: '=',
+        tone: 'green',
+      },
     ];
+
+    const ranges = [
+      { value: 'week', label: 'هفته' },
+      { value: 'month', label: 'ماه' },
+      { value: 'threeMonths', label: 'سه ماه' },
+      { value: 'year', label: 'سال' },
+    ];
+
+    const quickActions = [
+      { value: 'customer_receipt', label: 'پول گرفتم', symbol: '↓' },
+      { value: 'supplier_payment', label: 'پول دادم', symbol: '↑' },
+      { value: 'expense', label: 'ثبت هزینه', symbol: '−' },
+      { value: 'income', label: 'ثبت درآمد', symbol: '+' },
+    ];
+
+    function openQuickAction(action) {
+      setQuickAction(action);
+      setQuickMenuOpen(false);
+
+      setVoucherForm((previous) => ({
+        ...previous,
+        transactionType: action,
+        entryDate: TODAY,
+        amount: '',
+        memo: '',
+        partyId: '',
+        categoryAccountId: '',
+        moneyLocationId: moneyLocations.find((item) => item.isActive)?.id || '',
+      }));
+    }
+
+    const actionTitle = {
+      customer_receipt: 'ثبت دریافت از مشتری',
+      supplier_payment: 'ثبت پرداخت به تأمین‌کننده',
+      expense: 'ثبت هزینه جدید',
+      income: 'ثبت درآمد جدید',
+    };
+
+    const needsParty = ['customer_receipt', 'supplier_payment'].includes(
+      voucherForm.transactionType
+    );
+
+    const needsCategory = ['income', 'expense'].includes(
+      voucherForm.transactionType
+    );
+
+    const filteredParties = options.parties.filter((party) => (
+      party.roleCode === (
+        voucherForm.transactionType === 'customer_receipt'
+          ? 'customer'
+          : 'supplier'
+      )
+    ));
+
+    const categoryOptions = voucherForm.transactionType === 'income'
+      ? incomeAccounts
+      : expenseAccounts;
+
+    const activeLocations = moneyLocations.filter((item) => item.isActive);
 
     return (
       <>
-        <div className="finance-dashboard__summary-grid">
-          {cards.map(([label, value]) => (
-            <article className="finance-summary-card" key={label}>
-              <span>{label}</span>
-              <strong>{formatMoney(value, overview.baseCurrencyCode)}</strong>
-            </article>
-          ))}
-        </div>
-
-        <section className="finance-panel">
-          <div className="finance-panel__heading">
-            <div>
-              <h2>خلاصه عملکرد سال جاری</h2>
-              <p>از {formatDate(overview.yearStart)} تا {formatDate(overview.asOfDate)}</p>
-            </div>
+        <section className="finance-dashboard__welcome">
+          <div>
+            <span>نمای کلی وضعیت کسب‌وکار</span>
+            <h2>داشبورد مالی</h2>
+            <p>وضعیت پول، مطالبات، بدهی‌ها و عملکرد مالی فروشگاه</p>
           </div>
-          <div className="finance-dashboard__summary-grid finance-dashboard__summary-grid--compact">
-            <article className="finance-summary-card finance-summary-card--subtle">
-              <span>درآمد ثبت‌شده</span>
-              <strong>{formatMoney(overview.yearRevenueBase, overview.baseCurrencyCode)}</strong>
-            </article>
-            <article className="finance-summary-card finance-summary-card--subtle">
-              <span>هزینه ثبت‌شده</span>
-              <strong>{formatMoney(overview.yearExpensesBase, overview.baseCurrencyCode)}</strong>
-            </article>
-            <article className="finance-summary-card finance-summary-card--subtle">
-              <span>مجموع دارایی‌ها</span>
-              <strong>{formatMoney(overview.assetsBase, overview.baseCurrencyCode)}</strong>
-            </article>
-            <article className="finance-summary-card finance-summary-card--subtle">
-              <span>مجموع بدهی‌ها</span>
-              <strong>{formatMoney(overview.liabilitiesBase, overview.baseCurrencyCode)}</strong>
-            </article>
+          <div className="finance-dashboard__date">
+            <span>امروز</span>
+            <strong>{formatDate(TODAY)}</strong>
           </div>
         </section>
 
+        <section className="finance-dashboard__summary-grid finance-dashboard__summary-grid--modern">
+          {cards.map((card) => (
+            <article className="finance-kpi-card" key={card.label}>
+              <div className="finance-kpi-card__top">
+                <span>{card.label}</span>
+                <span className={`finance-kpi-card__icon finance-kpi-card__icon--${card.tone}`}>
+                  {card.icon}
+                </span>
+              </div>
+              <strong>{formatMoney(card.value, currency)}</strong>
+            </article>
+          ))}
+        </section>
+
+        <section className="finance-dashboard__period">
+          <div>
+            <h2>عملکرد مالی</h2>
+            <p>درآمد، هزینه و گردش پول را در بازه‌های مختلف بررسی کن.</p>
+          </div>
+
+          <div className="finance-dashboard__range-switch" role="group" aria-label="بازه نمودار">
+            {ranges.map((range) => (
+              <button
+                key={range.value}
+                type="button"
+                className={dashboardRange === range.value ? 'is-active' : ''}
+                aria-pressed={dashboardRange === range.value}
+                onClick={() => setDashboardRange(range.value)}
+              >
+                {range.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {isAnalyticsLoading ? (
+          <div className="finance-dashboard__loading">
+            در حال دریافت آمار این بازه...
+          </div>
+        ) : (
+          <FinanceDashboardCharts data={analytics} />
+        )}
+
+        <section className="finance-dashboard__bottom-grid">
+          <article className="finance-panel">
+            <div className="finance-panel__heading">
+              <div>
+                <h2>خلاصه وضعیت مالی</h2>
+                <p>مجموع دارایی‌ها و بدهی‌های ثبت‌شده</p>
+              </div>
+            </div>
+
+            <div className="finance-dashboard__detail-row">
+              <span>مجموع دارایی‌ها</span>
+              <strong>{formatMoney(overview.assetsBase, currency)}</strong>
+            </div>
+            <div className="finance-dashboard__detail-row">
+              <span>مجموع بدهی‌ها</span>
+              <strong>{formatMoney(overview.liabilitiesBase, currency)}</strong>
+            </div>
+            <div className="finance-dashboard__detail-row">
+              <span>درآمد سال جاری</span>
+              <strong>{formatMoney(overview.yearRevenueBase, currency)}</strong>
+            </div>
+            <div className="finance-dashboard__detail-row">
+              <span>هزینه سال جاری</span>
+              <strong>{formatMoney(overview.yearExpensesBase, currency)}</strong>
+            </div>
+          </article>
+
+          <article className="finance-panel">
+            <div className="finance-panel__heading">
+              <div>
+                <h2>صندوق و بانک</h2>
+                <p>مانده محل‌های نگهداری پول</p>
+              </div>
+            </div>
+
+            {moneyLocations.filter((item) => item.isActive).length ? (
+              moneyLocations.filter((item) => item.isActive).map((location) => (
+                <div className="finance-dashboard__detail-row" key={location.id}>
+                  <span>
+                    {location.name}
+                    <small>{location.locationType === 'cash' ? 'صندوق' : 'بانک'} · {location.currencyCode}</small>
+                  </span>
+                  <strong>{formatMoney(location.balance, location.currencyCode)}</strong>
+                </div>
+              ))
+            ) : (
+              <EmptyState title="صندوق یا حساب بانکی فعالی وجود ندارد." />
+            )}
+          </article>
+        </section>
+
         <Alert variant="info" inline>
-          سود خالص با پول موجود در صندوق و بانک یکسان نیست؛ فروش نسیه می‌تواند سود ایجاد کند، درحالی‌که هنوز پول آن دریافت نشده باشد.
+          دریافت پول از مشتری، درآمد جدید محسوب نمی‌شود؛ بلکه طلب قبلی را کاهش می‌دهد.
+          همچنین پرداخت به تأمین‌کننده، هزینه جدید نیست و بدهی قبلی را کاهش می‌دهد.
         </Alert>
+
+        {canCreateTransactions && (
+          <div className="finance-quick-actions">
+            {quickMenuOpen && (
+              <div className="finance-quick-actions__menu">
+                <strong>چه عملیاتی می‌خواهی انجام بدهی؟</strong>
+                {quickActions.map((action) => (
+                  <button
+                    type="button"
+                    key={action.value}
+                    onClick={() => openQuickAction(action.value)}
+                  >
+                    <span>{action.symbol}</span>
+                    {action.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="finance-quick-actions__trigger"
+              aria-label="عملیات مالی جدید"
+              aria-expanded={quickMenuOpen}
+              onClick={() => setQuickMenuOpen((value) => !value)}
+            >
+              {quickMenuOpen ? '×' : '+'}
+            </button>
+          </div>
+        )}
+
+        <ModalShell
+          open={Boolean(quickAction)}
+          onClose={() => !isSaving && setQuickAction('')}
+          size="medium"
+          ariaLabel={actionTitle[quickAction] || 'ثبت عملیات مالی'}
+          closeDisabled={isSaving}
+        >
+          <ModalShell.Header
+            title={actionTitle[quickAction] || 'ثبت عملیات مالی'}
+            description="اطلاعات عملیات را وارد و ثبت کن."
+            onClose={() => setQuickAction('')}
+            closeDisabled={isSaving}
+          />
+
+          <form onSubmit={async (event) => {
+            const saved = await handleCreateVoucher(event);
+            if (saved) setQuickAction('');
+          }}>
+            <ModalShell.Body className="finance-quick-actions__form">
+              <FormField label="تاریخ">
+                <input
+                  type="date"
+                  required
+                  max={TODAY}
+                  value={voucherForm.entryDate}
+                  onChange={(event) => setVoucherForm((previous) => ({
+                    ...previous,
+                    entryDate: event.target.value,
+                  }))}
+                />
+              </FormField>
+
+              {needsParty && (
+                <FormField label={voucherForm.transactionType === 'customer_receipt' ? 'مشتری' : 'تأمین‌کننده'}>
+                  <select
+                    required
+                    value={voucherForm.partyId}
+                    onChange={(event) => setVoucherForm((previous) => ({
+                      ...previous,
+                      partyId: event.target.value,
+                    }))}
+                  >
+                    <option value="">انتخاب کن</option>
+                    {filteredParties.map((party) => (
+                      <option key={party.id} value={party.id}>{party.name}</option>
+                    ))}
+                  </select>
+                </FormField>
+              )}
+
+              {needsCategory && (
+                <FormField label={voucherForm.transactionType === 'income' ? 'دسته درآمد' : 'دسته هزینه'}>
+                  <select
+                    required
+                    value={voucherForm.categoryAccountId}
+                    onChange={(event) => setVoucherForm((previous) => ({
+                      ...previous,
+                      categoryAccountId: event.target.value,
+                    }))}
+                  >
+                    <option value="">انتخاب کن</option>
+                    {categoryOptions.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              )}
+
+              <FormField label="صندوق یا حساب بانکی">
+                <select
+                  required
+                  value={voucherForm.moneyLocationId}
+                  onChange={(event) => setVoucherForm((previous) => ({
+                    ...previous,
+                    moneyLocationId: event.target.value,
+                  }))}
+                >
+                  <option value="">انتخاب کن</option>
+                  {activeLocations.map((location) => (
+                    <option key={location.id} value={location.id}>
+                      {location.name} ـ {location.currencyCode}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+
+              <FormField label="مبلغ">
+                <input
+                  required
+                  min="0.01"
+                  step="0.01"
+                  type="number"
+                  inputMode="decimal"
+                  dir="ltr"
+                  value={voucherForm.amount}
+                  onChange={(event) => setVoucherForm((previous) => ({
+                    ...previous,
+                    amount: event.target.value,
+                  }))}
+                  placeholder="0.00"
+                />
+              </FormField>
+
+              <FormField label="توضیحات">
+                <textarea
+                  required
+                  rows={3}
+                  maxLength={300}
+                  value={voucherForm.memo}
+                  onChange={(event) => setVoucherForm((previous) => ({
+                    ...previous,
+                    memo: event.target.value,
+                  }))}
+                  placeholder="شرح کوتاه عملیات..."
+                />
+              </FormField>
+
+              {!activeLocations.length && (
+                <Alert variant="warning" inline>
+                  برای ثبت عملیات، ابتدا باید صندوق یا حساب بانکی فعال داشته باشی.
+                </Alert>
+              )}
+            </ModalShell.Body>
+
+            <ModalShell.Footer>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isSaving}
+                onClick={() => setQuickAction('')}
+              >
+                انصراف
+              </Button>
+              <Button
+                type="submit"
+                loading={isSaving}
+                disabled={!activeLocations.length}
+              >
+                ثبت عملیات
+              </Button>
+            </ModalShell.Footer>
+          </form>
+        </ModalShell>
       </>
     );
   }
@@ -880,6 +1258,57 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
       )}
     </div>
   );
+
+
+  function getDashboardDateRange(range) {
+    const end = new Date();
+    const start = new Date(end);
+
+    if (range === 'week') {
+      start.setDate(end.getDate() - 6);
+    } else if (range === 'month') {
+      start.setDate(1);
+    } else if (range === 'threeMonths') {
+      start.setMonth(end.getMonth() - 3);
+      start.setDate(1);
+    } else if (range === 'year') {
+      start.setMonth(0, 1);
+    }
+
+    return {
+      fromDate: getLocalIsoDate(start),
+      toDate: getLocalIsoDate(end),
+      groupBy: range === 'year'
+        ? 'month'
+        : range === 'threeMonths'
+          ? 'week'
+          : 'day',
+    };
+  }
+
+  async function loadDashboardAnalytics(range = dashboardRange) {
+    if (!canOverview) return;
+
+    setIsAnalyticsLoading(true);
+
+    try {
+      const filters = getDashboardDateRange(range);
+      const result = await window.hesabyar.finance.getDashboardAnalytics(filters);
+      setAnalytics(result);
+    } catch (loadError) {
+      setAnalytics(null);
+      setError(loadError.message || 'دریافت اطلاعات نمودارها ناموفق بود.');
+    } finally {
+      setIsAnalyticsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadDashboardAnalytics(dashboardRange);
+    // بارگذاری دوباره فقط با تغییر بازه زمانی یا کاربر
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dashboardRange, currentUser?.id]);
+
 }
 
 function ReportAccountTable({ title, rows, amountKey, currencyCode }) {

@@ -437,6 +437,11 @@ contextBridge.exposeInMainWorld('hesabyar', {
   // API محدود و امن بخش مالی و حسابداری
   finance: {
     getOverview: () => ipcRenderer.invoke('finance:overview:get'),
+    getDashboardAnalytics: (filters) =>
+      ipcRenderer.invoke(
+        'finance:dashboard:analytics:get',
+        filters
+      ),
     getReports: (filters) => ipcRenderer.invoke('finance:reports:get', filters),
     listAccounts: () => ipcRenderer.invoke('finance:accounts:list'),
     listJournalEntries: (filters) => ipcRenderer.invoke('finance:journal:list', filters),
