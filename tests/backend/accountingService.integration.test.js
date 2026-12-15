@@ -127,7 +127,7 @@ function createTestProduct(name = 'کالای آزمون') {
 
 describe('موتور حسابداری یکپارچه', () => {
   it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات تا نسخه ۴ مهاجرت می‌دهد', () => {
-    // پایگاه داده آماده‌شده را به شکل یک نصب نسخه ۲ برمی‌گردانیم.
+    // پایگاه داده آماده‌شده را از نظر ساختار داده به شکل یک نصب نسخه ۲ شبیه‌سازی می‌کنیم.
     database.prepare(`
       DELETE FROM account_mappings
       WHERE mapping_key IN (
@@ -137,7 +137,15 @@ describe('موتور حسابداری یکپارچه', () => {
         'long_term_loans'
       )
     `).run();
-    // حساب‌های سیستمی در شبیه‌سازی نسخه ۲ هم باقی می‌مانند؛ فقط نگاشت‌های نسخه ۳ حذف شده‌اند.
+
+    // در نسخه ۲ نقش‌های ویژه قرض هنوز وجود نداشتند؛ محدودیت حذف فقط در fixture برداشته می‌شود.
+    database.exec('DROP TRIGGER IF EXISTS prevent_party_role_delete');
+    database.prepare(`
+      DELETE FROM party_roles
+      WHERE role_code IN ('loan_lender', 'loan_borrower')
+    `).run();
+
+    // حساب‌های سیستمی در شبیه‌سازی نسخه ۲ هم باقی می‌مانند.
     database.exec('PRAGMA user_version = 2');
     database.close();
     database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
