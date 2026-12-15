@@ -272,6 +272,7 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
         FROM parties
 
         WHERE party_type <> 'system'
+          AND id NOT LIKE 'system-party-%'
 
       `).get();
 
