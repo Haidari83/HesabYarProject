@@ -137,7 +137,7 @@ describe('موتور حسابداری یکپارچه', () => {
         'long_term_loans'
       )
     `).run();
-    database.prepare(`DELETE FROM chart_of_accounts WHERE code IN ('1109', '1203')`).run();
+    // حساب‌های سیستمی در شبیه‌سازی نسخه ۲ هم باقی می‌مانند؛ فقط نگاشت‌های نسخه ۳ حذف شده‌اند.
     database.exec('PRAGMA user_version = 2');
     database.close();
     database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
