@@ -64,6 +64,10 @@ const PARTY_ROLES = {
   customer_advance: 'customer',
   supplier_payment: 'supplier',
   supplier_advance: 'supplier',
+  loan_received: 'loan_lender',
+  loan_repayment_made: 'loan_lender',
+  loan_given: 'loan_borrower',
+  loan_repayment_received: 'loan_borrower',
 };
 
 function formatMoney(value, currencyCode = 'AFN') {
@@ -236,6 +240,12 @@ function FinanceDashboard({ currentUser }) {
     'loan_repayment_received',
     'loan_repayment_made',
   ].includes(voucher.transactionType);
+  const partyFieldLabel = ({
+    customer: 'مشتری',
+    supplier: 'تأمین‌کننده',
+    loan_lender: 'قرض‌دهنده',
+    loan_borrower: 'قرض‌گیرنده',
+  })[requiredPartyRole] || 'طرف‌حساب';
   const partyIsOptional = typeNeedsCategory;
   const partyChoices = useMemo(() => {
     const source = options.allParties?.length ? options.allParties : options.parties;
@@ -560,6 +570,7 @@ function FinanceDashboard({ currentUser }) {
     { key: 'lentLoans', label: 'قرض‌های داده‌شده', value: position?.lentLoans, tone: 'purple', note: 'اصل قرض‌های وصول‌نشده' },
     { key: 'inventory', label: 'ارزش موجودی کالا', value: position?.inventoryValue, tone: 'blue', note: 'بهای تمام‌شده موجودی' },
     { key: 'revenue', label: 'درآمد بازه', value: performance?.revenue, tone: 'green', note: 'درآمد ثبت‌شده در دوره' },
+    { key: 'expenses', label: 'هزینه بازه', value: performance?.expenses, tone: 'red', note: 'مجموع هزینه‌ها در دوره انتخاب‌شده' },
     { key: 'profit', label: 'سود خالص بازه', value: performance?.netProfit, tone: 'green', note: 'درآمد منهای تمام هزینه‌ها' },
   ];
 
@@ -638,6 +649,7 @@ function FinanceDashboard({ currentUser }) {
       lentLoans: 'قرض‌های داده‌شده',
       inventory: 'ارزش موجودی کالا',
       revenue: 'جزئیات درآمد دوره',
+      expenses: 'جزئیات هزینه‌های دوره',
       profit: 'گزارش سود و زیان دوره',
       assets: 'جزئیات دارایی‌ها',
       liabilities: 'جزئیات بدهی‌ها',
@@ -968,6 +980,27 @@ function FinanceDashboard({ currentUser }) {
           </>
         )}
 
+        {detailView === 'expenses' && (
+          <>
+            <div className="finance-unified__profit-summary">
+              <span>هزینه‌های ثبت‌شده در بازه: <strong>{formatMoney(performance?.expenses, baseCurrency)}</strong></span>
+            </div>
+            <FinanceAccountRows
+              rows={performance?.expenseAccounts || []}
+              currency={baseCurrency}
+              empty="در این بازه هزینه‌ای ثبت نشده است."
+              onOpenAccount={canJournal ? handleOpenAccountLedger : null}
+            />
+            <FinanceTransactionHistory
+              rows={(dashboard?.transactionHistory || []).filter((row) =>
+                row.accountCodes?.some((code) => code.startsWith('5'))
+              )}
+              currency={baseCurrency}
+              title="تاریخچه هزینه‌های دوره"
+            />
+          </>
+        )}
+
         {detailView === 'profit' && (
           <>
             <div className="finance-unified__profit-summary">
@@ -1234,7 +1267,7 @@ function FinanceDashboard({ currentUser }) {
             </FormField>
 
             {typeNeedsParty && (
-              <FormField label={requiredPartyRole === 'customer' ? 'مشتری' : requiredPartyRole === 'supplier' ? 'تأمین‌کننده' : 'طرف‌حساب'} required>
+              <FormField label={partyFieldLabel} required>
                 <div className="finance-unified__party-field">
                   <select required value={voucher.partyId} onChange={(event) => {
                     setRequiresExcessConfirmation(false);
