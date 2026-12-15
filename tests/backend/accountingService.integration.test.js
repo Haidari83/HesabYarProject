@@ -125,7 +125,22 @@ function createTestProduct(name = 'کالای آزمون') {
 }
 
 describe('موتور حسابداری یکپارچه', () => {
-  it('مهاجرت نسخه ۲ را با ساختار حساب‌ها و صندوق اصلی ایجاد می‌کند', () => {
+  it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات به نسخه ۳ مهاجرت می‌دهد', () => {
+    // پایگاه داده آماده‌شده را به شکل یک نصب نسخه ۲ برمی‌گردانیم.
+    database.prepare(`
+      DELETE FROM account_mappings
+      WHERE mapping_key IN (
+        'short_term_loan_receivable',
+        'long_term_loan_receivable',
+        'short_term_loans',
+        'long_term_loans'
+      )
+    `).run();
+    database.prepare(`DELETE FROM chart_of_accounts WHERE code IN ('1109', '1203')`).run();
+    database.exec('PRAGMA user_version = 2');
+    database.close();
+    database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
+
     const version = Number(database.prepare('PRAGMA user_version').get().user_version);
     const accountCount = Number(database.prepare('SELECT COUNT(*) AS count FROM chart_of_accounts').get().count);
     const mainCash = getMoneyLocations(database, admin).find((item) => item.id === 'money-location-main-afn');
@@ -139,7 +154,10 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(2);
+    expect(version).toBe(3);
+    expect(database.prepare('SELECT id FROM chart_of_accounts WHERE code = ?').get('1109')?.id).toBe('account-1109');
+    expect(database.prepare('SELECT id FROM chart_of_accounts WHERE code = ?').get('1203')?.id).toBe('account-1203');
+    expect(database.prepare('SELECT account_id FROM account_mappings WHERE mapping_key = ?').get('short_term_loans')?.account_id).toBe('account-2106');
     expect(accountCount).toBeGreaterThanOrEqual(60);
     expect(mainCash).toMatchObject({ name: 'صندوق اصلی', currencyCode: 'AFN' });
     expect(publicSupplier?.id).toBe('system-party-public-supplier');
@@ -302,6 +320,84 @@ describe('موتور حسابداری یکپارچه', () => {
       toDate: '2026-12-14',
     });
     expect(reports.partyBalances.find((row) => row.accountCode === '2102')?.balance).toBe(20);
+  });
+
+  it('پیش‌پرداخت تأمین‌کننده و پیش‌دریافت مشتری را هنگام ثبت فاکتور تخصیص می‌دهد', () => {
+    addParty({ id: 'supplier-prepay', code: 'SUP-PREPAY-01', name: 'تأمین‌کننده پیش‌پرداخت', role: 'supplier' });
+    addParty({ id: 'customer-advance', code: 'CUS-ADVANCE-01', name: 'مشتری پیش‌پرداخت', role: 'customer' });
+
+    const cash = getMoneyLocations(database, admin)[0];
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      amount: '500',
+      memo: 'سرمایه اولیه آزمون پیش‌پرداخت',
+    });
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'supplier_advance',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'supplier-prepay',
+      amount: '40',
+      memo: 'پیش‌پرداخت خرید کالا',
+    });
+
+    const { product, productUnitId } = createTestProduct('کالای دارای پیش‌پرداخت');
+    const purchase = createInventoryEntryDraft(database, admin, {
+      documentType: 'purchase',
+      documentDate: '2026-12-14',
+      sourcePartyName: 'تأمین‌کننده پیش‌پرداخت',
+      items: [{
+        productId: product.id,
+        productUnitId,
+        quantity: '10',
+        unitPrice: '10',
+        currencyCode: 'AFN',
+      }],
+    });
+    postInventoryDocument(database, admin, purchase.id);
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'customer_advance',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'customer-advance',
+      amount: '30',
+      memo: 'پیش‌دریافت بابت فروش آتی',
+    });
+
+    const sale = createSalesDraft(database, admin, {
+      documentDate: '2026-12-14',
+      customerName: 'مشتری پیش‌پرداخت',
+      items: [{
+        productId: product.id,
+        productUnitId,
+        quantity: '2',
+        unitPrice: '70',
+        currencyCode: 'AFN',
+      }],
+    });
+    postSalesDocument(database, admin, sale.id);
+
+    const reports = getFinancialReports(database, admin, {
+      fromDate: '2026-01-01',
+      toDate: '2026-12-14',
+    });
+    const partyBalance = (accountCode, partyId) =>
+      reports.partyBalances.find((row) =>
+        row.accountCode === accountCode && row.partyId === partyId
+      )?.balance || 0;
+
+    expect(partyBalance('2101', 'supplier-prepay')).toBe(60);
+    expect(partyBalance('1106', 'supplier-prepay')).toBe(0);
+    expect(partyBalance('1104', 'customer-advance')).toBe(110);
+    expect(partyBalance('2102', 'customer-advance')).toBe(0);
+    expect(reports.profitLoss.revenue).toBe(140);
+    expect(reports.profitLoss.expenses).toBe(20);
+    expect(reports.balanceSheet.difference).toBe(0);
+    expect(reports.trialBalance.difference).toBe(0);
   });
 
   it('خرید و فروش موجودی را در همان تراکنش با حسابداری و FIFO ثبت می‌کند', () => {

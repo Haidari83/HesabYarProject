@@ -188,7 +188,7 @@ function resolvePartyId(database, partyId, partyName, roleCode) {
   return matches.length === 1 ? matches[0].id : null;
 }
 
-function getPartyMonetaryBalance(database, accountCode, partyId, currencyCode, normalSide) {
+function getPartyMonetaryBalance(database, accountCode, partyId, currencyCode, normalSide, asOfDate = null) {
   const row = database.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END), 0) AS debitNative,
@@ -200,7 +200,8 @@ function getPartyMonetaryBalance(database, accountCode, partyId, currencyCode, n
       AND line.party_id = ?
       AND line.currency_code = ?
       AND entry.status = 'posted'
-  `).get(accountCode, partyId, currencyCode);
+      AND (? IS NULL OR date(entry.entry_date) <= date(?))
+  `).get(accountCode, partyId, currencyCode, asOfDate, asOfDate);
 
   const sign = normalSide === 'debit' ? 1n : -1n;
   const nativeBalance = BigInt(row?.debitNative || 0) * sign;
@@ -528,6 +529,71 @@ function postInventoryDocumentAccounting(database, actor, document, validatedIte
         partyId,
         description: `بدهی خرید به ارز ${currencyCode}`,
       });
+      // پیش‌پرداخت قبلی تأمین‌کننده در همان ارز، تا سقف بدهی این فاکتور تخصیص می‌یابد.
+      if (partyId) {
+        const supplierAdvanceCode = getMappedAccountCode(database, 'supplier_advances');
+        const advance = getPartyMonetaryBalance(
+          database,
+          supplierAdvanceCode,
+          partyId,
+          currencyCode,
+          'debit',
+          document.document_date
+        );
+        const allocatedNative = totals.nativeAmount < advance.nativeScaled
+          ? totals.nativeAmount
+          : advance.nativeScaled;
+
+        if (allocatedNative > 0n) {
+          const advanceBookValue = roundRatio(
+            advance.baseScaled * allocatedNative,
+            advance.nativeScaled
+          );
+          const payableBookValue = roundRatio(
+            totals.baseCost * allocatedNative,
+            totals.nativeAmount
+          );
+
+          lines.push({
+            accountCode: payableCode,
+            side: 'debit',
+            amountScaled: Number(allocatedNative),
+            currencyCode,
+            rateNum: payableBookValue,
+            rateDen: Number(allocatedNative),
+            baseAmountScaled: payableBookValue,
+            partyId,
+            description: 'تخصیص پیش‌پرداخت به بدهی خرید',
+          }, {
+            accountCode: supplierAdvanceCode,
+            side: 'credit',
+            amountScaled: Number(allocatedNative),
+            currencyCode,
+            rateNum: advanceBookValue,
+            rateDen: Number(allocatedNative),
+            baseAmountScaled: advanceBookValue,
+            partyId,
+            description: 'کاهش پیش‌پرداخت تأمین‌کننده',
+          });
+
+          const fxDifference = payableBookValue - advanceBookValue;
+          if (fxDifference > 0) {
+            lines.push(createBaseCurrencyLine(
+              getMappedAccountCode(database, 'realized_fx_gain'),
+              'credit',
+              fxDifference,
+              { currencyCode: baseCurrency, partyId, description: 'سود تسعیر پیش‌پرداخت تأمین‌کننده' }
+            ));
+          } else if (fxDifference < 0) {
+            lines.push(createBaseCurrencyLine(
+              getMappedAccountCode(database, 'realized_fx_loss'),
+              'debit',
+              Math.abs(fxDifference),
+              { currencyCode: baseCurrency, partyId, description: 'زیان تسعیر پیش‌پرداخت تأمین‌کننده' }
+            ));
+          }
+        }
+      }
     }
 
     if (totalBaseCost <= 0n || totalBaseCost > BigInt(Number.MAX_SAFE_INTEGER)) {
@@ -620,6 +686,7 @@ function postSalesDocumentAccounting(database, actor, document) {
   `).all(document.id);
 
   const lines = [];
+  const salesTotalsByCurrency = new Map();
 
   for (const item of saleItems) {
     const quantity = BigInt(item.quantity_scaled);
@@ -633,6 +700,13 @@ function postSalesDocumentAccounting(database, actor, document) {
     const rateDen = Number(item.exchange_rate_den);
     const currencyCode = String(item.currency_code || baseCurrency).toUpperCase();
     const baseAmount = roundRatio(nativeAmount * BigInt(rateNum), BigInt(rateDen));
+    const currencyTotals = salesTotalsByCurrency.get(currencyCode) || {
+      nativeAmount: 0n,
+      baseAmount: 0n,
+    };
+    currencyTotals.nativeAmount += nativeAmount;
+    currencyTotals.baseAmount += BigInt(baseAmount);
+    salesTotalsByCurrency.set(currencyCode, currencyTotals);
 
     lines.push({
       accountCode: receivableCode,
@@ -655,6 +729,75 @@ function postSalesDocumentAccounting(database, actor, document) {
       partyId,
       description: `درآمد فروش ردیف ${item.line_number}`,
     });
+  }
+
+  // پیش‌دریافت مشتری، در صورت یکسان بودن ارز، هنگام ثبت فاکتور فروش مصرف می‌شود.
+  if (partyId) {
+    const customerAdvanceCode = getMappedAccountCode(database, 'customer_advances');
+
+    for (const [currencyCode, totals] of salesTotalsByCurrency) {
+      const advance = getPartyMonetaryBalance(
+        database,
+        customerAdvanceCode,
+        partyId,
+        currencyCode,
+        'credit',
+        document.document_date
+      );
+      const allocatedNative = totals.nativeAmount < advance.nativeScaled
+        ? totals.nativeAmount
+        : advance.nativeScaled;
+
+      if (allocatedNative <= 0n) continue;
+
+      const advanceBookValue = roundRatio(
+        advance.baseScaled * allocatedNative,
+        advance.nativeScaled
+      );
+      const receivableBookValue = roundRatio(
+        totals.baseAmount * allocatedNative,
+        totals.nativeAmount
+      );
+
+      lines.push({
+        accountCode: customerAdvanceCode,
+        side: 'debit',
+        amountScaled: Number(allocatedNative),
+        currencyCode,
+        rateNum: advanceBookValue,
+        rateDen: Number(allocatedNative),
+        baseAmountScaled: advanceBookValue,
+        partyId,
+        description: 'کاهش پیش‌دریافت مشتری بابت فاکتور فروش',
+      }, {
+        accountCode: receivableCode,
+        side: 'credit',
+        amountScaled: Number(allocatedNative),
+        currencyCode,
+        rateNum: receivableBookValue,
+        rateDen: Number(allocatedNative),
+        baseAmountScaled: receivableBookValue,
+        partyId,
+        description: 'تخصیص پیش‌دریافت به مطالبات فروش',
+      });
+
+      const fxDifference = receivableBookValue - advanceBookValue;
+      if (fxDifference > 0) {
+        lines.push(createBaseCurrencyLine(
+          getMappedAccountCode(database, 'realized_fx_loss'),
+          'debit',
+          fxDifference,
+          { currencyCode: baseCurrency, partyId, description: 'زیان تسعیر پیش‌دریافت مشتری' }
+        ));
+      } else if (fxDifference < 0) {
+        lines.push(createBaseCurrencyLine(
+          getMappedAccountCode(database, 'realized_fx_gain'),
+          'credit',
+          Math.abs(fxDifference),
+          { currencyCode: baseCurrency, partyId, description: 'سود تسعیر پیش‌دریافت مشتری' }
+        ));
+      }
+    }
   }
 
   const cogsRows = database.prepare(`
@@ -1281,7 +1424,7 @@ function createFinancialVoucher(database, actor, input) {
 
       const receivableCode = getMappedAccountCode(database, 'receivables');
       const outstanding = getPartyMonetaryBalance(
-        database, receivableCode, partyId, sourceLocation.currencyCode, 'debit'
+        database, receivableCode, partyId, sourceLocation.currencyCode, 'debit', entryDate
       );
       const allocatedNative = amountScaled < outstanding.nativeScaled
         ? BigInt(amountScaled)
@@ -1345,7 +1488,7 @@ function createFinancialVoucher(database, actor, input) {
 
       const payableCode = getMappedAccountCode(database, 'payables');
       const outstanding = getPartyMonetaryBalance(
-        database, payableCode, partyId, sourceLocation.currencyCode, 'credit'
+        database, payableCode, partyId, sourceLocation.currencyCode, 'credit', entryDate
       );
       const allocatedNative = amountScaled < outstanding.nativeScaled
         ? BigInt(amountScaled)
@@ -1456,7 +1599,8 @@ function createFinancialVoucher(database, actor, input) {
       const loanAccountCode = getMappedAccountCode(database, mappingKey);
       const outstanding = getPartyMonetaryBalance(
         database, loanAccountCode, partyId, sourceLocation.currencyCode,
-        isReceived ? 'debit' : 'credit'
+        isReceived ? 'debit' : 'credit',
+        entryDate
       );
       if (outstanding.nativeScaled <= 0n) {
         throw new Error('برای این طرف‌حساب در این ارز و سررسید، مانده قرض قابل تسویه وجود ندارد.');
@@ -1847,7 +1991,7 @@ function getDashboardAnalytics(database, actor, filters = {}) {
         (
           (
             CAST(strftime('%w', entry.entry_date) AS INTEGER)
-            + 6
+            + 1
           ) % 7
         ) ||
         ' days'
@@ -1926,28 +2070,42 @@ function getDashboardAnalytics(database, actor, filters = {}) {
 
   `).all(fromDate, toDate);
 
-  const points = rows.map((row) => {
+  const pointsByBucket = new Map(rows.map((row) => [row.bucketStart, row]));
+  const startCursor = new Date(fromDate + 'T00:00:00.000Z');
+  const endCursor = new Date(toDate + 'T00:00:00.000Z');
+  const completeBucketKeys = new Set();
+
+  // تمام روزهای بازه پیمایش می‌شوند تا دوره‌های بدون تراکنش نیز با صفر نمایش داده شوند.
+  for (const cursor = new Date(startCursor); cursor <= endCursor; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+    const isoDate = cursor.toISOString().slice(0, 10);
+    let bucketKey = isoDate;
+
+    if (groupBy === 'week') {
+      const daysSinceSaturday = (cursor.getUTCDay() + 1) % 7;
+      const weekStart = new Date(cursor);
+      weekStart.setUTCDate(weekStart.getUTCDate() - daysSinceSaturday);
+      bucketKey = weekStart.toISOString().slice(0, 10);
+    } else if (groupBy === 'month') {
+      bucketKey = isoDate.slice(0, 7) + '-01';
+    }
+
+    completeBucketKeys.add(bucketKey);
+  }
+
+  const points = [...completeBucketKeys].sort().map((bucketStart) => {
+    const row = pointsByBucket.get(bucketStart) || {};
     const revenueScaled = Number(row.revenueScaled || 0);
     const expenseScaled = Number(row.expenseScaled || 0);
     const cashInflowScaled = Number(row.cashInflowScaled || 0);
     const cashOutflowScaled = Number(row.cashOutflowScaled || 0);
 
     return {
-      bucketStart: row.bucketStart,
-
+      bucketStart,
       revenue: revenueScaled / Number(VALUE_SCALE),
-
       expenses: expenseScaled / Number(VALUE_SCALE),
-
-      netProfit:
-        (revenueScaled - expenseScaled) /
-        Number(VALUE_SCALE),
-
-      cashInflow:
-        cashInflowScaled / Number(VALUE_SCALE),
-
-      cashOutflow:
-        cashOutflowScaled / Number(VALUE_SCALE),
+      netProfit: (revenueScaled - expenseScaled) / Number(VALUE_SCALE),
+      cashInflow: cashInflowScaled / Number(VALUE_SCALE),
+      cashOutflow: cashOutflowScaled / Number(VALUE_SCALE),
     };
   });
 
@@ -2022,7 +2180,9 @@ function getDashboardData(database, actor, filters = {}) {
       inventoryValue: accountBalance('1105'),
       assets: report.balanceSheet.assets,
       liabilities: report.balanceSheet.liabilities,
-      equity: report.balanceSheet.equity,
+      equity: report.balanceSheet.equity + report.balanceSheet.currentEarnings,
+      capitalEquity: report.balanceSheet.equity,
+      currentEarnings: report.balanceSheet.currentEarnings,
     },
     performance: {
       revenue: report.profitLoss.revenue,
@@ -2034,6 +2194,32 @@ function getDashboardData(database, actor, filters = {}) {
     cashFlow: report.cashMovement,
     trends: analytics,
     partyBalances: report.partyBalances,
+    transactionHistory: database.prepare(`
+      SELECT
+        entry.id,
+        entry.entry_number AS entryNumber,
+        entry.entry_date AS entryDate,
+        entry.memo,
+        entry.event_type AS eventType,
+        entry.total_debit_base_scaled AS amountBaseScaled,
+        GROUP_CONCAT(DISTINCT party.name) AS partyNames,
+        GROUP_CONCAT(DISTINCT account.code) AS accountCodes
+      FROM journal_entries AS entry
+      JOIN journal_lines AS line ON line.journal_entry_id = entry.id
+      JOIN chart_of_accounts AS account ON account.id = line.account_id
+      LEFT JOIN parties AS party ON party.id = line.party_id
+      WHERE entry.status = 'posted'
+        AND date(entry.entry_date) BETWEEN date(?) AND date(?)
+      GROUP BY entry.id
+      ORDER BY date(entry.entry_date) DESC, entry.created_at DESC
+      LIMIT 150
+    `).all(fromDate, toDate).map((row) => ({
+      ...row,
+      amountBase: Number(row.amountBaseScaled || 0) / Number(VALUE_SCALE),
+      accountCodes: String(row.accountCodes || '').split(',').filter(Boolean),
+      partyNames: String(row.partyNames || '').split(',').filter(Boolean),
+    })),
+    trialBalance: report.trialBalance,
     inventoryValuation: report.inventoryValuation,
     balanceSheet: report.balanceSheet,
   };

@@ -141,20 +141,45 @@ function getPartyBalance(data, partyId, accountCode, currencyCode) {
 }
 
 function FinanceDashboard({ currentUser }) {
-  const canCreateTransactions = currentUser?.role === 'admin' ||
-    currentUser?.permissions?.includes('finance.transactions.create') === true;
+  const hasFinancePermission = (permission) =>
+    currentUser?.role === 'admin' ||
+    currentUser?.permissions?.includes(permission) === true;
+
+  const canCreateTransactions = hasFinancePermission('finance.transactions.create');
+  const canAccounts = hasFinancePermission('finance.accounts.view') ||
+    hasFinancePermission('finance.accounts.manage');
+  const canManageAccounts = hasFinancePermission('finance.accounts.manage');
+  const canJournal = hasFinancePermission('finance.journal.view');
+  const canReverseJournal = hasFinancePermission('finance.journal.reverse');
+  const canReports = hasFinancePermission('finance.reports.view');
+  const canMoney = hasFinancePermission('finance.money.view') ||
+    hasFinancePermission('finance.money.manage');
+  const canManageMoney = hasFinancePermission('finance.money.manage');
 
   const [period, setPeriod] = useState('month');
   const filters = useMemo(() => getPresetRange(period), [period]);
   const [dashboard, setDashboard] = useState(null);
   const [options, setOptions] = useState({ parties: [], allParties: [], currencies: [], baseCurrencyCode: 'AFN' });
   const [accounts, setAccounts] = useState([]);
+  const [journalEntries, setJournalEntries] = useState([]);
+  const [isToolLoading, setIsToolLoading] = useState(false);
+  const [isToolSaving, setIsToolSaving] = useState(false);
+  const [accountForm, setAccountForm] = useState({ accountType: 'expense', name: '' });
+  const [moneyForm, setMoneyForm] = useState({
+    name: '',
+    locationType: 'cash',
+    currencyCode: 'AFN',
+    bankName: '',
+    accountReference: '',
+    notes: '',
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [quickAction, setQuickAction] = useState('');
   const [voucher, setVoucher] = useState(getEmptyVoucher('income'));
   const [isSaving, setIsSaving] = useState(false);
+  const [requiresExcessConfirmation, setRequiresExcessConfirmation] = useState(false);
   const [isPartyModalOpen, setIsPartyModalOpen] = useState(false);
   const [partyDefaultRoles, setPartyDefaultRoles] = useState([]);
   const [detailView, setDetailView] = useState('');
@@ -219,12 +244,19 @@ function FinanceDashboard({ currentUser }) {
     if (!api?.getOptions) return;
     const [nextOptions, nextAccounts] = await Promise.all([
       api.getOptions(),
-      canCreateTransactions && api.listAccounts
+      (canAccounts || canCreateTransactions) && api.listAccounts
         ? api.listAccounts().catch(() => [])
         : Promise.resolve([]),
     ]);
-    setOptions(nextOptions || { parties: [], allParties: [], currencies: [], baseCurrencyCode: 'AFN' });
+    const resolvedOptions = nextOptions || { parties: [], allParties: [], currencies: [], baseCurrencyCode: 'AFN' };
+    setOptions(resolvedOptions);
     setAccounts(Array.isArray(nextAccounts) ? nextAccounts : []);
+    setMoneyForm((previous) => ({
+      ...previous,
+      currencyCode: (resolvedOptions.currencies || []).some((currency) => currency.code === previous.currencyCode)
+        ? previous.currencyCode
+        : (resolvedOptions.baseCurrencyCode || 'AFN'),
+    }));
   }
 
   useEffect(() => {
@@ -243,12 +275,20 @@ function FinanceDashboard({ currentUser }) {
           api.getOptions ? api.getOptions().catch(() => null) : Promise.resolve(null),
         ]);
         let nextAccounts = [];
-        if (canCreateTransactions && api.listAccounts) {
+        if ((canAccounts || canCreateTransactions) && api.listAccounts) {
           nextAccounts = await api.listAccounts().catch(() => []);
         }
         if (!isCurrent) return;
         setDashboard(result);
-        if (auxiliary) setOptions(auxiliary);
+        if (auxiliary) {
+          setOptions(auxiliary);
+          setMoneyForm((previous) => ({
+            ...previous,
+            currencyCode: (auxiliary.currencies || []).some((currency) => currency.code === previous.currencyCode)
+              ? previous.currencyCode
+              : (auxiliary.baseCurrencyCode || 'AFN'),
+          }));
+        }
         setAccounts(Array.isArray(nextAccounts) ? nextAccounts : []);
       } catch (loadError) {
         if (isCurrent) setError(loadError?.message || 'بارگذاری داشبورد مالی ناموفق بود.');
@@ -259,7 +299,7 @@ function FinanceDashboard({ currentUser }) {
 
     void loadDashboard();
     return () => { isCurrent = false; };
-  }, [filters.fromDate, filters.toDate, filters.groupBy, currentUser?.id, canCreateTransactions]);
+  }, [filters.fromDate, filters.toDate, filters.groupBy, currentUser?.id, canCreateTransactions, canAccounts]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -286,6 +326,7 @@ function FinanceDashboard({ currentUser }) {
       categoryAccountId: '',
       confirmExcessAdvance: false,
     }));
+    setRequiresExcessConfirmation(false);
   }
 
   async function refreshDashboard() {
@@ -306,7 +347,11 @@ function FinanceDashboard({ currentUser }) {
       setQuickAction('');
       await refreshDashboard();
     } catch (saveError) {
-      setError(saveError?.message || 'ثبت عملیات مالی انجام نشد.');
+      const message = saveError?.message || 'ثبت عملیات مالی انجام نشد.';
+      if (message.includes('تأیید کن')) {
+        setRequiresExcessConfirmation(true);
+      }
+      setError(message);
     } finally {
       setIsSaving(false);
     }
@@ -360,6 +405,101 @@ function FinanceDashboard({ currentUser }) {
     }
   }
 
+  async function openJournal() {
+    setDetailView('journal');
+    setLedger(null);
+    setIsToolLoading(true);
+    try {
+      const entries = await window.hesabyar.finance.listJournalEntries({ limit: 200 });
+      setJournalEntries(Array.isArray(entries) ? entries : []);
+    } catch (loadError) {
+      setError(loadError?.message || 'دریافت اسناد حسابداری ناموفق بود.');
+    } finally {
+      setIsToolLoading(false);
+    }
+  }
+
+  async function handleOpenAccountLedger(account) {
+    if (!canJournal) return;
+    setIsLedgerLoading(true);
+    setLedger(null);
+    try {
+      const result = await window.hesabyar.finance.getAccountLedger(account.id);
+      setLedger({
+        kind: 'account',
+        title: account.code + ' ـ ' + account.name,
+        data: result,
+      });
+    } catch (loadError) {
+      setError(loadError?.message || 'دریافت گردش حساب ناموفق بود.');
+    } finally {
+      setIsLedgerLoading(false);
+    }
+  }
+
+  async function handleReverseJournal(entry) {
+    if (!canReverseJournal || entry.isReversal || entry.isReversed) return;
+    const confirmed = window.confirm(
+      'سند ' + entry.entryNumber + ' برگشت داده شود؟ سند اصلی حذف نمی‌شود و یک سند معکوس ثبت خواهد شد.'
+    );
+    if (!confirmed) return;
+
+    setIsToolSaving(true);
+    try {
+      const result = await window.hesabyar.finance.reverseJournalEntry(
+        entry.id,
+        'اصلاح یا لغو ثبت قبلی از داشبورد مالی'
+      );
+      setToast('سند ' + entry.entryNumber + ' با سند معکوس ' + result.entryNumber + ' برگشت داده شد.');
+      await openJournal();
+      await refreshDashboard();
+    } catch (reverseError) {
+      setError(reverseError?.message || 'برگشت سند حسابداری ناموفق بود.');
+    } finally {
+      setIsToolSaving(false);
+    }
+  }
+
+  async function handleCreateAccount(event) {
+    event.preventDefault();
+    if (!canManageAccounts || isToolSaving) return;
+    setIsToolSaving(true);
+    setError('');
+    try {
+      const result = await window.hesabyar.finance.createAccount(accountForm);
+      setAccountForm((previous) => ({ ...previous, name: '' }));
+      setToast('سرفصل ' + result.code + ' با موفقیت ایجاد شد.');
+      await loadAuxiliaryData();
+    } catch (saveError) {
+      setError(saveError?.message || 'ایجاد سرفصل مالی ناموفق بود.');
+    } finally {
+      setIsToolSaving(false);
+    }
+  }
+
+  async function handleCreateMoneyLocation(event) {
+    event.preventDefault();
+    if (!canManageMoney || isToolSaving) return;
+    setIsToolSaving(true);
+    setError('');
+    try {
+      const result = await window.hesabyar.finance.createMoneyLocation(moneyForm);
+      setMoneyForm((previous) => ({
+        ...previous,
+        name: '',
+        bankName: '',
+        accountReference: '',
+        notes: '',
+      }));
+      setToast('محل نگهداری پول «' + result.name + '» ایجاد شد.');
+      await refreshDashboard();
+    } catch (saveError) {
+      setError(saveError?.message || 'ایجاد صندوق یا حساب بانکی ناموفق بود.');
+    } finally {
+      setIsToolSaving(false);
+    }
+  }
+
   const baseCurrency = dashboard?.baseCurrencyCode || options.baseCurrencyCode || 'AFN';
   const position = dashboard?.position;
   const performance = dashboard?.performance;
@@ -406,7 +546,7 @@ function FinanceDashboard({ currentUser }) {
         <section className="finance-unified__detail-panel">
           <div className="finance-unified__detail-heading">
             <div>
-              <h2>گردش {ledger.kind === 'party' ? 'طرف‌حساب' : 'صندوق'}: {ledger.title}</h2>
+              <h2>گردش {ledger.kind === 'party' ? 'طرف‌حساب' : ledger.kind === 'money' ? 'صندوق' : 'حساب'}: {ledger.title}</h2>
               <p>تا {formatDate(filters.toDate)} · اسناد ثبت‌شده به ترتیب جدیدترین تاریخ</p>
             </div>
             <Button variant="secondary" onClick={() => setLedger(null)}>بازگشت</Button>
@@ -417,7 +557,7 @@ function FinanceDashboard({ currentUser }) {
                 <thead><tr><th>تاریخ</th><th>شماره سند</th><th>شرح</th><th>حساب</th><th>طرف / محل</th><th>بدهکار</th><th>بستانکار</th><th>ارز</th></tr></thead>
                 <tbody>
                   {rows.map((row, index) => (
-                    <tr key={row.id + '-' + index}>
+                    <tr key={(row.journalEntryId || row.id || 'row') + '-' + index}>
                       <td>{formatDate(row.entryDate)}</td>
                       <td>{row.entryNumber}</td>
                       <td>{row.description || row.memo || '—'}</td>
@@ -440,6 +580,12 @@ function FinanceDashboard({ currentUser }) {
       cash: 'صندوق‌ها و حساب‌های بانکی',
       receivables: 'مطالبات از مشتریان',
       payables: 'بدهی به تأمین‌کنندگان',
+      customerAdvances: 'پیش‌دریافت از مشتریان',
+      supplierAdvances: 'پیش‌پرداخت به تأمین‌کنندگان',
+      accounts: 'سرفصل‌های مالی',
+      journal: 'اسناد حسابداری',
+      cashManagement: 'مدیریت صندوق‌ها و بانک‌ها',
+      trialBalance: 'تراز آزمایشی',
       borrowedLoans: 'قرض‌های دریافتی',
       lentLoans: 'قرض‌های داده‌شده',
       inventory: 'ارزش موجودی کالا',
@@ -481,8 +627,222 @@ function FinanceDashboard({ currentUser }) {
 
         {detailView === 'receivables' && renderPartyRows(['1104'])}
         {detailView === 'payables' && renderPartyRows(['2101'])}
+        {detailView === 'customerAdvances' && renderPartyRows(['2102'])}
+        {detailView === 'supplierAdvances' && renderPartyRows(['1106'])}
         {detailView === 'borrowedLoans' && renderPartyRows(['2106', '2201'])}
         {detailView === 'lentLoans' && renderPartyRows(['1109', '1203'])}
+
+        {detailView === 'accounts' && (
+          <>
+            {canManageAccounts && (
+              <form className="finance-unified__tool-form" onSubmit={handleCreateAccount}>
+                <h3>افزودن سرفصل درآمد یا هزینه</h3>
+                <div className="finance-unified__tool-form-grid">
+                  <FormField label="نوع سرفصل" required>
+                    <select
+                      value={accountForm.accountType}
+                      onChange={(event) => setAccountForm((previous) => ({ ...previous, accountType: event.target.value }))}
+                    >
+                      <option value="expense">هزینه</option>
+                      <option value="income">درآمد</option>
+                    </select>
+                  </FormField>
+                  <FormField label="نام سرفصل" required>
+                    <input
+                      required
+                      maxLength={100}
+                      value={accountForm.name}
+                      onChange={(event) => setAccountForm((previous) => ({ ...previous, name: event.target.value }))}
+                      placeholder="مثلاً هزینه اینترنت"
+                    />
+                  </FormField>
+                  <Button type="submit" loading={isToolSaving}>افزودن سرفصل</Button>
+                </div>
+              </form>
+            )}
+            {accounts.length ? (
+              <div className="finance-unified__table-wrap">
+                <table className="finance-unified__table">
+                  <thead><tr><th>کد</th><th>نام حساب</th><th>نوع</th><th>مانده ({baseCurrency})</th><th>گردش</th></tr></thead>
+                  <tbody>
+                    {accounts.map((account) => (
+                      <tr key={account.id}>
+                        <td dir="ltr">{account.code}</td>
+                        <td>{account.name}</td>
+                        <td>{({
+                          asset: 'دارایی',
+                          liability: 'بدهی',
+                          equity: 'حقوق مالکانه',
+                          revenue: 'درآمد',
+                          expense: 'هزینه',
+                        })[account.accountType] || account.accountType}</td>
+                        <td>{formatMoney(account.balanceBase, baseCurrency)}</td>
+                        <td>
+                          {canJournal ? (
+                            <Button size="small" variant="secondary" onClick={() => handleOpenAccountLedger(account)}>گردش حساب</Button>
+                          ) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <EmptyState title="سرفصل مالی برای نمایش دریافت نشد." />}
+          </>
+        )}
+
+        {detailView === 'journal' && (
+          <>
+            <div className="finance-unified__detail-heading">
+              <p>اسناد ثبت‌شده خودکار و دستی؛ سند اصلی حذف نمی‌شود و اصلاح با سند معکوس انجام می‌شود.</p>
+              <Button size="small" variant="secondary" loading={isToolLoading} onClick={() => void openJournal()}>دریافت دوباره</Button>
+            </div>
+            {isToolLoading ? (
+              <div className="finance-unified__loading">در حال دریافت اسناد...</div>
+            ) : journalEntries.length ? (
+              <div className="finance-unified__table-wrap">
+                <table className="finance-unified__table">
+                  <thead><tr><th>شماره سند</th><th>تاریخ</th><th>شرح</th><th>نوع رویداد</th><th>مبلغ ({baseCurrency})</th><th>وضعیت / عملیات</th></tr></thead>
+                  <tbody>
+                    {journalEntries.map((entry) => (
+                      <tr key={entry.id}>
+                        <td>{entry.entryNumber}</td>
+                        <td>{formatDate(entry.entryDate)}</td>
+                        <td>{entry.memo}</td>
+                        <td>{entry.eventType}</td>
+                        <td>{formatMoney(entry.totalBase, baseCurrency)}</td>
+                        <td>
+                          {entry.isReversal ? 'سند معکوس' : entry.isReversed ? 'برگشت داده‌شده' : canReverseJournal ? (
+                            <Button
+                              size="small"
+                              variant="secondary"
+                              loading={isToolSaving}
+                              disabled={isToolSaving}
+                              onClick={() => void handleReverseJournal(entry)}
+                            >
+                              برگشت سند
+                            </Button>
+                          ) : 'ثبت‌شده'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <EmptyState title="سند حسابداری برای نمایش وجود ندارد." />}
+          </>
+        )}
+
+        {detailView === 'cashManagement' && (
+          <>
+            {canManageMoney && (
+              <form className="finance-unified__tool-form" onSubmit={handleCreateMoneyLocation}>
+                <h3>افزودن صندوق یا حساب بانکی</h3>
+                <div className="finance-unified__tool-form-grid">
+                  <FormField label="نام محل نگهداری پول" required>
+                    <input
+                      required
+                      maxLength={100}
+                      value={moneyForm.name}
+                      onChange={(event) => setMoneyForm((previous) => ({ ...previous, name: event.target.value }))}
+                    />
+                  </FormField>
+                  <FormField label="نوع" required>
+                    <select
+                      value={moneyForm.locationType}
+                      onChange={(event) => setMoneyForm((previous) => ({ ...previous, locationType: event.target.value }))}
+                    >
+                      <option value="cash">صندوق</option>
+                      <option value="bank">حساب بانکی</option>
+                    </select>
+                  </FormField>
+                  <FormField label="ارز" required>
+                    <select
+                      value={moneyForm.currencyCode}
+                      onChange={(event) => setMoneyForm((previous) => ({ ...previous, currencyCode: event.target.value }))}
+                    >
+                      {(options.currencies || []).map((currency) => (
+                        <option key={currency.code} value={currency.code}>{currency.code} ـ {currency.name}</option>
+                      ))}
+                    </select>
+                  </FormField>
+                  {moneyForm.locationType === 'bank' && (
+                    <FormField label="نام بانک" required>
+                      <input
+                        required
+                        maxLength={100}
+                        value={moneyForm.bankName}
+                        onChange={(event) => setMoneyForm((previous) => ({ ...previous, bankName: event.target.value }))}
+                      />
+                    </FormField>
+                  )}
+                  {moneyForm.locationType === 'bank' && (
+                    <FormField label="شماره یا شناسه حساب">
+                      <input
+                        maxLength={100}
+                        value={moneyForm.accountReference}
+                        onChange={(event) => setMoneyForm((previous) => ({ ...previous, accountReference: event.target.value }))}
+                      />
+                    </FormField>
+                  )}
+                  <FormField label="یادداشت">
+                    <input
+                      maxLength={300}
+                      value={moneyForm.notes}
+                      onChange={(event) => setMoneyForm((previous) => ({ ...previous, notes: event.target.value }))}
+                    />
+                  </FormField>
+                  <Button type="submit" loading={isToolSaving}>ایجاد محل پول</Button>
+                </div>
+              </form>
+            )}
+            <div className="finance-unified__table-wrap">
+              <table className="finance-unified__table">
+                <thead><tr><th>نام</th><th>نوع</th><th>ارز</th><th>مانده</th><th>ارزش مبنا</th><th>وضعیت</th><th>گردش</th></tr></thead>
+                <tbody>
+                  {(position?.cashLocations || []).map((location) => (
+                    <tr key={location.id}>
+                      <td>{location.name}</td>
+                      <td>{location.locationType === 'cash' ? 'صندوق' : 'بانک'}</td>
+                      <td>{location.currencyCode}</td>
+                      <td>{formatMoney(location.balance, location.currencyCode)}</td>
+                      <td>{formatMoney(location.balanceBase, baseCurrency)}</td>
+                      <td>{location.isActive ? 'فعال' : 'غیرفعال'}</td>
+                      <td><Button size="small" variant="secondary" onClick={() => openMoneyLedger(location)}>مشاهده</Button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        {detailView === 'trialBalance' && (
+          <>
+            <div className="finance-unified__profit-summary">
+              <span>جمع بدهکار: <strong>{formatMoney(dashboard?.trialBalance?.totalDebit, baseCurrency)}</strong></span>
+              <span>جمع بستانکار: <strong>{formatMoney(dashboard?.trialBalance?.totalCredit, baseCurrency)}</strong></span>
+              <span>اختلاف: <strong>{formatMoney(dashboard?.trialBalance?.difference, baseCurrency)}</strong></span>
+            </div>
+            <div className="finance-unified__table-wrap">
+              <table className="finance-unified__table">
+                <thead><tr><th>کد</th><th>حساب</th><th>بدهکار</th><th>بستانکار</th><th>مانده</th>{canJournal && <th>گردش</th>}</tr></thead>
+                <tbody>
+                  {(dashboard?.trialBalance?.accounts || []).map((account) => (
+                    <tr key={account.id}>
+                      <td dir="ltr">{account.code}</td>
+                      <td>{account.name}</td>
+                      <td>{formatMoney(account.debit, baseCurrency)}</td>
+                      <td>{formatMoney(account.credit, baseCurrency)}</td>
+                      <td>{formatMoney(account.balance, baseCurrency)}</td>
+                      {canJournal && <td><Button size="small" variant="secondary" onClick={() => handleOpenAccountLedger(account)}>گردش حساب</Button></td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
 
         {detailView === 'inventory' && (
           <div className="finance-unified__table-wrap">
@@ -500,6 +860,13 @@ function FinanceDashboard({ currentUser }) {
               </tbody>
             </table>
             {!(dashboard?.inventoryValuation || []).length && <EmptyState title="موجودی قابل ارزش‌گذاری وجود ندارد." />}
+            <FinanceTransactionHistory
+              rows={(dashboard?.transactionHistory || []).filter((row) =>
+                row.accountCodes?.some((code) => code === '1105' || code === '5101')
+              )}
+              currency={baseCurrency}
+              title="تاریخچه اسناد موجودی و بهای تمام‌شده"
+            />
           </div>
         )}
 
@@ -522,9 +889,9 @@ function FinanceDashboard({ currentUser }) {
               <span>سود خالص: <strong>{formatMoney(performance?.netProfit, baseCurrency)}</strong></span>
             </div>
             <h3>درآمدها</h3>
-            <FinanceAccountRows rows={performance?.revenueAccounts || []} currency={baseCurrency} empty="درآمدی ثبت نشده است."/>
+            <FinanceAccountRows rows={performance?.revenueAccounts || []} currency={baseCurrency} empty="درآمدی ثبت نشده است." onOpenAccount={canJournal ? handleOpenAccountLedger : null}/>
             <h3>هزینه‌ها و بهای تمام‌شده</h3>
-            <FinanceAccountRows rows={performance?.expenseAccounts || []} currency={baseCurrency} empty="هزینه‌ای ثبت نشده است."/>
+            <FinanceAccountRows rows={performance?.expenseAccounts || []} currency={baseCurrency} empty="هزینه‌ای ثبت نشده است." onOpenAccount={canJournal ? handleOpenAccountLedger : null}/>
             <h3>تاریخچه تراکنش‌های دوره</h3>
             <FinanceTransactionHistory
               rows={(dashboard?.transactionHistory || []).filter((row) =>
@@ -537,11 +904,11 @@ function FinanceDashboard({ currentUser }) {
         )}
 
         {detailView === 'assets' && (
-          <FinanceAccountRows rows={dashboard?.balanceSheet?.assetAccounts || []} currency={baseCurrency} empty="دارایی ثبت‌شده‌ای وجود ندارد."/>
+          <FinanceAccountRows rows={dashboard?.balanceSheet?.assetAccounts || []} currency={baseCurrency} empty="دارایی ثبت‌شده‌ای وجود ندارد." onOpenAccount={canJournal ? handleOpenAccountLedger : null}/>
         )}
 
         {detailView === 'liabilities' && (
-          <FinanceAccountRows rows={dashboard?.balanceSheet?.liabilityAccounts || []} currency={baseCurrency} empty="بدهی ثبت‌شده‌ای وجود ندارد."/>
+          <FinanceAccountRows rows={dashboard?.balanceSheet?.liabilityAccounts || []} currency={baseCurrency} empty="بدهی ثبت‌شده‌ای وجود ندارد." onOpenAccount={canJournal ? handleOpenAccountLedger : null}/>
         )}
       </section>
     );
@@ -631,10 +998,10 @@ function FinanceDashboard({ currentUser }) {
               <div className="finance-unified__metric-row">
                 <span>حقوق مالکانه</span><strong>{formatMoney(position?.equity, baseCurrency)}</strong>
               </div>
-              <button type="button" className="finance-unified__metric-row" onClick={() => setDetailView('receivables')}>
+              <button type="button" className="finance-unified__metric-row" onClick={() => setDetailView('customerAdvances')}>
                 <span>پیش‌پرداخت‌های مشتریان</span><strong>{formatMoney(position?.customerAdvances, baseCurrency)}</strong>
               </button>
-              <button type="button" className="finance-unified__metric-row" onClick={() => setDetailView('payables')}>
+              <button type="button" className="finance-unified__metric-row" onClick={() => setDetailView('supplierAdvances')}>
                 <span>پیش‌پرداخت به تأمین‌کنندگان</span><strong>{formatMoney(position?.supplierAdvances, baseCurrency)}</strong>
               </button>
               <div className="finance-unified__equation">
@@ -673,6 +1040,21 @@ function FinanceDashboard({ currentUser }) {
               <span className="finance-unified__muted">برای ثبت عملیات، مجوز ثبت تراکنش مالی لازم است.</span>
             )}
           </section>
+
+          {(canAccounts || canJournal || canMoney || canReports) && (
+            <section className="finance-unified__tools">
+              <div>
+                <h2>ابزارهای تکمیلی امور مالی</h2>
+                <p>امکانات مدیریتی قبلی در همین صفحه و بدون زیرصفحه در منوی اصلی در دسترس‌اند.</p>
+              </div>
+              <div className="finance-unified__tool-buttons">
+                {canAccounts && <Button variant="secondary" onClick={() => setDetailView('accounts')}>سرفصل‌های مالی</Button>}
+                {canJournal && <Button variant="secondary" onClick={() => void openJournal()}>اسناد حسابداری</Button>}
+                {canMoney && <Button variant="secondary" onClick={() => setDetailView('cashManagement')}>مدیریت صندوق‌ها</Button>}
+                {canReports && <Button variant="secondary" onClick={() => setDetailView('trialBalance')}>تراز آزمایشی</Button>}
+              </div>
+            </section>
+          )}
         </>
       )}
 
@@ -705,7 +1087,11 @@ function FinanceDashboard({ currentUser }) {
               <PersianDatePicker
                 value={toPersianDate(voucher.entryDate)}
                 maxDate={toPersianDate(getTodayGregorianDate())}
-                onChange={(value) => value && setVoucher((previous) => ({ ...previous, entryDate: toGregorianDate(value) }))}
+                onChange={(value) => {
+                  if (!value) return;
+                  setRequiresExcessConfirmation(false);
+                  setVoucher((previous) => ({ ...previous, entryDate: toGregorianDate(value), confirmExcessAdvance: false }));
+                }}
                 format="DD MMMM YYYY"
                 calendarPosition="bottom-right"
                 editable={false}
@@ -716,7 +1102,10 @@ function FinanceDashboard({ currentUser }) {
             {typeNeedsParty && (
               <FormField label={requiredPartyRole === 'customer' ? 'مشتری' : requiredPartyRole === 'supplier' ? 'تأمین‌کننده' : 'طرف‌حساب'} required>
                 <div className="finance-unified__party-field">
-                  <select required value={voucher.partyId} onChange={(event) => setVoucher((previous) => ({ ...previous, partyId: event.target.value, confirmExcessAdvance: false }))}>
+                  <select required value={voucher.partyId} onChange={(event) => {
+                    setRequiresExcessConfirmation(false);
+                    setVoucher((previous) => ({ ...previous, partyId: event.target.value, confirmExcessAdvance: false }));
+                  }}>
                     <option value="">انتخاب طرف‌حساب</option>
                     {partyChoices.map((party) => <option key={party.id} value={party.id}>{party.name}</option>)}
                   </select>
@@ -756,7 +1145,10 @@ function FinanceDashboard({ currentUser }) {
             )}
 
             <FormField label="صندوق یا حساب بانکی" required>
-              <select required value={voucher.moneyLocationId} onChange={(event) => setVoucher((previous) => ({ ...previous, moneyLocationId: event.target.value, confirmExcessAdvance: false }))}>
+              <select required value={voucher.moneyLocationId} onChange={(event) => {
+                  setRequiresExcessConfirmation(false);
+                  setVoucher((previous) => ({ ...previous, moneyLocationId: event.target.value, confirmExcessAdvance: false }));
+                }}>
                 <option value="">انتخاب محل پول</option>
                 {activeLocations.map((location) => (
                   <option key={location.id} value={location.id}>{location.name} ـ {location.currencyCode}</option>
@@ -773,19 +1165,28 @@ function FinanceDashboard({ currentUser }) {
                 inputMode="decimal"
                 dir="ltr"
                 value={voucher.amount}
-                onChange={(event) => setVoucher((previous) => ({ ...previous, amount: event.target.value, confirmExcessAdvance: false }))}
+                onChange={(event) => {
+                  setRequiresExcessConfirmation(false);
+                  setVoucher((previous) => ({ ...previous, amount: event.target.value, confirmExcessAdvance: false }));
+                }}
                 placeholder="0.00"
               />
             </FormField>
 
-            {excessAmount > 0 && (
+            {(excessAmount > 0 || requiresExcessConfirmation) && (
               <Alert variant="warning" inline>
-                مبلغ عملیات از مانده قبلی این طرف‌حساب بیشتر است. مبلغ اضافه ({formatMoney(excessAmount, selectedLocation?.currencyCode)}) به‌عنوان پیش‌پرداخت ثبت خواهد شد. برای ادامه این تخصیص را تأیید کن.
+                {excessAmount > 0
+                  ? 'مبلغ عملیات از مانده قبلی این طرف‌حساب بیشتر است. مبلغ اضافه (' + formatMoney(excessAmount, selectedLocation?.currencyCode) + ') به‌عنوان پیش‌پرداخت ثبت خواهد شد.'
+                  : 'با توجه به تاریخ انتخاب‌شده، مبلغ عملیات از مانده طرف‌حساب بیشتر است. مبلغ اضافه به‌عنوان پیش‌پرداخت ثبت خواهد شد.'}
+                برای ادامه این تخصیص را تأیید کن.
                 <label className="finance-unified__confirm-excess">
                   <input
                     type="checkbox"
                     checked={voucher.confirmExcessAdvance}
-                    onChange={(event) => setVoucher((previous) => ({ ...previous, confirmExcessAdvance: event.target.checked }))}
+                    onChange={(event) => {
+                      setVoucher((previous) => ({ ...previous, confirmExcessAdvance: event.target.checked }));
+                      if (event.target.checked) setError('');
+                    }}
                   />
                   <span>ثبت مبلغ اضافه به‌عنوان پیش‌پرداخت را تأیید می‌کنم.</span>
                 </label>
@@ -801,7 +1202,7 @@ function FinanceDashboard({ currentUser }) {
           </ModalShell.Body>
           <ModalShell.Footer>
             <Button type="button" variant="secondary" disabled={isSaving} onClick={() => setQuickAction('')}>انصراف</Button>
-            <Button type="submit" loading={isSaving} disabled={!activeLocations.length || (excessAmount > 0 && !voucher.confirmExcessAdvance)}>ثبت عملیات</Button>
+            <Button type="submit" loading={isSaving} disabled={!activeLocations.length || ((excessAmount > 0 || requiresExcessConfirmation) && !voucher.confirmExcessAdvance)}>ثبت عملیات</Button>
           </ModalShell.Footer>
         </form>
       </ModalShell>
@@ -844,18 +1245,19 @@ function FinanceTransactionHistory({ rows, currency, title }) {
   );
 }
 
-function FinanceAccountRows({ rows, currency, empty }) {
+function FinanceAccountRows({ rows, currency, empty, onOpenAccount }) {
   if (!rows?.length) return <EmptyState title={empty} />;
   return (
     <div className="finance-unified__table-wrap">
       <table className="finance-unified__table">
-        <thead><tr><th>کد</th><th>عنوان حساب</th><th>مبلغ</th></tr></thead>
+        <thead><tr><th>کد</th><th>عنوان حساب</th><th>مبلغ</th>{onOpenAccount && <th>گردش</th>}</tr></thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.id}>
               <td dir="ltr">{row.code}</td>
               <td>{row.name}</td>
               <td>{formatMoney(row.net, currency)}</td>
+              {onOpenAccount && <td><Button size="small" variant="secondary" onClick={() => onOpenAccount(row)}>گردش حساب</Button></td>}
             </tr>
           ))}
         </tbody>
