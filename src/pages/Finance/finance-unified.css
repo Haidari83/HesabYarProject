@@ -452,7 +452,7 @@ button.finance-unified__metric-row:hover {
 
 .finance-unified__operations {
   align-items: flex-start;
-  padding: 18px;
+  padding: 24px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -460,8 +460,14 @@ button.finance-unified__metric-row:hover {
 
 .finance-unified__operation-buttons {
   display: flex;
+  flex: 1 1 540px;
   flex-wrap: wrap;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
 }
 
 .finance-unified__muted {
@@ -532,7 +538,8 @@ button.finance-unified__metric-row:hover {
 .finance-unified__form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+  padding: 20px 24px;
 }
 
 .finance-unified__party-field {
@@ -616,6 +623,18 @@ button.finance-unified__metric-row:hover {
 
   .finance-unified__operations {
     flex-direction: column;
+    padding: 16px;
+  }
+
+  .finance-unified__operation-buttons {
+    width: 100%;
+    flex-basis: auto;
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .finance-unified__form {
+    padding: 16px;
   }
 
   .finance-unified__operation-buttons {
