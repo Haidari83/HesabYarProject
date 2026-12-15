@@ -7,6 +7,7 @@ import FormField from '../../components/ui/FormField';
 import ModalShell from '../../components/ui/ModalShell';
 import PersianDatePicker from '../../components/ui/PersianDatePicker';
 import PartyCreateModal from '../Parties/PartyCreateModal';
+import { hasPermission } from '../../routes/pageRegistry';
 
 import {
   formatPersianDate,
@@ -55,6 +56,7 @@ const TYPE_LABELS = {
   loan_repayment_made: 'بازپرداخت قرض دریافتی',
   owner_contribution: 'آورده مالک',
   owner_withdrawal: 'برداشت مالک',
+  transfer: 'انتقال میان صندوق‌ها و حساب‌های بانکی',
 };
 
 const PARTY_ROLES = {
@@ -115,7 +117,7 @@ function getPresetRange(period, today = getTodayGregorianDate()) {
 function getOperationTypeOptions(action) {
   if (action === 'receive') return RECEIVE_TYPES;
   if (action === 'pay') return PAYMENT_TYPES;
-  return [{ value: action, label: TYPE_LABELS[action] }];
+  return [{ value: action, label: TYPE_LABELS[action] || action }];
 }
 
 function getEmptyVoucher(type, defaultLocationId = '') {
@@ -123,6 +125,7 @@ function getEmptyVoucher(type, defaultLocationId = '') {
     transactionType: type,
     entryDate: getTodayGregorianDate(),
     moneyLocationId: defaultLocationId,
+    destinationMoneyLocationId: '',
     categoryAccountId: '',
     partyId: '',
     amount: '',
@@ -142,8 +145,7 @@ function getPartyBalance(data, partyId, accountCode, currencyCode) {
 
 function FinanceDashboard({ currentUser }) {
   const hasFinancePermission = (permission) =>
-    currentUser?.role === 'admin' ||
-    currentUser?.permissions?.includes(permission) === true;
+    hasPermission(currentUser, permission);
 
   const canCreateTransactions = hasFinancePermission('finance.transactions.create');
   const canAccounts = hasFinancePermission('finance.accounts.view') ||
@@ -157,7 +159,15 @@ function FinanceDashboard({ currentUser }) {
   const canManageMoney = hasFinancePermission('finance.money.manage');
 
   const [period, setPeriod] = useState('month');
-  const filters = useMemo(() => getPresetRange(period), [period]);
+  const [isCustomRange, setIsCustomRange] = useState(false);
+  const initialRange = useMemo(() => getPresetRange('month'), []);
+  const [customFromDate, setCustomFromDate] = useState(initialRange.fromDate);
+  const [customToDate, setCustomToDate] = useState(initialRange.toDate);
+  const filters = useMemo(() => (
+    isCustomRange && customFromDate <= customToDate
+      ? { fromDate: customFromDate, toDate: customToDate, groupBy: 'day' }
+      : getPresetRange(period)
+  ), [period, isCustomRange, customFromDate, customToDate]);
   const [dashboard, setDashboard] = useState(null);
   const [options, setOptions] = useState({ parties: [], allParties: [], currencies: [], baseCurrencyCode: 'AFN' });
   const [accounts, setAccounts] = useState([]);
@@ -165,6 +175,8 @@ function FinanceDashboard({ currentUser }) {
   const [isToolLoading, setIsToolLoading] = useState(false);
   const [isToolSaving, setIsToolSaving] = useState(false);
   const [accountForm, setAccountForm] = useState({ accountType: 'expense', name: '' });
+  const [renameAccount, setRenameAccount] = useState(null);
+  const [renameName, setRenameName] = useState('');
   const [moneyForm, setMoneyForm] = useState({
     name: '',
     locationType: 'cash',
@@ -202,6 +214,14 @@ function FinanceDashboard({ currentUser }) {
   );
 
   const selectedLocation = activeLocations.find((item) => item.id === voucher.moneyLocationId);
+  const destinationLocations = activeLocations.filter((item) =>
+    item.id !== selectedLocation?.id &&
+    item.currencyCode === selectedLocation?.currencyCode
+  );
+  const selectedDestinationLocation = destinationLocations.find(
+    (item) => item.id === voucher.destinationMoneyLocationId
+  );
+  const invalidCustomRange = isCustomRange && customFromDate > customToDate;
   const typeOptions = getOperationTypeOptions(quickAction);
   const typeNeedsCategory = ['income', 'expense'].includes(voucher.transactionType);
   const requiredPartyRole = PARTY_ROLES[voucher.transactionType] || '';
@@ -324,9 +344,28 @@ function FinanceDashboard({ currentUser }) {
       transactionType: nextType,
       partyId: '',
       categoryAccountId: '',
+      destinationMoneyLocationId: '',
       confirmExcessAdvance: false,
     }));
     setRequiresExcessConfirmation(false);
+  }
+
+  async function handleRenameAccount(event) {
+    event.preventDefault();
+    if (!renameAccount || isToolSaving || !canManageAccounts) return;
+    setIsToolSaving(true);
+    setError('');
+    try {
+      await window.hesabyar.finance.updateAccount(renameAccount.id, { name: renameName });
+      setToast('نام سرفصل «' + renameAccount.name + '» تغییر کرد.');
+      setRenameAccount(null);
+      setRenameName('');
+      await loadAuxiliaryData();
+    } catch (saveError) {
+      setError(saveError?.message || 'ویرایش نام سرفصل ناموفق بود.');
+    } finally {
+      setIsToolSaving(false);
+    }
   }
 
   async function refreshDashboard() {
@@ -660,10 +699,34 @@ function FinanceDashboard({ currentUser }) {
                 </div>
               </form>
             )}
+            {renameAccount && (
+              <form className="finance-unified__tool-form" onSubmit={handleRenameAccount}>
+                <h3>ویرایش نام سرفصل: {renameAccount.code}</h3>
+                <div className="finance-unified__tool-form-grid">
+                  <FormField label="نام جدید" required>
+                    <input
+                      required
+                      maxLength={100}
+                      value={renameName}
+                      onChange={(event) => setRenameName(event.target.value)}
+                    />
+                  </FormField>
+                  <Button type="submit" loading={isToolSaving}>ذخیره نام</Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={isToolSaving}
+                    onClick={() => { setRenameAccount(null); setRenameName(''); }}
+                  >
+                    انصراف
+                  </Button>
+                </div>
+              </form>
+            )}
             {accounts.length ? (
               <div className="finance-unified__table-wrap">
                 <table className="finance-unified__table">
-                  <thead><tr><th>کد</th><th>نام حساب</th><th>نوع</th><th>مانده ({baseCurrency})</th><th>گردش</th></tr></thead>
+                  <thead><tr><th>کد</th><th>نام حساب</th><th>نوع</th><th>مانده ({baseCurrency})</th><th>گردش</th>{canManageAccounts && <th>ویرایش</th>}</tr></thead>
                   <tbody>
                     {accounts.map((account) => (
                       <tr key={account.id}>
@@ -682,6 +745,21 @@ function FinanceDashboard({ currentUser }) {
                             <Button size="small" variant="secondary" onClick={() => handleOpenAccountLedger(account)}>گردش حساب</Button>
                           ) : '—'}
                         </td>
+                        {canManageAccounts && (
+                          <td>
+                            {!account.isSystem && ['revenue', 'expense'].includes(account.accountType)
+                              ? (
+                                <Button
+                                  size="small"
+                                  variant="secondary"
+                                  onClick={() => { setRenameAccount(account); setRenameName(account.name); }}
+                                >
+                                  تغییر نام
+                                </Button>
+                              )
+                              : '—'}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -956,14 +1034,51 @@ function FinanceDashboard({ currentUser }) {
                 <button
                   type="button"
                   key={item.value}
-                  className={period === item.value ? 'is-active' : ''}
-                  aria-pressed={period === item.value}
-                  onClick={() => { setPeriod(item.value); setLedger(null); }}
+                  className={!isCustomRange && period === item.value ? 'is-active' : ''}
+                  aria-pressed={!isCustomRange && period === item.value}
+                  onClick={() => { setIsCustomRange(false); setPeriod(item.value); setLedger(null); }}
                 >
                   {item.label}
                 </button>
               ))}
+              <button
+                type="button"
+                className={isCustomRange ? 'is-active' : ''}
+                aria-pressed={isCustomRange}
+                onClick={() => { setIsCustomRange(true); setLedger(null); }}
+              >
+                بازه دلخواه
+              </button>
             </div>
+            {isCustomRange && (
+              <div className="finance-unified__custom-range">
+                <label>
+                  <span>از تاریخ</span>
+                  <PersianDatePicker
+                    value={toPersianDate(customFromDate)}
+                    maxDate={toPersianDate(getTodayGregorianDate())}
+                    onChange={(value) => value && setCustomFromDate(toGregorianDate(value))}
+                    format="DD MMMM YYYY"
+                    editable={false}
+                    inputClass="finance-unified__date-input"
+                  />
+                </label>
+                <label>
+                  <span>تا تاریخ</span>
+                  <PersianDatePicker
+                    value={toPersianDate(customToDate)}
+                    maxDate={toPersianDate(getTodayGregorianDate())}
+                    onChange={(value) => value && setCustomToDate(toGregorianDate(value))}
+                    format="DD MMMM YYYY"
+                    editable={false}
+                    inputClass="finance-unified__date-input"
+                  />
+                </label>
+                {invalidCustomRange && (
+                  <span className="finance-unified__range-error">تاریخ شروع باید قبل از تاریخ پایان باشد.</span>
+                )}
+              </div>
+            )}
           </section>
 
           <section className="finance-unified__kpis" aria-label="خلاصه وضعیت مالی">
@@ -1035,6 +1150,7 @@ function FinanceDashboard({ currentUser }) {
                 <Button onClick={() => openOperation('pay')} variant="secondary">↑ پول دادم</Button>
                 <Button onClick={() => openOperation('income')} variant="secondary">+ ثبت درآمد</Button>
                 <Button onClick={() => openOperation('expense')} variant="secondary">− ثبت هزینه</Button>
+                <Button onClick={() => openOperation('transfer')} variant="secondary">↔ انتقال بین صندوق‌ها</Button>
               </div>
             ) : (
               <span className="finance-unified__muted">برای ثبت عملیات، مجوز ثبت تراکنش مالی لازم است.</span>
@@ -1076,7 +1192,16 @@ function FinanceDashboard({ currentUser }) {
         <form onSubmit={saveVoucher}>
           <ModalShell.Body className="finance-unified__form">
             {quickAction !== 'income' && quickAction !== 'expense' && (
-              <FormField label={quickAction === 'receive' ? 'نوع دریافت' : 'نوع پرداخت'} required>
+              <FormField
+                label={
+                  quickAction === 'receive'
+                    ? 'نوع دریافت'
+                    : quickAction === 'pay'
+                      ? 'نوع پرداخت'
+                      : 'نوع عملیات'
+                }
+                required
+              >
                 <select value={voucher.transactionType} onChange={(event) => changeTransactionType(event.target.value)}>
                   {typeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                 </select>
@@ -1144,10 +1269,15 @@ function FinanceDashboard({ currentUser }) {
               </FormField>
             )}
 
-            <FormField label="صندوق یا حساب بانکی" required>
+            <FormField label={voucher.transactionType === 'transfer' ? 'صندوق یا حساب بانکی مبدأ' : 'صندوق یا حساب بانکی'} required>
               <select required value={voucher.moneyLocationId} onChange={(event) => {
                   setRequiresExcessConfirmation(false);
-                  setVoucher((previous) => ({ ...previous, moneyLocationId: event.target.value, confirmExcessAdvance: false }));
+                  setVoucher((previous) => ({
+                    ...previous,
+                    moneyLocationId: event.target.value,
+                    destinationMoneyLocationId: '',
+                    confirmExcessAdvance: false,
+                  }));
                 }}>
                 <option value="">انتخاب محل پول</option>
                 {activeLocations.map((location) => (
@@ -1155,6 +1285,25 @@ function FinanceDashboard({ currentUser }) {
                 ))}
               </select>
             </FormField>
+
+            {voucher.transactionType === 'transfer' && (
+              <FormField label="صندوق یا حساب بانکی مقصد" required>
+                <select
+                  required
+                  value={voucher.destinationMoneyLocationId}
+                  onChange={(event) => setVoucher((previous) => ({ ...previous, destinationMoneyLocationId: event.target.value }))}
+                  disabled={!destinationLocations.length}
+                >
+                  <option value="">انتخاب مقصد هم‌ارز</option>
+                  {destinationLocations.map((location) => (
+                    <option key={location.id} value={location.id}>{location.name} ـ {location.currencyCode}</option>
+                  ))}
+                </select>
+                {!destinationLocations.length && (
+                  <span className="finance-unified__range-error">برای انتقال، یک محل پول فعال دیگر با همین ارز ایجاد کن.</span>
+                )}
+              </FormField>
+            )}
 
             <FormField label={'مبلغ ' + (selectedLocation ? '(' + selectedLocation.currencyCode + ')' : '')} required>
               <input
@@ -1202,7 +1351,17 @@ function FinanceDashboard({ currentUser }) {
           </ModalShell.Body>
           <ModalShell.Footer>
             <Button type="button" variant="secondary" disabled={isSaving} onClick={() => setQuickAction('')}>انصراف</Button>
-            <Button type="submit" loading={isSaving} disabled={!activeLocations.length || ((excessAmount > 0 || requiresExcessConfirmation) && !voucher.confirmExcessAdvance)}>ثبت عملیات</Button>
+            <Button
+              type="submit"
+              loading={isSaving}
+              disabled={
+                !activeLocations.length ||
+                (voucher.transactionType === 'transfer' && !selectedDestinationLocation) ||
+                ((excessAmount > 0 || requiresExcessConfirmation) && !voucher.confirmExcessAdvance)
+              }
+            >
+              ثبت عملیات
+            </Button>
           </ModalShell.Footer>
         </form>
       </ModalShell>
@@ -1246,17 +1405,21 @@ function FinanceTransactionHistory({ rows, currency, title }) {
 }
 
 function FinanceAccountRows({ rows, currency, empty, onOpenAccount }) {
-  if (!rows?.length) return <EmptyState title={empty} />;
+  const visibleRows = (rows || []).filter((row) => {
+    const amount = row.net ?? row.balance ?? 0;
+    return Number(amount) !== 0;
+  });
+  if (!visibleRows.length) return <EmptyState title={empty} />;
   return (
     <div className="finance-unified__table-wrap">
       <table className="finance-unified__table">
         <thead><tr><th>کد</th><th>عنوان حساب</th><th>مبلغ</th>{onOpenAccount && <th>گردش</th>}</tr></thead>
         <tbody>
-          {rows.map((row) => (
+          {visibleRows.map((row) => (
             <tr key={row.id}>
               <td dir="ltr">{row.code}</td>
               <td>{row.name}</td>
-              <td>{formatMoney(row.net, currency)}</td>
+              <td>{formatMoney(row.net ?? row.balance, currency)}</td>
               {onOpenAccount && <td><Button size="small" variant="secondary" onClick={() => onOpenAccount(row)}>گردش حساب</Button></td>}
             </tr>
           ))}

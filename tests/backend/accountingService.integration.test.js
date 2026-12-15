@@ -26,6 +26,7 @@ const {
   getDashboardData,
   getJournalEntries,
   getMoneyLocations,
+  getMoneyLocationLedger,
   getOverview,
   reverseJournalEntry,
 } = accountingService;
@@ -282,6 +283,69 @@ describe('موتور حسابداری یکپارچه', () => {
     expect(dashboard.performance.expenses).toBe(0);
     expect(dashboard.balanceSheet.difference).toBe(0);
     expect(dashboard.transactionHistory.length).toBe(5);
+    expect(dashboard.trends.points).toHaveLength(12);
+  });
+
+  it('انتقال بین صندوق و بانک مانده هر محل را تغییر می‌دهد، نه درآمد یا جریان نقدی خالص را', () => {
+    const cash = getMoneyLocations(database, admin)[0];
+    const bank = createMoneyLocation(database, admin, {
+      name: 'بانک آزمون انتقال',
+      locationType: 'bank',
+      currencyCode: 'AFN',
+      bankName: 'بانک آزمون',
+    });
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      amount: '500',
+      memo: 'تأمین وجه آزمون انتقال',
+    });
+
+    const transfer = createFinancialVoucher(database, admin, {
+      transactionType: 'transfer',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      destinationMoneyLocationId: bank.id,
+      amount: '125',
+      memo: 'انتقال وجه از صندوق به بانک',
+    });
+
+    const dashboard = getDashboardData(database, admin, {
+      fromDate: '2026-01-01',
+      toDate: '2026-12-14',
+      groupBy: 'month',
+    });
+    const balances = getMoneyLocations(database, admin);
+    const cashBalance = balances.find((item) => item.id === cash.id);
+    const bankBalance = balances.find((item) => item.id === bank.id);
+    const sourceLedger = getMoneyLocationLedger(database, admin, {
+      moneyLocationId: cash.id,
+      toDate: '2026-12-14',
+    });
+    const destinationLedger = getMoneyLocationLedger(database, admin, {
+      moneyLocationId: bank.id,
+      toDate: '2026-12-14',
+    });
+
+    expect(transfer.entryNumber).toBeTruthy();
+    expect(cashBalance.balance).toBe(375);
+    expect(bankBalance.balance).toBe(125);
+    expect(dashboard.position.cash).toBe(500);
+    expect(dashboard.performance.revenue).toBe(0);
+    expect(dashboard.performance.expenses).toBe(0);
+    expect(dashboard.cashFlow.inflow).toBe(500);
+    expect(dashboard.cashFlow.outflow).toBe(0);
+    expect(dashboard.trends.totals.cashInflow).toBe(500);
+    expect(dashboard.trends.totals.cashOutflow).toBe(0);
+    expect(sourceLedger.transactions.some((row) =>
+      row.eventType === 'transfer' && row.side === 'credit'
+    )).toBe(true);
+    expect(destinationLedger.transactions.some((row) =>
+      row.eventType === 'transfer' && row.side === 'debit'
+    )).toBe(true);
+    expect(dashboard.balanceSheet.difference).toBe(0);
   });
 
   it('مبلغ اضافه در وصول مشتری را بدون تأیید به پیش‌دریافت تبدیل نمی‌کند', () => {

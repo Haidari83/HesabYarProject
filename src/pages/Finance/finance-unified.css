@@ -715,3 +715,32 @@ button.finance-unified__metric-row:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.finance-unified__custom-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  margin-top: 12px;
+}
+
+.finance-unified__custom-range label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.finance-unified__range-error {
+  grid-column: 1 / -1;
+  color: var(--color-danger, #b42318);
+  font-size: var(--font-size-xs);
+}
+
+@media (max-width: 560px) {
+  .finance-unified__custom-range {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
