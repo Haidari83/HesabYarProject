@@ -37,5 +37,8 @@ jobs:
       - name: Install Playwright browser and system dependencies
         run: npx playwright install --with-deps chromium
 
+      - name: Install virtual display for Electron
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
       - name: Run complete quality pipeline
-        run: npm run test:all
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24" npm run test:all

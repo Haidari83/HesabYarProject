@@ -168,6 +168,11 @@ function FinanceDashboard({ currentUser }) {
       ? { fromDate: customFromDate, toDate: customToDate, groupBy: 'day' }
       : getPresetRange(period)
   ), [period, isCustomRange, customFromDate, customToDate]);
+  const {
+    fromDate: dashboardFromDate,
+    toDate: dashboardToDate,
+    groupBy: dashboardGroupBy,
+  } = filters;
   const [dashboard, setDashboard] = useState(null);
   const [options, setOptions] = useState({ parties: [], allParties: [], currencies: [], baseCurrencyCode: 'AFN' });
   const [accounts, setAccounts] = useState([]);
@@ -291,7 +296,11 @@ function FinanceDashboard({ currentUser }) {
           throw new Error('سرویس داشبورد مالی در دسترس نیست. برنامه را به‌روزرسانی کن.');
         }
         const [result, auxiliary] = await Promise.all([
-          api.getDashboardData(filters),
+          api.getDashboardData({
+            fromDate: dashboardFromDate,
+            toDate: dashboardToDate,
+            groupBy: dashboardGroupBy,
+          }),
           api.getOptions ? api.getOptions().catch(() => null) : Promise.resolve(null),
         ]);
         let nextAccounts = [];
@@ -319,7 +328,7 @@ function FinanceDashboard({ currentUser }) {
 
     void loadDashboard();
     return () => { isCurrent = false; };
-  }, [filters.fromDate, filters.toDate, filters.groupBy, currentUser?.id, canCreateTransactions, canAccounts]);
+  }, [dashboardFromDate, dashboardToDate, dashboardGroupBy, currentUser?.id, canCreateTransactions, canAccounts]);
 
   useEffect(() => {
     if (!toast) return undefined;
