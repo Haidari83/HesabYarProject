@@ -889,3 +889,26 @@
   }
 
 }
+
+/* بخش پرداخت هنگام ثبت خرید */
+.entry-payment-panel {
+  margin-top: 20px;
+  padding: 18px;
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.entry-payment-panel h3 {
+  margin: 0 0 16px;
+  color: var(--color-text, #1f2937);
+  font-size: 14px;
+}
+
+.entry-payment-balance {
+  margin: 14px 0 0;
+  color: var(--color-text, #374151);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.9;
+}
