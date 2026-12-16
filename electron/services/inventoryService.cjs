@@ -425,9 +425,7 @@ function getInventoryEntryFormOptions(
     ORDER BY party.name COLLATE NOCASE ASC
   `).all();
 
-  // دریافت مجوزهای لازم برای نمایش حساب‌های دارایی محل پرداخت.
-  // کاربرانی که مجوز مشاهده/مدیریت صندوق‌ها یا سرفصل‌های مالی را دارند
-  // باید بتوانند حساب‌های ثبت‌شده خود را در این فرم نیز ببینند.
+  // فهرست مجاز منابع واقعی تسویه: صندوق، بانک و پیش‌پرداخت همین تأمین‌کننده.
   const financialPermissionRows = actor.role === 'admin'
     ? []
     : database.prepare(`
@@ -442,67 +440,94 @@ function getInventoryEntryFormOptions(
             'finance.transactions.create'
           )
       `).all(actor.id);
-
-  const financialPermissions = new Set(
-    financialPermissionRows.map((row) => row.permission_key)
-  );
+  const financialPermissions = new Set(financialPermissionRows.map((row) => row.permission_key));
   const canCreateFinancialTransaction = actor.role === 'admin'
     || financialPermissions.has('finance.transactions.create');
-  const canViewAllPaymentAccounts = actor.role === 'admin'
+  const canViewPaymentSources = actor.role === 'admin'
+    || canCreateFinancialTransaction
     || financialPermissions.has('finance.accounts.view')
     || financialPermissions.has('finance.accounts.manage')
-    || canCreateFinancialTransaction;
-  const canViewMoneyLocations = actor.role === 'admin'
     || financialPermissions.has('finance.money.view')
     || financialPermissions.has('finance.money.manage');
 
-  // تمام حساب‌های داراییِ قابل ثبت نمایش داده می‌شوند.
-  // اگر دسترسی کاربر فقط به صندوق‌ها و بانک‌ها محدود است،
-  // حساب‌های متصل به محل‌های پولی فعال در فهرست قرار می‌گیرند.
-  const paymentAccounts = canViewAllPaymentAccounts || canViewMoneyLocations
-    ? database.prepare(`
-        SELECT
-          account.id,
-          account.code,
-          account.name,
-          COALESCE((
-            SELECT SUM(
-              CASE
-                WHEN line.side = 'debit' THEN line.base_amount_scaled
-                ELSE -line.base_amount_scaled
-              END
-            )
-            FROM journal_lines AS line
-            JOIN journal_entries AS entry
-              ON entry.id = line.journal_entry_id
-             AND entry.status = 'posted'
-            WHERE line.account_id = account.id
-          ), 0) AS balanceBaseScaled,
-          COALESCE((
-            SELECT GROUP_CONCAT(DISTINCT location.name)
-            FROM money_locations AS location
-            WHERE location.account_id = account.id
-              AND location.is_active = 1
-          ), '') AS moneyLocationNames
-        FROM chart_of_accounts AS account
-        WHERE account.account_type = 'asset'
-          AND account.is_postable = 1
-          AND account.is_active = 1
-          AND account.id <> (
-            SELECT account_id FROM account_mappings
-            WHERE mapping_key = 'inventory' LIMIT 1
+  const canCreateParty = actor.role === 'admin' || Boolean(database.prepare(`
+    SELECT 1 FROM user_permissions
+    WHERE user_id = ? AND permission_key = 'parties.create'
+    LIMIT 1
+  `).get(actor.id));
+
+  const paymentSources = [];
+  if (canViewPaymentSources) {
+    const moneyLocationRows = database.prepare(`
+      SELECT
+        location.id AS id,
+        location.name AS name,
+        location.location_type AS locationType,
+        location.currency_code AS currencyCode,
+        account.id AS accountId,
+        account.code AS accountCode,
+        account.name AS accountName,
+        COALESCE((
+          SELECT SUM(
+            CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END
           )
-          ${canViewAllPaymentAccounts ? '' : `
-            AND EXISTS (
-              SELECT 1
-              FROM money_locations AS location
-              WHERE location.account_id = account.id
-                AND location.is_active = 1
-            )
-          `}
-        ORDER BY account.code ASC
-      `).all()
-    : [];
+          FROM journal_lines AS line
+          JOIN journal_entries AS entry
+            ON entry.id = line.journal_entry_id AND entry.status = 'posted'
+          WHERE line.money_location_id = location.id
+            AND line.currency_code = location.currency_code
+        ), 0) AS balanceScaled
+      FROM money_locations AS location
+      JOIN chart_of_accounts AS account ON account.id = location.account_id
+      WHERE location.is_active = 1
+        AND location.location_type IN ('cash', 'bank')
+        AND account.account_type = 'asset'
+        AND account.is_postable = 1
+        AND account.is_active = 1
+      ORDER BY
+        CASE location.location_type WHEN 'cash' THEN 0 ELSE 1 END,
+        location.name COLLATE NOCASE ASC
+    `).all();
+
+    for (const row of moneyLocationRows) {
+      paymentSources.push({
+        id: row.id,
+        sourceType: 'money_location',
+        name: row.name,
+        locationType: row.locationType,
+        currencyCode: row.currencyCode,
+        accountId: row.accountId,
+        accountCode: row.accountCode,
+        accountName: row.accountName,
+        balanceScaled: Number(row.balanceScaled || 0),
+      });
+    }
+
+    const supplierAdvance = database.prepare(`
+      SELECT account.id AS accountId, account.code AS accountCode, account.name AS accountName
+      FROM account_mappings AS mapping
+      JOIN chart_of_accounts AS account ON account.id = mapping.account_id
+      WHERE mapping.mapping_key = 'supplier_advances'
+        AND account.account_type = 'asset'
+        AND account.is_postable = 1
+        AND account.is_active = 1
+      LIMIT 1
+    `).get();
+
+    if (supplierAdvance) {
+      paymentSources.push({
+        id: 'supplier-advance',
+        sourceType: 'supplier_advance',
+        name: 'پیش‌پرداخت تأمین‌کننده',
+        locationType: null,
+        currencyCode: null,
+        accountId: supplierAdvance.accountId,
+        accountCode: supplierAdvance.accountCode,
+        accountName: supplierAdvance.accountName,
+        balanceScaled: null,
+      });
+    }
+  }
 
   // تحویل اطلاعات آماده‌شده به رابط کاربری
   return {
@@ -517,8 +542,9 @@ function getInventoryEntryFormOptions(
 
     suppliers,
 
-    paymentAccounts,
-
+    paymentSources,
+    paymentAccounts: paymentSources,
+    canCreateParty,
     canCreateFinancialTransaction,
 
   };
