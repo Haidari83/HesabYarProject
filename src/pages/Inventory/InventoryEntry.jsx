@@ -11,6 +11,7 @@ import Button from '../../components/ui/Button';
 import FormField from '../../components/ui/FormField';
 import KeyboardSelect from '../../components/ui/KeyboardSelect';
 import InventoryExcelImportModal from './InventoryExcelImportModal';
+import PartyCreateModal from '../Parties/PartyCreateModal';
 
 import './inventory-entry.css';
 
@@ -321,9 +322,10 @@ function InventoryEntry() {
   const [sourcePartyName, setSourcePartyName] = useState('');
   const [sourcePartyId, setSourcePartyId] = useState('');
   const [hasOutstandingBalance, setHasOutstandingBalance] = useState(false);
-  const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentCurrencyCode, setPaymentCurrencyCode] = useState('');
-  const [paymentAccountId, setPaymentAccountId] = useState('');
+  const [paymentAllocations, setPaymentAllocations] = useState([
+    { id: 1, sourceId: '', sourceType: '', currencyCode: '', amount: '' },
+  ]);
+  const [isSupplierCreateOpen, setIsSupplierCreateOpen] = useState(false);
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
@@ -356,6 +358,7 @@ function InventoryEntry() {
   // شناسه مستقل برای ردیف‌های کالا و هزینه جانبی
   const nextItemId = useRef(1);
   const nextAdditionalCostId = useRef(1);
+  const nextPaymentAllocationId = useRef(2);
 
 
   // وضعیت ذخیره سند
@@ -523,12 +526,62 @@ function InventoryEntry() {
     () => formOptions?.suppliers || [],
     [formOptions]
   );
-  const paymentAccounts = useMemo(
-    () => formOptions?.paymentAccounts || [],
+  const paymentSources = useMemo(
+    () => formOptions?.paymentSources || formOptions?.paymentAccounts || [],
     [formOptions]
   );
-  const selectedPaymentCurrencyCode =
-    paymentCurrencyCode || formOptions?.baseCurrencyCode || currencies[0]?.code || '';
+
+  function updatePaymentAllocation(allocationId, changes) {
+    setPaymentAllocations((previous) => previous.map((allocation) => (
+      allocation.id === allocationId ? { ...allocation, ...changes } : allocation
+    )));
+  }
+
+  function handlePaymentSourceChange(allocationId, sourceId) {
+    const source = paymentSources.find((item) => item.id === sourceId);
+    updatePaymentAllocation(allocationId, {
+      sourceId,
+      sourceType: source?.sourceType || '',
+      currencyCode: source?.sourceType === 'money_location'
+        ? source.currencyCode
+        : (formOptions?.baseCurrencyCode || currencies[0]?.code || ''),
+      amount: '',
+    });
+  }
+
+  function addPaymentAllocation() {
+    if (paymentAllocations.length >= 20) return;
+    const id = nextPaymentAllocationId.current++;
+    setPaymentAllocations((previous) => [
+      ...previous,
+      { id, sourceId: '', sourceType: '', currencyCode: formOptions?.baseCurrencyCode || '', amount: '' },
+    ]);
+  }
+
+  function removePaymentAllocation(allocationId) {
+    setPaymentAllocations((previous) => previous.length <= 1
+      ? previous
+      : previous.filter((allocation) => allocation.id !== allocationId));
+  }
+
+  function handleSupplierCreated(party) {
+    if (!party?.id || !party?.name) {
+      showToast('error', 'اطلاعات تأمین‌کننده ایجادشده معتبر نیست.');
+      return;
+    }
+
+    setFormOptions((previous) => previous ? ({
+      ...previous,
+      suppliers: [...(previous.suppliers || []).filter((item) => item.id !== party.id), {
+        id: party.id,
+        name: party.name,
+      }].sort((a, b) => a.name.localeCompare(b.name, 'fa')),
+    }) : previous);
+    setSourcePartyId(party.id);
+    setSourcePartyName(party.name);
+    setIsSupplierCreateOpen(false);
+    showToast('success', `تأمین‌کننده «${party.name}» به سند خرید افزوده شد.`);
+  }
 
 
   // نمایش اعلان
@@ -1004,6 +1057,26 @@ function InventoryEntry() {
   });
 
   // بررسی تکمیل اطلاعات لازم برای ذخیره پیش‌نویس
+  const paymentAllocationsComplete = paymentAllocations.length > 0 && paymentAllocations.every((allocation, index) => {
+    const source = paymentSources.find((item) => item.id === allocation.sourceId);
+    if (!source || source.sourceType !== allocation.sourceType) return false;
+
+    const currencyCode = source.sourceType === 'money_location'
+      ? source.currencyCode
+      : allocation.currencyCode;
+    if (!currencyCode || !currencies.some((currency) => currency.code === currencyCode)) return false;
+    if (source.sourceType === 'supplier_advance' && !sourcePartyId) return false;
+
+    const isAutomaticRemainder = !hasOutstandingBalance
+      && index === paymentAllocations.length - 1
+      && source.sourceType === 'money_location';
+    return isAutomaticRemainder || (
+      allocation.amount.trim() !== ''
+      && Number.isFinite(Number(allocation.amount))
+      && Number(allocation.amount) >= 0
+    );
+  });
+
   const canSaveDraft = Boolean(
 
     formOptions &&
@@ -1024,23 +1097,7 @@ function InventoryEntry() {
 
     allItemsComplete &&
     allAdditionalCostsComplete &&
-    (
-      entryType !== 'purchase' ||
-      (
-        Boolean(paymentAccountId) &&
-        paymentAccounts.some((account) => account.id === paymentAccountId) &&
-        Boolean(selectedPaymentCurrencyCode) &&
-        currencies.some((currency) => currency.code === selectedPaymentCurrencyCode) &&
-        (
-          !hasOutstandingBalance ||
-          (
-            paymentAmount.trim() !== '' &&
-            Number.isFinite(Number(paymentAmount)) &&
-            Number(paymentAmount) >= 0
-          )
-        )
-      )
-    ) &&
+    (entryType !== 'purchase' || paymentAllocationsComplete)
 
     (
       entryType !== 'other' ||
@@ -1078,9 +1135,23 @@ function InventoryEntry() {
       sourcePartyName,
       sourcePartyId: entryType === 'purchase' ? sourcePartyId || null : null,
       hasOutstandingBalance: entryType === 'purchase' && hasOutstandingBalance,
-      paymentAmount: entryType === 'purchase' && hasOutstandingBalance ? paymentAmount : undefined,
-      paymentCurrencyCode: entryType === 'purchase' ? selectedPaymentCurrencyCode : null,
-      paymentAccountId: entryType === 'purchase' ? paymentAccountId || null : null,
+      paymentAllocations: entryType === 'purchase'
+        ? paymentAllocations.map((allocation, index) => {
+            const source = paymentSources.find((item) => item.id === allocation.sourceId);
+            const autoAmount = !hasOutstandingBalance
+              && index === paymentAllocations.length - 1
+              && source?.sourceType === 'money_location';
+            return {
+              sourceId: allocation.sourceId,
+              sourceType: allocation.sourceType,
+              currencyCode: source?.sourceType === 'money_location'
+                ? source.currencyCode
+                : allocation.currencyCode,
+              amount: autoAmount ? undefined : allocation.amount,
+              autoAmount,
+            };
+          })
+        : undefined,
       additionalCosts: entryType === 'purchase'
         ? additionalCosts.map(({ description, amount, currencyCode }) => ({
             description,
@@ -1315,9 +1386,8 @@ function InventoryEntry() {
     setSourcePartyName('');
     setSourcePartyId('');
     setHasOutstandingBalance(false);
-    setPaymentAmount('');
-    setPaymentCurrencyCode(formOptions?.baseCurrencyCode || '');
-    setPaymentAccountId('');
+    setPaymentAllocations([{ id: 1, sourceId: '', sourceType: '', currencyCode: formOptions?.baseCurrencyCode || '', amount: '' }]);
+    nextPaymentAllocationId.current = 2;
     setAdditionalCosts([]);
     nextAdditionalCostId.current = 1;
 
@@ -1713,19 +1783,31 @@ function InventoryEntry() {
                     label={entryType === 'purchase' ? 'تأمین‌کننده' : 'مشتری'}
                   >
                     {entryType === 'purchase' ? (
-                      <select
-                        value={sourcePartyId}
-                        onChange={(event) => {
-                          const selected = suppliers.find((party) => party.id === event.target.value);
-                          setSourcePartyId(event.target.value);
-                          setSourcePartyName(selected?.name || '');
-                        }}
-                      >
-                        <option value="">انتخاب تأمین‌کننده (در صورت مانده، عمومی ثبت می‌شود)</option>
-                        {suppliers.map((party) => (
-                          <option key={party.id} value={party.id}>{party.name}</option>
-                        ))}
-                      </select>
+                      <div className="entry-supplier-control">
+                        <select
+                          value={sourcePartyId}
+                          onChange={(event) => {
+                            const selected = suppliers.find((party) => party.id === event.target.value);
+                            setSourcePartyId(event.target.value);
+                            setSourcePartyName(selected?.name || '');
+                          }}
+                        >
+                          <option value="">انتخاب تأمین‌کننده (در صورت خالی‌بودن، عمومی ثبت می‌شود)</option>
+                          {suppliers.map((party) => (
+                            <option key={party.id} value={party.id}>{party.name}</option>
+                          ))}
+                        </select>
+                        {formOptions?.canCreateParty && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="small"
+                            onClick={() => setIsSupplierCreateOpen(true)}
+                          >
+                            + افزودن طرف حساب جدید
+                          </Button>
+                        )}
+                      </div>
                     ) : (
                       <input
                         type="text"
@@ -2286,52 +2368,19 @@ function InventoryEntry() {
               <div className="entry-section-header">
                 <div>
                   <h2>پرداخت خرید</h2>
-                  <p>ارز پرداخت مستقل از ارز فاکتور است و محل پرداخت از حساب‌های دارایی انتخاب می‌شود.</p>
+                  <p>پرداخت می‌تواند از چند صندوق یا بانک انجام شود؛ پیش‌پرداخت تأمین‌کننده نیز جداگانه قابل تخصیص است.</p>
                 </div>
               </div>
 
-              <div className="entry-payment-grid">
-                <FormField className="ui-field" label="ارز پرداخت">
-                  <select
-                    value={selectedPaymentCurrencyCode}
-                    onChange={(event) => setPaymentCurrencyCode(event.target.value)}
-                  >
-                    {currencies.map((currency) => (
-                      <option key={currency.code} value={currency.code}>
-                        {currency.code} - {currency.name}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-
-                <FormField className="ui-field" label="حساب دارایی محل پرداخت">
-                  <select
-                    value={paymentAccountId}
-                    onChange={(event) => setPaymentAccountId(event.target.value)}
-                  >
-                    <option value="">انتخاب حساب دارایی</option>
-                    {paymentAccounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.code} - {account.name}
-                        {account.moneyLocationNames ? ' | محل‌ها: ' + account.moneyLocationNames : ''}
-                        {' | مانده: '}
-                        {formatCurrency(
-                          Number(account.balanceBaseScaled || 0) / 1_000_000,
-                          currencies.find((currency) => currency.code === formOptions?.baseCurrencyCode)
-                        )}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-              </div>
-
-              {!formOptions?.canCreateFinancialTransaction ? (
+              {!formOptions?.canCreateFinancialTransaction && (
                 <p className="entry-payment-access-note" role="status">
-                  برای ذخیره و ثبت نهایی خرید، علاوه بر دسترسی مشاهده حساب‌ها، مجوز «ثبت تراکنش مالی» نیز لازم است.
+                  برای ذخیره و ثبت نهایی خرید، مجوز «ثبت تراکنش مالی» لازم است.
                 </p>
-              ) : paymentAccounts.length === 0 ? (
+              )}
+
+              {paymentSources.length === 0 ? (
                 <p className="entry-payment-access-note" role="status">
-                  حساب دارایی فعال و قابل ثبتی برای محل پرداخت پیدا نشد. وضعیت فعال‌بودن حساب‌های صندوق، بانک یا سایر دارایی‌ها را بررسی کن.
+                  منبع تسویه فعالی از نوع صندوق، بانک یا پیش‌پرداخت تأمین‌کننده پیدا نشد.
                 </p>
               ) : null}
 
@@ -2339,33 +2388,117 @@ function InventoryEntry() {
                 <input
                   type="checkbox"
                   checked={hasOutstandingBalance}
-                  onChange={(event) => {
-                    setHasOutstandingBalance(event.target.checked);
-                    setPaymentAmount('');
-                  }}
+                  onChange={(event) => setHasOutstandingBalance(event.target.checked)}
                 />
                 مانده دارد
               </label>
 
+              <div className="entry-payment-allocation-list">
+                {paymentAllocations.map((allocation, index) => {
+                  const source = paymentSources.find((item) => item.id === allocation.sourceId);
+                  const isAutomaticRemainder = !hasOutstandingBalance
+                    && index === paymentAllocations.length - 1
+                    && source?.sourceType === 'money_location';
+                  const allocationCurrency = source?.sourceType === 'money_location'
+                    ? source.currencyCode
+                    : allocation.currencyCode;
+                  const currency = currencies.find((item) => item.code === allocationCurrency);
+
+                  return (
+                    <div className="entry-payment-allocation-row" key={allocation.id}>
+                      <FormField className="ui-field" label={`منبع پرداخت ${index + 1}`}>
+                        <select
+                          value={allocation.sourceId}
+                          onChange={(event) => handlePaymentSourceChange(allocation.id, event.target.value)}
+                        >
+                          <option value="">انتخاب صندوق، بانک یا پیش‌پرداخت</option>
+                          {paymentSources.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.locationType === 'cash' ? 'صندوق' : item.locationType === 'bank' ? 'بانک' : 'پیش‌پرداخت'}
+                              {' — '}
+                              {item.name}
+                              {item.currencyCode ? ` (${item.currencyCode})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                        {source?.sourceType === 'money_location' && (
+                          <small className="entry-payment-source-balance">
+                            مانده این محل: {formatCurrency(Number(source.balanceScaled || 0) / 1_000_000, currency)}
+                          </small>
+                        )}
+                      </FormField>
+
+                      <FormField className="ui-field" label="ارز پرداخت">
+                        {source?.sourceType === 'money_location' ? (
+                          <input type="text" value={source.currencyCode || ''} readOnly />
+                        ) : (
+                          <select
+                            value={allocation.currencyCode}
+                            onChange={(event) => updatePaymentAllocation(allocation.id, { currencyCode: event.target.value, amount: '' })}
+                            disabled={source?.sourceType !== 'supplier_advance'}
+                          >
+                            <option value="">انتخاب ارز</option>
+                            {currencies.map((item) => (
+                              <option key={item.code} value={item.code}>{item.code} - {item.name}</option>
+                            ))}
+                          </select>
+                        )}
+                      </FormField>
+
+                      {isAutomaticRemainder ? (
+                        <div className="entry-payment-auto-amount">
+                          <strong>مبلغ خودکار</strong>
+                          <span>مانده تسویه پس از ردیف‌های قبلی، از این محل پرداخت می‌شود.</span>
+                        </div>
+                      ) : (
+                        <FormField className="ui-field" label={`مبلغ پرداخت (${allocationCurrency || 'ارز'})`}>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={allocation.amount}
+                            onChange={(event) => updatePaymentAllocation(allocation.id, { amount: event.target.value })}
+                            placeholder="مبلغ از این منبع"
+                          />
+                        </FormField>
+                      )}
+
+                      <div className="entry-payment-allocation-actions">
+                        {index > 0 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="small"
+                            onClick={() => removePaymentAllocation(allocation.id)}
+                          >
+                            حذف
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="entry-payment-add-row">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  onClick={addPaymentAllocation}
+                  disabled={paymentAllocations.length >= 20}
+                >
+                  + افزودن محل پرداخت
+                </Button>
+              </div>
+
               {hasOutstandingBalance ? (
-                <div className="entry-payment-amount">
-                  <FormField className="ui-field" label={'مبلغ پرداخت‌شده (' + selectedPaymentCurrencyCode + ')'}>
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={paymentAmount}
-                      onChange={(event) => setPaymentAmount(event.target.value)}
-                      placeholder="مبلغ پرداخت‌شده را وارد کن"
-                    />
-                  </FormField>
-                  <p className="entry-payment-balance">
-                    سیستم معادل پرداخت به ارز مبنا را محاسبه می‌کند و مانده بدهی را خودکار ثبت خواهد کرد.
-                  </p>
-                </div>
+                <p className="entry-payment-balance">
+                  مبلغ هر منبع را وارد کن؛ جمع پرداخت‌ها از بدهی پس از کسر پیش‌پرداخت‌های انتخاب‌شده بیشتر نمی‌تواند باشد و مانده باقی‌مانده خودکار ثبت می‌شود.
+                </p>
               ) : (
                 <p className="entry-payment-balance">
-                  مانده‌ای وجود ندارد؛ مبلغ پرداخت به‌صورت خودکار معادل کل بدهی خرید محاسبه می‌شود و نیازی به ورود مبلغ پرداخت‌شده نیست.
+                  در حالت بدون مانده، مبالغ ردیف‌های قبل را وارد کن؛ آخرین صندوق یا بانک به‌طور خودکار باقی‌مانده بدهی را تسویه می‌کند. پیش‌پرداخت تأمین‌کننده باید به‌صورت دستی و به ارز بدهی ثبت شود.
                 </p>
               )}
             </section>
@@ -2551,9 +2684,19 @@ function InventoryEntry() {
             sourcePartyName,
             sourcePartyId,
             hasOutstandingBalance,
-            paymentAmount: hasOutstandingBalance ? paymentAmount : undefined,
-            paymentCurrencyCode: selectedPaymentCurrencyCode,
-            paymentAccountId,
+            paymentAllocations: paymentAllocations.map((allocation, index) => {
+              const source = paymentSources.find((item) => item.id === allocation.sourceId);
+              const autoAmount = !hasOutstandingBalance
+                && index === paymentAllocations.length - 1
+                && source?.sourceType === 'money_location';
+              return {
+                sourceId: allocation.sourceId,
+                sourceType: allocation.sourceType,
+                currencyCode: source?.sourceType === 'money_location' ? source.currencyCode : allocation.currencyCode,
+                amount: autoAmount ? undefined : allocation.amount,
+                autoAmount,
+              };
+            }),
             additionalCosts: additionalCosts.map(({ description, amount, currencyCode }) => ({
               description,
               amount,
@@ -2581,6 +2724,14 @@ function InventoryEntry() {
 
       )}
       {/* اعلان شناور پایین چپ صفحه */}
+      {isSupplierCreateOpen && (
+        <PartyCreateModal
+          onClose={() => setIsSupplierCreateOpen(false)}
+          onCreated={handleSupplierCreated}
+          initialRoles={['supplier']}
+          fixedRoles={['supplier']}
+        />
+      )}
       <EntryToast toast={toast} />
 
     </div >
