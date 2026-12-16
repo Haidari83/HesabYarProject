@@ -60,7 +60,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(4)
+    expect(SCHEMA_VERSION).toBe(5)
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
@@ -75,6 +75,9 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     expect(database.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_document_charges'"
     ).get()?.name).toBe('inventory_document_charges')
+    expect(database.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_document_payments'"
+    ).get()?.name).toBe('inventory_document_payments')
     expect(usersTable?.name).toBe('users')
   })
 
