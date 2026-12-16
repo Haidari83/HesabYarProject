@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 
 /* =========================================
@@ -2611,6 +2611,48 @@ function getSystemActorId(database) {
   return row?.id || null;
 }
 
+/* =========================================
+   مهاجرت نسخه ۲ به نسخه ۳؛ پرداخت هنگام ورود خرید
+========================================= */
+function migrateVersion2To3(database) {
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    const columns = database.prepare('PRAGMA table_info(inventory_documents)').all();
+    const existing = new Set(columns.map((column) => column.name));
+
+    if (!existing.has('payment_amount_scaled')) {
+      database.exec(`
+        ALTER TABLE inventory_documents
+        ADD COLUMN payment_amount_scaled INTEGER NOT NULL DEFAULT 0
+          CHECK (payment_amount_scaled >= 0)
+      `);
+    }
+
+    if (!existing.has('payment_currency_code')) {
+      database.exec(`
+        ALTER TABLE inventory_documents
+        ADD COLUMN payment_currency_code TEXT
+          REFERENCES currencies(code) ON DELETE RESTRICT
+      `);
+    }
+
+    if (!existing.has('money_location_id')) {
+      database.exec(`
+        ALTER TABLE inventory_documents
+        ADD COLUMN money_location_id TEXT
+          REFERENCES money_locations(id) ON DELETE RESTRICT
+      `);
+    }
+
+    database.exec('PRAGMA user_version = 3');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
 
 /* =========================================
    اتصال به پایگاه داده یا ایجاد آن
@@ -2663,6 +2705,9 @@ function openDatabase(databasePath) {
       if (appliedVersion === 1) {
         migrateVersion1To2(database);
         appliedVersion = 2;
+      } else if (appliedVersion === 2) {
+        migrateVersion2To3(database);
+        appliedVersion = 3;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`

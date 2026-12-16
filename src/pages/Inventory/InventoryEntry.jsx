@@ -319,6 +319,10 @@ function InventoryEntry() {
   const datePickerCloseReasonRef = useRef(null);
 
   const [sourcePartyName, setSourcePartyName] = useState('');
+  const [sourcePartyId, setSourcePartyId] = useState('');
+  const [paymentAmount, setPaymentAmount] = useState('0');
+  const [paymentMode, setPaymentMode] = useState('paid');
+  const [moneyLocationId, setMoneyLocationId] = useState('');
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
@@ -507,9 +511,17 @@ function InventoryEntry() {
   );
 
 
-  // فهرست ارزهای فعال
+  // فهرست ارزها، تأمین‌کنندگان و محل‌های پرداخت فعال
   const currencies = useMemo(
     () => formOptions?.currencies || [],
+    [formOptions]
+  );
+  const suppliers = useMemo(
+    () => formOptions?.suppliers || [],
+    [formOptions]
+  );
+  const moneyLocations = useMemo(
+    () => formOptions?.moneyLocations || [],
     [formOptions]
   );
 
@@ -947,6 +959,13 @@ function InventoryEntry() {
 
   }, [allItemsComplete, items, currencies]);
 
+  // مقدار واقعی پرداخت بر اساس حالت ورود: مبلغ پرداخت یا مبلغ مانده
+  const effectivePaymentAmount = entryType === 'purchase' && paymentMode === 'remaining'
+    ? totalsByCurrency.length === 1
+      ? totalsByCurrency[0].total - (Number(paymentAmount) || 0)
+      : 0
+    : Number(paymentAmount) || 0;
+
 
   // بررسی تکمیل اطلاعات لازم برای ذخیره پیش‌نویس
   const canSaveDraft = Boolean(
@@ -968,6 +987,25 @@ function InventoryEntry() {
     documentDate &&
 
     allItemsComplete &&
+    (
+      entryType !== 'purchase' ||
+      (
+        Number.isFinite(effectivePaymentAmount) &&
+        effectivePaymentAmount >= 0 &&
+        (
+          effectivePaymentAmount === 0 ||
+          (
+            totalsByCurrency.length === 1 &&
+            effectivePaymentAmount <= totalsByCurrency[0].total &&
+            Boolean(moneyLocationId) &&
+            moneyLocations.some((location) =>
+              location.id === moneyLocationId &&
+              location.currencyCode === totalsByCurrency[0].currencyCode
+            )
+          )
+        )
+      )
+    ) &&
 
     (
       entryType !== 'other' ||
@@ -1003,6 +1041,11 @@ function InventoryEntry() {
       documentDate,
 
       sourcePartyName,
+      sourcePartyId: entryType === 'purchase' ? sourcePartyId || null : null,
+      paymentAmount: entryType === 'purchase'
+        ? String(Number(effectivePaymentAmount.toFixed(6)))
+        : '0',
+      moneyLocationId: entryType === 'purchase' ? moneyLocationId || null : null,
 
       sourceInvoiceNumber,
 
@@ -1226,8 +1269,12 @@ function InventoryEntry() {
 
     datePickerCloseReasonRef.current = null;
 
-    // پاک‌کردن اطلاعات منبع ورود
+    // پاک‌کردن اطلاعات منبع ورود و پرداخت
     setSourcePartyName('');
+    setSourcePartyId('');
+    setPaymentAmount('0');
+    setPaymentMode('paid');
+    setMoneyLocationId('');
 
     setSourceInvoiceNumber('');
 
@@ -1483,17 +1530,6 @@ function InventoryEntry() {
 
           <div className="entry-form-grid">
 
-            <FormField
-              className="ui-field"
-              label="شماره سند"
-            >
-              <input
-                type="text"
-                value="خودکار هنگام ذخیره"
-                disabled
-              />
-            </FormField>
-
             <div className="entry-field">
 
               <span>
@@ -1629,24 +1665,30 @@ function InventoryEntry() {
                 <>
                   <FormField
                     className="ui-field"
-                    label={
-                      entryType === 'purchase'
-                        ? 'تأمین‌کننده'
-                        : 'مشتری'
-                    }
+                    label={entryType === 'purchase' ? 'تأمین‌کننده' : 'مشتری'}
                   >
-                    <input
-                      type="text"
-                      value={sourcePartyName}
-                      onChange={(event) =>
-                        setSourcePartyName(event.target.value)
-                      }
-                      placeholder={
-                        entryType === 'purchase'
-                          ? 'نام تأمین‌کننده...'
-                          : 'نام مشتری...'
-                      }
-                    />
+                    {entryType === 'purchase' ? (
+                      <select
+                        value={sourcePartyId}
+                        onChange={(event) => {
+                          const selected = suppliers.find((party) => party.id === event.target.value);
+                          setSourcePartyId(event.target.value);
+                          setSourcePartyName(selected?.name || '');
+                        }}
+                      >
+                        <option value="">انتخاب تأمین‌کننده (در صورت مانده، عمومی ثبت می‌شود)</option>
+                        {suppliers.map((party) => (
+                          <option key={party.id} value={party.id}>{party.name}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={sourcePartyName}
+                        onChange={(event) => setSourcePartyName(event.target.value)}
+                        placeholder="نام مشتری..."
+                      />
+                    )}
                   </FormField>
 
 
@@ -1692,6 +1734,78 @@ function InventoryEntry() {
             )}
 
           </div>
+
+          {entryType === 'purchase' && (
+            <div className="entry-payment-panel">
+              <h3>پرداخت خرید</h3>
+              <div className="entry-form-grid">
+                <FormField className="ui-field" label="مبنای ورود مبلغ">
+                  <select
+                    value={paymentMode}
+                    disabled={totalsByCurrency.length !== 1}
+                    onChange={(event) => {
+                      const nextMode = event.target.value;
+                      setPaymentMode(nextMode);
+                      setPaymentAmount(
+                        nextMode === 'remaining' && totalsByCurrency.length === 1
+                          ? String(Number(totalsByCurrency[0].total.toFixed(6)))
+                          : '0'
+                      );
+                    }}
+                  >
+                    <option value="paid">مبلغ پرداخت‌شده</option>
+                    <option value="remaining">مبلغ مانده</option>
+                  </select>
+                </FormField>
+                <FormField
+                  className="ui-field"
+                  label={paymentMode === 'remaining' ? 'مبلغ مانده' : 'مبلغ پرداخت‌شده'}
+                >
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={paymentAmount}
+                    onChange={(event) => setPaymentAmount(event.target.value)}
+                    placeholder="۰"
+                  />
+                </FormField>
+                <FormField className="ui-field" label="پرداخت از محل">
+                  <select
+                    value={moneyLocationId}
+                    onChange={(event) => setMoneyLocationId(event.target.value)}
+                    disabled={effectivePaymentAmount <= 0 || totalsByCurrency.length !== 1}
+                  >
+                    <option value="">انتخاب صندوق یا بانک</option>
+                    {moneyLocations
+                      .filter((location) =>
+                        totalsByCurrency.length === 1 &&
+                        location.currencyCode === totalsByCurrency[0].currencyCode
+                      )
+                      .map((location) => (
+                        <option key={location.id} value={location.id}>
+                          {location.name} ({location.currencyCode})
+                        </option>
+                      ))}
+                  </select>
+                </FormField>
+              </div>
+              <p className="entry-payment-balance">
+                مبلغ کل: {totalsByCurrency.length === 1
+                  ? formatCurrency(totalsByCurrency[0].total, totalsByCurrency[0].currency)
+                  : '—'}
+                {' | '}
+                مانده پرداختنی: {totalsByCurrency.length === 1
+                  ? formatCurrency(Math.max(0, effectivePaymentAmount >= 0 ? totalsByCurrency[0].total - effectivePaymentAmount : totalsByCurrency[0].total), totalsByCurrency[0].currency)
+                  : 'برای پرداخت، ارز تمام ردیف‌ها باید یکسان باشد.'}
+              </p>
+              {effectivePaymentAmount > 0 && totalsByCurrency.length !== 1 && (
+                <p className="entry-summary-note">
+                  پرداخت یکجا زمانی فعال است که همه ردیف‌های خرید یک ارز داشته باشند.
+                </p>
+              )}
+            </div>
+          )}
 
         </section >
 
@@ -2056,7 +2170,15 @@ function InventoryEntry() {
 
 
                             {/* حذف ردیف */}
-                            <td data-label="عملیات">
+                            <td
+                              data-label="عملیات"
+                              onKeyDown={(event) => {
+                                if (event.key === 'Tab' && !event.shiftKey && index === items.length - 1 && event.target.tagName === 'BUTTON') {
+                                  event.preventDefault();
+                                  addItemRow();
+                                }
+                              }}
+                            >
 
                               <Button
                                 type="button"
@@ -2289,6 +2411,9 @@ function InventoryEntry() {
             documentDate,
 
             sourcePartyName,
+            sourcePartyId,
+            paymentAmount: String(Number(effectivePaymentAmount.toFixed(6))),
+            moneyLocationId,
 
             sourceInvoiceNumber,
 
