@@ -19,7 +19,209 @@ import { formatNumber } from '../../utils/numberFormat';
 import './product-list.css';
 
 // نمایش قیمت‌های ثبت‌شده برای یک نوع قیمت و واحد
+const PRODUCT_PRICE_SCALE = 1_000_000n;
+
+// تبدیل قیمت واحد پایه به قیمت واحد انتخاب‌شده بر اساس نسبت تبدیل
+function getProductUnitConversion(unit, baseUnit) {
+  if (!unit || !baseUnit) return null;
+
+  if (unit.isBaseUnit) {
+    return { numerator: 1n, denominator: 1n };
+  }
+
+  if (unit.unitKind === 'package') {
+    const numerator = Number(unit.conversionNum);
+    const denominator = Number(unit.conversionDen);
+
+    if (
+      !Number.isSafeInteger(numerator) ||
+      numerator <= 0 ||
+      !Number.isSafeInteger(denominator) ||
+      denominator <= 0
+    ) {
+      return null;
+    }
+
+    return {
+      numerator: BigInt(numerator),
+      denominator: BigInt(denominator),
+    };
+  }
+
+  if (unit.unitKind === 'standard') {
+    const factors = [
+      unit.referenceFactorNum,
+      unit.referenceFactorDen,
+      baseUnit.referenceFactorNum,
+      baseUnit.referenceFactorDen,
+    ];
+
+    if (!factors.every((value) =>
+      Number.isSafeInteger(Number(value)) && Number(value) > 0
+    )) {
+      return null;
+    }
+
+    return {
+      numerator:
+        BigInt(unit.referenceFactorNum) *
+        BigInt(baseUnit.referenceFactorDen),
+      denominator:
+        BigInt(unit.referenceFactorDen) *
+        BigInt(baseUnit.referenceFactorNum),
+    };
+  }
+
+  return null;
+}
+
+// نمایش دقیق قیمت محاسبه‌شده تا شش رقم اعشار
+function formatScaledProductPrice(value) {
+  const scaled = BigInt(value);
+  const whole = scaled / PRODUCT_PRICE_SCALE;
+  const fraction = String(
+    scaled % PRODUCT_PRICE_SCALE
+  ).padStart(6, '0').replace(/0+$/, '');
+
+  return fraction ? whole + '.' + fraction : String(whole);
+}
+
+// قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از واحد پایه محاسبه می‌شود.
+function getProductUnitPrices(product, unit, priceType) {
+  if (!unit?.unitId) return [];
+
+  const pricesByCurrency = new Map(
+    product.prices
+      .filter((price) =>
+        price.unitId === unit.unitId &&
+        price.priceType === priceType
+      )
+      .map((price) => [price.currencyCode, price])
+  );
+
+  if (priceType !== 'sale' || unit.isBaseUnit) {
+    return Array.from(pricesByCurrency.values())
+      .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
+  }
+
+  const baseUnit = product.units.find(
+    (item) => item.isBaseUnit
+  );
+  const conversion = getProductUnitConversion(unit, baseUnit);
+
+  if (!conversion) {
+    return Array.from(pricesByCurrency.values())
+      .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
+  }
+
+  const basePrices = product.prices.filter(
+    (price) =>
+      price.unitId === product.baseUnitId &&
+      price.priceType === priceType
+  );
+
+  for (const basePrice of basePrices) {
+    // قیمت مستقل این واحد و ارز، محاسبه خودکار را کنار می‌زند.
+    if (pricesByCurrency.has(basePrice.currencyCode)) continue;
+
+    const numerator =
+      BigInt(basePrice.unitPriceScaled) * conversion.numerator;
+    const scaled = (
+      numerator + conversion.denominator / 2n
+    ) / conversion.denominator;
+
+    if (scaled > BigInt(Number.MAX_SAFE_INTEGER)) continue;
+
+    pricesByCurrency.set(basePrice.currencyCode, {
+      ...basePrice,
+      unitId: unit.unitId,
+      unitPriceScaled: Number(scaled),
+      unitPrice: formatScaledProductPrice(scaled),
+      isDerived: true,
+    });
+  }
+
+  return Array.from(pricesByCurrency.values())
+    .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
+}
+
+// نمایش قیمت‌های ثبت‌شده یا محاسبه‌شده برای یک واحد
 function ProductPriceSummary({
+  product,
+  unit,
+  priceType,
+  currencies,
+}) {
+  const prices = getProductUnitPrices(
+    product,
+    unit,
+    priceType
+  );
+
+  if (prices.length === 0) {
+    return <span className="product-price-empty">ثبت نشده</span>;
+  }
+
+  return (
+    <div className="product-price-list">
+      {prices.map((price) => {
+        const currency = currencies.find(
+          (item) => item.code === price.currencyCode
+        );
+
+        return (
+          <div
+            className="product-price-item"
+            key={price.currencyCode + '-' + price.priceType}
+          >
+            <span className="product-price-currency">
+              {price.currencyCode}
+            </span>
+
+            <strong>
+              {formatNumber(price.unitPrice, {
+                maximumFractionDigits: price.isDerived
+                  ? 6
+                  : Math.max(2, currency?.minorUnitDigits ?? 2),
+              })}
+            </strong>
+
+            {currency?.symbol && (
+              <small>{currency.symbol}</small>
+            )}
+
+            {price.isDerived && (
+              <small className="product-price-source">
+                محاسبه‌شده
+              </small>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// نمایش قیمت فروش هر یک از واحدهای فرعی محصول
+function ProductUnitSalePrices({ product, unit, currencies }) {
+  return (
+    <div className="product-sale-unit-price">
+      <div className="product-sale-unit-heading">
+        <strong>{unit.unitName}</strong>
+        {unit.unitSymbol && <small>{unit.unitSymbol}</small>}
+      </div>
+
+      <ProductPriceSummary
+        product={product}
+        unit={unit}
+        priceType="sale"
+        currencies={currencies}
+      />
+    </div>
+  );
+}
+
+function ProductList({ currentUser }) {
   product,
   priceType,
   currencies,
@@ -664,6 +866,7 @@ function ProductList({ currentUser }) {
                   <th>واحدهای دیگر</th>
                   <th>قیمت خرید پایه</th>
                   <th>قیمت فروش پایه</th>
+                  <th>قیمت فروش واحدهای دیگر</th>
                   <th>وضعیت</th>
                   <th>عملیات</th>
                 </tr>
@@ -671,6 +874,10 @@ function ProductList({ currentUser }) {
 
               <tbody>
                 {filteredProducts.map((product) => {
+                  const baseUnit = product.units.find(
+                    (unit) => unit.isBaseUnit
+                  );
+
                   const additionalUnits = product.units.filter(
                     (unit) => !unit.isBaseUnit
                   );
@@ -726,6 +933,7 @@ function ProductList({ currentUser }) {
                       <td className="product-price-cell">
                         <ProductPriceSummary
                           product={product}
+                          unit={baseUnit}
                           priceType="purchase"
                           currencies={currencies}
                         />
@@ -734,9 +942,27 @@ function ProductList({ currentUser }) {
                       <td className="product-price-cell">
                         <ProductPriceSummary
                           product={product}
+                          unit={baseUnit}
                           priceType="sale"
                           currencies={currencies}
                         />
+                      </td>
+
+                      <td className="product-price-cell product-other-unit-price-cell">
+                        {additionalUnits.length > 0 ? (
+                          <div className="product-sale-unit-list">
+                            {additionalUnits.map((unit) => (
+                              <ProductUnitSalePrices
+                                key={unit.productUnitId}
+                                product={product}
+                                unit={unit}
+                                currencies={currencies}
+                              />
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="product-price-empty">ندارد</span>
+                        )}
                       </td>
 
                       <td>
@@ -793,7 +1019,7 @@ function ProductList({ currentUser }) {
 
                 {filteredProducts.length === 0 && (
                   <tr>
-                    <td colSpan="9">
+                    <td colSpan="10">
                       <EmptyState
                         variant="table"
                         icon="⌕"

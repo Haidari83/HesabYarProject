@@ -299,6 +299,149 @@ describe('سرویس فروش حساب‌یار', () => {
 
 
   it(
+    'قیمت فروش واحدهای فرعی را از واحد پایه محاسبه می‌کند و قیمت مستقل را مقدم می‌داند',
+    () => {
+      const setup = createInitialAdmin(
+        database,
+        adminInput
+      );
+      const admin = setup.user;
+
+      const category = createCategory(
+        database,
+        admin,
+        {
+          name: 'کالاهای آزمون قیمت واحد',
+          description: 'آزمون محاسبه قیمت فروش واحدها',
+        }
+      );
+
+      const getUnit = (code) => database.prepare(
+        'SELECT id FROM units WHERE code = ? AND is_active = 1 LIMIT 1'
+      ).get(code);
+
+      const kilogram = getUnit('KG');
+      const gram = getUnit('GRAM');
+      const pack = getUnit('PACK');
+      const box = getUnit('BOX');
+
+      expect(kilogram).toBeDefined();
+      expect(gram).toBeDefined();
+      expect(pack).toBeDefined();
+      expect(box).toBeDefined();
+
+      const product = createProduct(
+        database,
+        admin,
+        {
+          name: 'محصول آزمون قیمت واحد',
+          categoryId: category.id,
+          baseUnitId: kilogram.id,
+          unitOptions: [
+            { unitId: gram.id },
+            {
+              unitId: pack.id,
+              conversionNum: 12,
+              conversionDen: 1,
+            },
+            {
+              unitId: box.id,
+              conversionNum: 10,
+              conversionDen: 1,
+            },
+          ],
+          prices: [
+            {
+              unitId: kilogram.id,
+              currencyCode: 'AFN',
+              priceType: 'sale',
+              unitPrice: '65',
+            },
+            {
+              unitId: kilogram.id,
+              currencyCode: 'USD',
+              priceType: 'sale',
+              unitPrice: '0.8',
+            },
+            {
+              unitId: box.id,
+              currencyCode: 'AFN',
+              priceType: 'sale',
+              unitPrice: '700',
+            },
+          ],
+        }
+      );
+
+      const result = getSalesFormOptions(
+        database,
+        admin
+      );
+      const salesProduct = result.products.find(
+        (item) => item.id === product.id
+      );
+
+      const salesUnit = (unitId) =>
+        salesProduct.productUnits.find(
+          (item) => item.unitId === unitId
+        );
+
+      const gramPrices = salesUnit(gram.id).salePrices;
+      const packPrices = salesUnit(pack.id).salePrices;
+      const boxPrices = salesUnit(box.id).salePrices;
+
+      expect(gramPrices).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            currencyCode: 'AFN',
+            unitPriceScaled: 65_000,
+            isDerived: true,
+          }),
+          expect.objectContaining({
+            currencyCode: 'USD',
+            unitPriceScaled: 800,
+            isDerived: true,
+          }),
+        ])
+      );
+
+      expect(packPrices).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            currencyCode: 'AFN',
+            unitPriceScaled: 780_000_000,
+            isDerived: true,
+          }),
+          expect.objectContaining({
+            currencyCode: 'USD',
+            unitPriceScaled: 9_600_000,
+            isDerived: true,
+          }),
+        ])
+      );
+
+      // قیمت مستقل کارتن از محاسبه تناسبی واحد پایه اولویت دارد.
+      expect(boxPrices).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            currencyCode: 'AFN',
+            unitPriceScaled: 700_000_000,
+          }),
+          expect.objectContaining({
+            currencyCode: 'USD',
+            unitPriceScaled: 8_000_000,
+            isDerived: true,
+          }),
+        ])
+      );
+
+      expect(
+        boxPrices.find((price) => price.currencyCode === 'AFN').isDerived
+      ).not.toBe(true);
+    }
+  );
+
+  it(
     'دریافت اطلاعات فرم فروش را برای کاربر فاقد مجوز رد می‌کند',
     () => {
 

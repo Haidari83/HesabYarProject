@@ -1006,3 +1006,46 @@
     flex: 1;
   }
 }
+
+/* نمایش قیمت فروش واحدهای فرعی */
+.product-sale-unit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 150px;
+}
+
+.product-sale-unit-price {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--product-border);
+}
+
+.product-sale-unit-price:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.product-sale-unit-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--product-text);
+  font-size: 10px;
+}
+
+.product-sale-unit-heading strong {
+  font-weight: 700;
+}
+
+.product-sale-unit-heading small,
+.product-price-source {
+  color: var(--product-muted);
+  font-size: 9px;
+}
+
+.product-other-unit-price-cell {
+  min-width: 165px;
+}
