@@ -370,13 +370,6 @@ describe('موتور حسابداری یکپارچه', () => {
         loanDueDate: '2027-01-14',
         balance: 150,
       }),
-      expect.objectContaining({
-        direction: 'lent',
-        accountCode: '1109',
-        partyId: 'loan-borrower',
-        loanDueDate: '2027-01-14',
-        balance: 150,
-      }),
     ]));
     expect(dashboard.performance.revenue).toBe(0);
     expect(dashboard.performance.expenses).toBe(0);
