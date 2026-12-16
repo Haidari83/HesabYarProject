@@ -765,6 +765,249 @@ function getInventoryExchangeRate(
 }
 
 
+
+// محاسبه زنده مجموع پرداخت و بدهی خرید بر مبنای ارز پایه حساب‌داری
+function getInventoryEntryPaymentSummary(database, actor, input) {
+  assertPermission(database, actor, 'inventory.entry.create');
+  assertPermission(database, actor, 'finance.transactions.create');
+
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('اطلاعات خلاصه پرداخت سند معتبر نیست.');
+  }
+
+  const documentDate = validateInventoryDate(input.documentDate);
+  const baseCurrencyCode = String(database.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key = 'base_currency_code'"
+  ).get()?.setting_value || '').trim().toUpperCase();
+  if (!baseCurrencyCode) throw new Error('ارز مبنای حساب‌یار در تنظیمات مشخص نشده است.');
+
+  const findCurrency = database.prepare(
+    'SELECT code FROM currencies WHERE code = ? AND is_active = 1 LIMIT 1'
+  );
+  const roundRatio = (numerator, denominator) => {
+    if (denominator <= 0n) throw new Error('مخرج محاسبه مبلغ معتبر نیست.');
+    return (numerator + denominator / 2n) / denominator;
+  };
+  const toBase = (amountScaled, currencyCode) => {
+    const rate = getInventoryExchangeRate(database, currencyCode, baseCurrencyCode, documentDate);
+    if (
+      !Number.isSafeInteger(rate.rateNum) || !Number.isSafeInteger(rate.rateDen)
+      || rate.rateNum <= 0 || rate.rateDen <= 0
+    ) {
+      throw new Error(`نرخ تبدیل ${currencyCode} به ${baseCurrencyCode} معتبر نیست.`);
+    }
+    return roundRatio(amountScaled * BigInt(rate.rateNum), BigInt(rate.rateDen));
+  };
+
+  if (!Array.isArray(input.items) || input.items.length === 0 || input.items.length > 500) {
+    throw new Error('برای محاسبه خلاصه، ردیف‌های کالای سند کامل نیستند.');
+  }
+
+  const goodsTotalsByCurrency = new Map();
+  for (let index = 0; index < input.items.length; index += 1) {
+    const item = input.items[index];
+    const currencyCode = String(item?.currencyCode || '').trim().toUpperCase();
+    if (!findCurrency.get(currencyCode)) {
+      throw new Error(`ارز ردیف کالای ${index + 1} فعال یا معتبر نیست.`);
+    }
+
+    const quantityScaled = parseInventoryDecimal(item.quantity, `مقدار ردیف ${index + 1}`, 6);
+    const unitPriceScaled = parseInventoryDecimal(item.unitPrice, `قیمت ردیف ${index + 1}`, 6, true);
+    const nativeAmount = roundRatio(quantityScaled * unitPriceScaled, 1_000_000n);
+    const baseAmount = toBase(nativeAmount, currencyCode);
+    const current = goodsTotalsByCurrency.get(currencyCode) || {
+      nativeAmount: 0n,
+      baseAmount: 0n,
+    };
+    current.nativeAmount += nativeAmount;
+    current.baseAmount += baseAmount;
+    goodsTotalsByCurrency.set(currencyCode, current);
+  }
+
+  let totalPayableBase = [...goodsTotalsByCurrency.values()]
+    .reduce((sum, totals) => sum + totals.baseAmount, 0n);
+
+  const additionalCosts = Array.isArray(input.additionalCosts) ? input.additionalCosts : [];
+  if (additionalCosts.length > 100) throw new Error('تعداد هزینه‌های جانبی بیش از حد مجاز است.');
+  for (let index = 0; index < additionalCosts.length; index += 1) {
+    const cost = additionalCosts[index];
+    const description = String(cost?.description || '').trim();
+    const hasAmount = cost?.amount !== undefined && cost?.amount !== null && String(cost.amount).trim() !== '';
+    if (!description && !hasAmount) continue;
+    if (!description || !hasAmount) {
+      throw new Error(`شرح و مبلغ هزینه جانبی ردیف ${index + 1} باید کامل شود.`);
+    }
+
+    const currencyCode = String(cost.currencyCode || '').trim().toUpperCase();
+    if (!findCurrency.get(currencyCode)) {
+      throw new Error(`ارز هزینه جانبی ردیف ${index + 1} فعال یا معتبر نیست.`);
+    }
+    const amountScaled = parseInventoryDecimal(cost.amount, `مبلغ هزینه جانبی ردیف ${index + 1}`, 6);
+    totalPayableBase += toBase(amountScaled, currencyCode);
+  }
+
+  const remainingGoods = new Map(
+    [...goodsTotalsByCurrency.entries()].map(([code, totals]) => [code, {
+      nativeAmount: totals.nativeAmount,
+      baseAmount: totals.baseAmount,
+    }])
+  );
+  const advanceBalances = new Map();
+  const allocations = Array.isArray(input.paymentAllocations) ? input.paymentAllocations : [];
+  if (allocations.length > 20) throw new Error('تعداد ردیف‌های پرداخت بیش از حد مجاز است.');
+
+  let remainingBase = totalPayableBase;
+  let totalPaidBase = 0n;
+  const hasOutstandingBalance = input.hasOutstandingBalance === true;
+  const sourcePartyId = input.sourcePartyId || null;
+
+  // پیش‌پرداخت فقط برای تأمین‌کننده انتخاب‌شده و در همان ارز بدهی محاسبه می‌شود.
+  const advanceAccount = database.prepare(`
+    SELECT account.id, account.account_type AS accountType,
+      account.is_postable AS isPostable, account.is_active AS isActive
+    FROM account_mappings AS mapping
+    JOIN chart_of_accounts AS account ON account.id = mapping.account_id
+    WHERE mapping.mapping_key = 'supplier_advances'
+    LIMIT 1
+  `).get();
+
+  for (let index = 0; index < allocations.length; index += 1) {
+    const allocation = allocations[index];
+    if (allocation?.sourceType !== 'supplier_advance') continue;
+    if (!sourcePartyId || allocation.sourceId !== 'supplier-advance' || !advanceAccount) {
+      throw new Error('برای محاسبه پیش‌پرداخت، تأمین‌کننده و حساب پیش‌پرداخت معتبر لازم است.');
+    }
+    if (
+      advanceAccount.accountType !== 'asset'
+      || Number(advanceAccount.isPostable) !== 1
+      || Number(advanceAccount.isActive) !== 1
+    ) {
+      throw new Error('حساب پیش‌پرداخت تأمین‌کننده فعال یا قابل ثبت نیست.');
+    }
+    if (allocation.autoAmount === true) {
+      throw new Error('مبلغ پیش‌پرداخت تأمین‌کننده باید دستی وارد شود.');
+    }
+    if (allocation.amount === undefined || allocation.amount === null || String(allocation.amount).trim() === '') {
+      continue;
+    }
+
+    const currencyCode = String(allocation.currencyCode || '').trim().toUpperCase();
+    if (!findCurrency.get(currencyCode)) throw new Error('ارز پیش‌پرداخت فعال یا معتبر نیست.');
+    const payable = remainingGoods.get(currencyCode);
+    if (!payable || payable.nativeAmount <= 0n || payable.baseAmount <= 0n) {
+      throw new Error(`در ارز ${currencyCode} بدهی کالایی برای تخصیص پیش‌پرداخت وجود ندارد.`);
+    }
+
+    if (!advanceBalances.has(currencyCode)) {
+      const balance = database.prepare(`
+        SELECT
+          COALESCE(SUM(CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END), 0) AS nativeScaled
+        FROM journal_lines AS line
+        JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+        WHERE line.account_id = ?
+          AND line.party_id = ?
+          AND line.currency_code = ?
+          AND entry.status = 'posted'
+          AND date(entry.entry_date) <= date(?)
+      `).get(advanceAccount.id, sourcePartyId, currencyCode, documentDate);
+      advanceBalances.set(currencyCode, BigInt(balance?.nativeScaled || 0));
+    }
+
+    const amountScaled = parseInventoryDecimal(allocation.amount, 'مبلغ پیش‌پرداخت تخصیصی', 6, true);
+    if (amountScaled === 0n) continue;
+    if (amountScaled > advanceBalances.get(currencyCode)) {
+      throw new Error(`مانده پیش‌پرداخت تأمین‌کننده در ارز ${currencyCode} کافی نیست.`);
+    }
+    if (amountScaled > payable.nativeAmount) {
+      throw new Error(`مبلغ پیش‌پرداخت در ارز ${currencyCode} از بدهی همان ارز بیشتر است.`);
+    }
+
+    const payableBase = amountScaled === payable.nativeAmount
+      ? payable.baseAmount
+      : roundRatio(payable.baseAmount * amountScaled, payable.nativeAmount);
+    payable.nativeAmount -= amountScaled;
+    payable.baseAmount -= payableBase;
+    advanceBalances.set(currencyCode, advanceBalances.get(currencyCode) - amountScaled);
+    remainingBase -= payableBase;
+    totalPaidBase += payableBase;
+  }
+
+  // پرداخت صندوق و بانک؛ ارز هر منبع از تنظیمات همان محل پولی گرفته می‌شود.
+  for (let index = 0; index < allocations.length; index += 1) {
+    const allocation = allocations[index];
+    if (allocation?.sourceType === 'supplier_advance') continue;
+    if (!allocation?.sourceId || !allocation?.sourceType) continue;
+    if (allocation.sourceType !== 'money_location') {
+      throw new Error('نوع منبع پرداخت برای خلاصه سند معتبر نیست.');
+    }
+
+    const source = database.prepare(`
+      SELECT location.id, location.name, location.location_type AS locationType,
+        location.currency_code AS currencyCode,
+        account.account_type AS accountType,
+        account.is_postable AS isPostable,
+        account.is_active AS isActive
+      FROM money_locations AS location
+      JOIN chart_of_accounts AS account ON account.id = location.account_id
+      WHERE location.id = ?
+        AND location.is_active = 1
+        AND location.location_type IN ('cash', 'bank')
+      LIMIT 1
+    `).get(String(allocation.sourceId));
+    if (
+      !source || source.accountType !== 'asset'
+      || Number(source.isPostable) !== 1 || Number(source.isActive) !== 1
+    ) {
+      throw new Error('منبع پرداخت باید صندوق یا بانک فعال و قابل ثبت باشد.');
+    }
+
+    const currencyCode = String(allocation.currencyCode || source.currencyCode || '').trim().toUpperCase();
+    if (!findCurrency.get(currencyCode) || currencyCode !== source.currencyCode) {
+      throw new Error(`ارز منبع پرداخت «${source.name}» معتبر نیست.`);
+    }
+    const isAutoAmount = allocation.autoAmount === true;
+    if (isAutoAmount && (hasOutstandingBalance || index !== allocations.length - 1)) {
+      throw new Error('تسویه خودکار فقط برای آخرین ردیف و در حالت بدون مانده مجاز است.');
+    }
+
+    let baseAmount;
+    if (isAutoAmount) {
+      baseAmount = remainingBase > 0n ? remainingBase : 0n;
+    } else {
+      if (allocation.amount === undefined || allocation.amount === null || String(allocation.amount).trim() === '') {
+        continue;
+      }
+      const amountScaled = parseInventoryDecimal(allocation.amount, 'مبلغ پرداخت', 6, true);
+      baseAmount = toBase(amountScaled, currencyCode);
+    }
+
+    remainingBase -= baseAmount;
+    totalPaidBase += baseAmount;
+  }
+
+  const overpaidBase = remainingBase < 0n ? -remainingBase : 0n;
+  const outstandingBase = remainingBase > 0n ? remainingBase : 0n;
+  for (const [label, amount] of [
+    ['مبلغ کل', totalPayableBase],
+    ['مجموع پرداخت', totalPaidBase],
+    ['بدهی', outstandingBase],
+    ['اضافه پرداخت', overpaidBase],
+  ]) {
+    if (amount > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error(`${label} از محدوده مجاز محاسبه بیشتر است.`);
+    }
+  }
+
+  return {
+    baseCurrencyCode,
+    totalPayableBaseScaled: Number(totalPayableBase),
+    totalPaidBaseScaled: Number(totalPaidBase),
+    outstandingBaseScaled: Number(outstandingBase),
+    overpaidBaseScaled: Number(overpaidBase),
+  };
+}
+
+
 // تولید شماره یکتای سند ورود کالا
 function getNextInventoryDocumentNumber(
   database,
@@ -3366,6 +3609,7 @@ function getInventoryDocuments(
 // توابع قابل استفاده در سایر بخش‌های Electron
 module.exports = {
   getInventoryEntryFormOptions,
+  getInventoryEntryPaymentSummary,
   createInventoryEntryDraft,
   postInventoryDocument,
   getInventoryDocuments,
