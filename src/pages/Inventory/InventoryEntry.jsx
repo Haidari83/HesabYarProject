@@ -2313,6 +2313,7 @@ function InventoryEntry() {
                     {paymentAccounts.map((account) => (
                       <option key={account.id} value={account.id}>
                         {account.code} - {account.name}
+                        {account.moneyLocationNames ? ' | محل‌ها: ' + account.moneyLocationNames : ''}
                         {' | مانده: '}
                         {formatCurrency(
                           Number(account.balanceBaseScaled || 0) / 1_000_000,
@@ -2323,6 +2324,16 @@ function InventoryEntry() {
                   </select>
                 </FormField>
               </div>
+
+              {!formOptions?.canCreateFinancialTransaction ? (
+                <p className="entry-payment-access-note" role="status">
+                  برای ذخیره و ثبت نهایی خرید، علاوه بر دسترسی مشاهده حساب‌ها، مجوز «ثبت تراکنش مالی» نیز لازم است.
+                </p>
+              ) : paymentAccounts.length === 0 ? (
+                <p className="entry-payment-access-note" role="status">
+                  حساب دارایی فعال و قابل ثبتی برای محل پرداخت پیدا نشد. وضعیت فعال‌بودن حساب‌های صندوق، بانک یا سایر دارایی‌ها را بررسی کن.
+                </p>
+              ) : null}
 
               <label className="entry-balance-toggle">
                 <input
