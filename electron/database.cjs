@@ -2809,7 +2809,9 @@ function migrateVersion7To8(database) {
         SELECT account_id FROM money_locations
         WHERE money_locations.id = inventory_documents.money_location_id
       )
-      WHERE payment_account_id IS NULL AND money_location_id IS NOT NULL
+      WHERE payment_account_id IS NULL
+        AND money_location_id IS NOT NULL
+        AND status = 'draft'
     `);
 
     database.exec(`
@@ -2827,6 +2829,7 @@ function migrateVersion7To8(database) {
         ), 1)
       WHERE payment_amount_scaled > 0
         AND payment_exchange_rate_num IS NULL
+        AND status = 'draft'
     `);
 
     database.exec(`
@@ -2838,13 +2841,16 @@ function migrateVersion7To8(database) {
           + payment_exchange_rate_den / 2
         ) / payment_exchange_rate_den AS INTEGER)
       END
-      WHERE payment_base_amount_scaled = 0 AND payment_amount_scaled > 0
+      WHERE payment_base_amount_scaled = 0
+        AND payment_amount_scaled > 0
+        AND status = 'draft'
     `);
 
     database.exec(`
       UPDATE inventory_documents
       SET has_outstanding_balance = 1
       WHERE document_type = 'purchase'
+        AND status = 'draft'
     `);
 
     database.exec(`
