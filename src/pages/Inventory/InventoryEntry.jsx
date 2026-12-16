@@ -1059,57 +1059,62 @@ function InventoryEntry() {
 
   // محاسبه زنده مجموع پرداخت و بدهی خرید بر مبنای ارز پایه
   useEffect(() => {
-    if (entryType !== 'purchase' || !allItemsComplete || !allAdditionalCostsComplete) {
-      setPaymentSummary(null);
-      return undefined;
-    }
-
-    const getSummary = window.hesabyar?.inventory?.getEntryPaymentSummary;
-    if (typeof getSummary !== 'function') {
-      setPaymentSummary(null);
-      return undefined;
-    }
-
     let isCurrent = true;
-    const summaryInput = {
-      documentDate,
-      sourcePartyId: sourcePartyId || null,
-      hasOutstandingBalance,
-      items: items.map(({ quantity, unitPrice, currencyCode }) => ({
-        quantity,
-        unitPrice,
-        currencyCode,
-      })),
-      additionalCosts: additionalCosts.map(({ description, amount, currencyCode }) => ({
-        description,
-        amount,
-        currencyCode,
-      })),
-      paymentAllocations: paymentAllocations.map((allocation, index) => {
-        const source = paymentSources.find((item) => item.id === allocation.sourceId);
-        const autoAmount = !hasOutstandingBalance
-          && index === paymentAllocations.length - 1
-          && source?.sourceType === 'money_location';
-        return {
-          sourceId: allocation.sourceId,
-          sourceType: allocation.sourceType,
-          currencyCode: source?.sourceType === 'money_location'
-            ? source.currencyCode
-            : allocation.currencyCode,
-          amount: autoAmount ? undefined : allocation.amount,
-          autoAmount,
-        };
-      }),
-    };
 
-    Promise.resolve()
-      .then(() => getSummary(summaryInput))
-      .then((result) => {
+    async function loadPaymentSummary() {
+      if (entryType !== 'purchase' || !allItemsComplete || !allAdditionalCostsComplete) {
+        setPaymentSummary(null);
+        return;
+      }
+
+      const getSummary = window.hesabyar?.inventory?.getEntryPaymentSummary;
+      if (typeof getSummary !== 'function') {
+        setPaymentSummary(null);
+        return;
+      }
+
+      const summaryInput = {
+        documentDate,
+        sourcePartyId: sourcePartyId || null,
+        hasOutstandingBalance,
+        items: items.map(({ productId, productUnitId, quantity, unitPrice, currencyCode }) => ({
+          productId,
+          productUnitId,
+          quantity,
+          unitPrice,
+          currencyCode,
+        })),
+        additionalCosts: additionalCosts.map(({ description, amount, currencyCode }) => ({
+          description,
+          amount,
+          currencyCode,
+        })),
+        paymentAllocations: paymentAllocations.map((allocation, index) => {
+          const source = paymentSources.find((item) => item.id === allocation.sourceId);
+          const autoAmount = !hasOutstandingBalance
+            && index === paymentAllocations.length - 1
+            && source?.sourceType === 'money_location';
+          return {
+            sourceId: allocation.sourceId,
+            sourceType: allocation.sourceType,
+            currencyCode: source?.sourceType === 'money_location'
+              ? source.currencyCode
+              : allocation.currencyCode,
+            amount: autoAmount ? undefined : allocation.amount,
+            autoAmount,
+          };
+        }),
+      };
+
+      try {
+        const result = await getSummary(summaryInput);
         if (isCurrent) setPaymentSummary(result || null);
-      })
-      .catch(() => {
+      } catch {
         if (isCurrent) setPaymentSummary(null);
-      });
+      }
+    }
+
+    void Promise.resolve().then(loadPaymentSummary);
 
     return () => {
       isCurrent = false;
