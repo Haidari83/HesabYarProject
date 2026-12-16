@@ -63,7 +63,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(6)
+    expect(SCHEMA_VERSION).toBe(7)
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
@@ -349,6 +349,33 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     expect(listedProductAfterPurchase.prices).toContainEqual(
       expect.objectContaining({
         productUnitId: baseProductUnit.productUnitId,
+        unitId: unit.id,
+        currencyCode: 'AFN',
+        priceType: 'purchase',
+        unitPrice: '45',
+      })
+    );
+
+    // شبیه‌سازی پایگاه نسخه قبل از اتصال خرید به سابقه قیمت؛
+    // مهاجرت باید قیمت را از سند خرید ثبت‌شده بازسازی کند.
+    const purchasePriceRecord = database.prepare(`
+      SELECT id FROM product_prices
+      WHERE product_id = ? AND currency_code = 'AFN'
+        AND price_type = 'purchase' AND is_current = 1
+    `).get(product.id);
+    expect(purchasePriceRecord).toBeDefined();
+    database.prepare(
+      'UPDATE product_prices SET is_current = 0 WHERE id = ?'
+    ).run(purchasePriceRecord.id);
+    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 1}`);
+    database.close();
+    database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
+
+    const migratedProduct = getProducts(database, admin).find(
+      (item) => item.id === product.id
+    );
+    expect(migratedProduct.prices).toContainEqual(
+      expect.objectContaining({
         unitId: unit.id,
         currencyCode: 'AFN',
         priceType: 'purchase',
