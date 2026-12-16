@@ -80,16 +80,19 @@ function ApplicationShell({
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
-        event.defaultPrevented
+        event.defaultPrevented ||
+        event.isComposing
       ) return;
 
       const target = event.target;
       const isEditing = target instanceof HTMLElement && (
         target.isContentEditable ||
-        target.matches('input, textarea, select') ||
+        target.matches('input, textarea, select, [role="textbox"], [role="combobox"]') ||
         Boolean(target.closest('[contenteditable="true"]'))
       );
-      if (isEditing) return;
+      const isInsideDialog = target instanceof HTMLElement &&
+        Boolean(target.closest('[role="dialog"][aria-modal="true"]'));
+      if (isEditing || isInsideDialog) return;
 
       event.preventDefault();
       if (!navigationHistory.length) return;
