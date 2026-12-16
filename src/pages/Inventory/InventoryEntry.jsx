@@ -1739,7 +1739,15 @@ function InventoryEntry() {
                 <FormField className="ui-field" label="مبنای ورود مبلغ">
                   <select
                     value={paymentMode}
-                    onChange={(event) => setPaymentMode(event.target.value)}
+                    onChange={(event) => {
+                      const nextMode = event.target.value;
+                      setPaymentMode(nextMode);
+                      setPaymentAmount(
+                        nextMode === 'remaining' && totalsByCurrency.length === 1
+                          ? String(totalsByCurrency[0].total)
+                          : '0'
+                      );
+                    }}
                   >
                     <option value="paid">مبلغ پرداخت‌شده</option>
                     <option value="remaining">مبلغ مانده</option>
