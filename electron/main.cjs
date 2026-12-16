@@ -69,6 +69,7 @@ const {
 // سرویس مدیریت موجودی انبار
 const {
   getInventoryEntryFormOptions,
+  getInventoryEntryPaymentSummary,
   createInventoryEntryDraft,
   postInventoryDocument,
   getInventoryDocuments,
@@ -1293,6 +1294,15 @@ function registerIpcHandlers() {
         documentType
       );
 
+    }
+  );
+
+  // محاسبه زنده مجموع پرداخت و بدهی سند خرید
+  ipcMain.handle(
+    'inventory:entry:payment-summary',
+    (event, input) => {
+      const actor = requireAuthenticatedSession(event);
+      return getInventoryEntryPaymentSummary(database, actor, input);
     }
   );
 
