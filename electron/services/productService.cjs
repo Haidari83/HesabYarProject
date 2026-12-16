@@ -4,6 +4,8 @@ const {
   assertPermission,
 } = require('./authorizationService.cjs');
 
+const { getProductUnitCosts } = require('./productPricingUtils.cjs');
+
 
 // مقیاس ذخیره قیمت؛ هر واحد پولی به یک میلیون بخش تقسیم می‌شود
 const PRICE_SCALE = 1_000_000n;
@@ -597,6 +599,7 @@ function selectProducts(database, productId = null) {
           p.category_id,
           p.base_unit_id,
           p.base_quantity_decimal_places,
+          p.target_profit_margin_basis_points,
           p.is_active,
           p.created_at,
           p.created_by_user_id,
@@ -621,6 +624,7 @@ function selectProducts(database, productId = null) {
           p.category_id,
           p.base_unit_id,
           p.base_quantity_decimal_places,
+          p.target_profit_margin_basis_points,
           p.is_active,
           p.created_at,
           p.created_by_user_id,
@@ -644,6 +648,12 @@ function selectProducts(database, productId = null) {
   const productIds = productRows.map((product) => product.id);
 
   const placeholders = productIds.map(() => '?').join(', ');
+
+  const baseCurrencySetting = database.prepare(
+    'SELECT setting_value FROM app_settings WHERE setting_key = ?'
+  ).get('base_currency_code');
+  const baseCurrencyCode = baseCurrencySetting?.setting_value?.toUpperCase() || null;
+  const unitCostsByProduct = getProductUnitCosts(database, productIds);
 
   // دریافت واحدهای فعال هر محصول
   const unitRows = database.prepare(`
@@ -725,6 +735,12 @@ function selectProducts(database, productId = null) {
       baseQuantityDecimalPlaces: Number(
         row.base_quantity_decimal_places
       ),
+
+      baseCurrencyCode,
+      targetProfitMarginBasisPoints: Number(
+        row.target_profit_margin_basis_points ?? 0
+      ),
+      unitCosts: unitCostsByProduct.get(row.id) || [],
 
       isActive: Boolean(row.is_active),
 
@@ -1626,7 +1642,8 @@ function saveProductPrices(
         id,
         code,
         name,
-        is_active
+        is_active,
+        target_profit_margin_basis_points
       FROM products
       WHERE id = ?
     `).get(productId);
@@ -1638,6 +1655,43 @@ function saveProductPrices(
     if (!product.is_active) {
       throw new Error(
         'برای مدیریت قیمت، محصول باید فعال باشد.'
+      );
+    }
+
+    const hasTargetProfitMargin = Object.prototype.hasOwnProperty.call(
+      input,
+      'targetProfitMarginBasisPoints'
+    );
+    const targetProfitMarginBasisPoints = hasTargetProfitMargin
+      ? Number(input.targetProfitMarginBasisPoints)
+      : Number(product.target_profit_margin_basis_points ?? 0);
+
+    if (hasTargetProfitMargin && (
+      !Number.isSafeInteger(targetProfitMarginBasisPoints)
+      || targetProfitMarginBasisPoints < 0
+      || targetProfitMarginBasisPoints > 100_000
+    )) {
+      throw new Error('درصد سود باید عددی صحیح بین صفر تا ۱۰۰۰ درصد باشد.');
+    }
+
+    const previousProfitMarginBasisPoints = Number(
+      product.target_profit_margin_basis_points ?? 0
+    );
+    const profitMarginChanged = hasTargetProfitMargin
+      && targetProfitMarginBasisPoints !== previousProfitMarginBasisPoints;
+
+    if (profitMarginChanged) {
+      database.prepare(`
+        UPDATE products
+        SET target_profit_margin_basis_points = ?,
+            updated_at = ?,
+            updated_by_user_id = ?
+        WHERE id = ?
+      `).run(
+        targetProfitMarginBasisPoints,
+        createdAt,
+        actor.id,
+        productId
       );
     }
 
@@ -1897,7 +1951,8 @@ function saveProductPrices(
     // ثبت رویداد حسابرسی فقط در صورت وقوع تغییر واقعی
     if (
       changedPrices.length > 0 ||
-      removedPrices.length > 0
+      removedPrices.length > 0 ||
+      profitMarginChanged
     ) {
       writeProductAudit(
         database,
@@ -1910,6 +1965,12 @@ function saveProductPrices(
           changedPrices,
           removedPrices,
           effectiveAt,
+          targetProfitMarginChange: profitMarginChanged
+            ? {
+                previousBasisPoints: previousProfitMarginBasisPoints,
+                newBasisPoints: targetProfitMarginBasisPoints,
+              }
+            : null,
         },
         createdAt
       );

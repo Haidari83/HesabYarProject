@@ -1,6 +1,11 @@
 const crypto = require('node:crypto');
 
 const {
+  getProductUnitCosts,
+  calculateSalePriceScaled,
+} = require('./productPricingUtils.cjs');
+
+const {
   assertPermission,
 } = require('./authorizationService.cjs');
 
@@ -316,6 +321,7 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
       product.code AS product_code,
       product.name AS product_name,
       product.base_quantity_decimal_places,
+      product.target_profit_margin_basis_points,
 
       base_unit.id AS base_unit_id,
       base_unit.name AS base_unit_name,
@@ -366,6 +372,12 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
       unit.name COLLATE NOCASE ASC
 
   `).all();
+
+  const unitCostsByProduct = getProductUnitCosts(
+    database,
+    Array.from(new Set(productRows.map((row) => row.product_id))),
+    priceAsOf
+  );
 
 
   // دریافت قیمت فروش مؤثر در زمان فاکتور؛ قیمت‌های آینده زودتر فعال نمی‌شوند
@@ -465,6 +477,11 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
           row.base_quantity_decimal_places
         ),
 
+        targetProfitMarginBasisPoints: Number(
+          row.target_profit_margin_basis_points ?? 0
+        ),
+        unitCosts: unitCostsByProduct.get(row.product_id) || [],
+
         baseUnit: {
 
           id: row.base_unit_id,
@@ -526,7 +543,41 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
       (unit) => unit.isBaseUnit
     );
 
-    if (!baseUnit || baseUnit.salePrices.length === 0) {
+    if (!baseUnit) {
+      continue;
+    }
+
+    // در نبود قیمت فروش دستیِ واحد پایه، قیمت بهای تمام‌شده به‌علاوه سود هدف
+    // فقط در ارز مبنای سیستم محاسبه می‌شود.
+    const hasBaseCurrencySalePrice = baseUnit.salePrices.some(
+      (price) => price.currencyCode === baseCurrencyCode
+    );
+    const baseCurrencyCost = product.unitCosts.find(
+      (cost) => cost.currencyCode === baseCurrencyCode
+    );
+
+    if (!hasBaseCurrencySalePrice && baseCurrencyCost) {
+      const baseCurrency = currencies.find(
+        (currency) => currency.code === baseCurrencyCode
+      );
+      const unitPriceScaled = calculateSalePriceScaled(
+        baseCurrencyCost.unitCostScaled,
+        product.targetProfitMarginBasisPoints
+      );
+
+      baseUnit.salePrices.push({
+        currencyCode: baseCurrencyCode,
+        currencyName: baseCurrency?.name || baseCurrencyCode,
+        currencySymbol: baseCurrency?.symbol || '',
+        minorUnitDigits: baseCurrency?.minorUnitDigits ?? 2,
+        unitPriceScaled,
+        unitPrice: unitPriceScaled / Number(VALUE_SCALE),
+        isDerived: true,
+        isCostBased: true,
+      });
+    }
+
+    if (baseUnit.salePrices.length === 0) {
       continue;
     }
 

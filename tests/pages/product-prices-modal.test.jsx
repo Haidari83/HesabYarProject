@@ -150,11 +150,101 @@ describe('قیمت فروش در فهرست محصولات', () => {
           },
         ],
         removePrices: [],
+        targetProfitMarginBasisPoints: 0,
       });
     });
 
     expect(await screen.findByText(
       'قیمت‌های فروش محصول «برنج آزمایشی» با موفقیت به‌روزرسانی شد.'
     )).toBeInTheDocument();
+  });
+});
+
+
+describe('قیمت فروش خودکار بر اساس بهای تمام‌شده', () => {
+  it('بهای FIFO را با درصد سود هدف ترکیب و قیمت واحد پایه و بسته را نمایش می‌دهد', async () => {
+    const user = userEvent.setup();
+    const productWithCost = {
+      ...product,
+      baseCurrencyCode: 'AFN',
+      targetProfitMarginBasisPoints: 1500,
+      unitCosts: [{
+        currencyCode: 'AFN',
+        unitCostScaled: 200_000_000,
+        unitCost: 200,
+        remainingQuantityScaled: 5_000_000,
+        isWeightedAverage: true,
+        isLastKnown: false,
+      }],
+      prices: [{
+        id: 'purchase-price-kg',
+        productUnitId: 'product-unit-kg',
+        unitId: 'unit-kg',
+        currencyCode: 'AFN',
+        priceType: 'purchase',
+        unitPriceScaled: 180_000_000,
+        unitPrice: '180',
+      }],
+    };
+
+    const updatedProduct = {
+      ...productWithCost,
+      targetProfitMarginBasisPoints: 1500,
+    };
+    const savePrices = vi.fn().mockResolvedValue(updatedProduct);
+    Object.defineProperty(window, 'hesabyar', {
+      configurable: true,
+      writable: true,
+      value: {
+        products: {
+          list: vi.fn().mockResolvedValue([productWithCost]),
+          getFormOptions: vi.fn().mockResolvedValue({
+            categories: [],
+            units: [],
+            currencies: [{
+              code: 'AFN',
+              name: 'افغانی',
+              symbol: '؋',
+              minorUnitDigits: 2,
+            }],
+          }),
+          savePrices,
+        },
+      },
+    });
+
+    render(
+      <ProductList
+        currentUser={{
+          id: 'admin-test',
+          username: 'admin',
+          displayName: 'مدیر',
+          role: 'admin',
+          permissions: [],
+        }}
+      />
+    );
+
+    expect(await screen.findByText('برنج آزمایشی')).toBeInTheDocument();
+    // بهای خرید از سند ورود مستقل از بهای تمام‌شده و قیمت فروش محاسبه‌شده نمایش داده می‌شود.
+    expect(screen.getByText('۱۸۰')).toBeInTheDocument();
+    expect(screen.getByText('۲۰۰')).toBeInTheDocument();
+    expect(screen.getByText('۲۳۰')).toBeInTheDocument();
+    expect(screen.getByText('۲٬۷۶۰')).toBeInTheDocument();
+    expect(screen.getByText('۱۵٪')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'قیمت‌گذاری' }));
+    expect(await screen.findByRole('textbox', { name: 'درصد سود هدف' }))
+      .toHaveValue('۱۵');
+    expect(screen.getByText(/قیمت فروش پیشنهادی با سود هدف/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'ذخیره قیمت‌ها' }));
+    await waitFor(() => {
+      expect(savePrices).toHaveBeenCalledWith('product-rice', expect.objectContaining({
+        prices: [],
+        removePrices: [],
+        targetProfitMarginBasisPoints: 1500,
+      }));
+    });
   });
 });

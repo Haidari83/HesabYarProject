@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 
 /* =========================================
@@ -422,6 +422,12 @@ function createInitialSchema(database) {
 
         base_quantity_decimal_places INTEGER NOT NULL
           CHECK (base_quantity_decimal_places BETWEEN 0 AND 6),
+
+        target_profit_margin_basis_points INTEGER NOT NULL DEFAULT 0
+          CHECK (
+            typeof(target_profit_margin_basis_points) = 'integer'
+            AND target_profit_margin_basis_points BETWEEN 0 AND 100000
+          ),
 
         is_active INTEGER NOT NULL DEFAULT 1
           CHECK (is_active IN (0, 1)),
@@ -3092,6 +3098,35 @@ function migrateVersion6To7(database) {
   }
 }
 
+/* =========================================
+   مهاجرت نسخه ۷ به ۸؛ تنظیم درصد سود هدف هر محصول
+========================================= */
+function migrateVersion7To8(database) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const columns = new Set(
+      database.prepare('PRAGMA table_info(products)').all()
+        .map((column) => column.name)
+    );
+    if (!columns.has('target_profit_margin_basis_points')) {
+      database.exec(`
+        ALTER TABLE products
+        ADD COLUMN target_profit_margin_basis_points INTEGER NOT NULL DEFAULT 0
+          CHECK (
+            typeof(target_profit_margin_basis_points) = 'integer'
+            AND target_profit_margin_basis_points BETWEEN 0 AND 100000
+          )
+      `);
+    }
+    database.exec('PRAGMA user_version = 8');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* بازگشت تراکنش در صورت شکست */ }
+    throw error;
+  }
+}
+
+
 
 /* =========================================
    اتصال به پایگاه داده یا ایجاد آن
@@ -3165,6 +3200,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 6) {
         migrateVersion6To7(database);
         appliedVersion = 7;
+      } else if (appliedVersion === 7) {
+        migrateVersion7To8(database);
+        appliedVersion = 8;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`

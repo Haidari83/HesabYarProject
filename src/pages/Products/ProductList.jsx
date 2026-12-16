@@ -88,11 +88,12 @@ function formatScaledProductPrice(value) {
 }
 
 // قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از واحد پایه محاسبه می‌شود.
+// قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از بهای تمام‌شده و سود هدف به دست می‌آید.
 function getProductUnitPrices(product, unit, priceType) {
   if (!unit?.unitId) return [];
 
   const pricesByCurrency = new Map(
-    product.prices
+    (product.prices || [])
       .filter((price) =>
         price.unitId === unit.unitId &&
         price.priceType === priceType
@@ -100,26 +101,70 @@ function getProductUnitPrices(product, unit, priceType) {
       .map((price) => [price.currencyCode, price])
   );
 
-  if (priceType !== 'sale' || unit.isBaseUnit) {
+  if (priceType !== 'sale') {
     return Array.from(pricesByCurrency.values())
       .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
 
-  const baseUnit = product.units.find(
-    (item) => item.isBaseUnit
-  );
-  const conversion = getProductUnitConversion(unit, baseUnit);
+  const baseUnit = product.units.find((item) => item.isBaseUnit);
+  if (!baseUnit) {
+    return Array.from(pricesByCurrency.values())
+      .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
+  }
 
+  const basePrices = (product.prices || []).filter(
+    (price) =>
+      price.unitId === product.baseUnitId &&
+      price.priceType === 'sale'
+  );
+
+  // اگر قیمت فروش دستی برای ارز مبنا وجود نداشته باشد، قیمت از بهای تمام‌شده و سود هدف ساخته می‌شود.
+  const baseCurrencyCode = product.baseCurrencyCode;
+  const hasManualBasePrice = basePrices.some(
+    (price) => price.currencyCode === baseCurrencyCode
+  );
+  const baseCost = (product.unitCosts || []).find(
+    (cost) => cost.currencyCode === baseCurrencyCode
+  );
+
+  if (!hasManualBasePrice && baseCost) {
+    const marginBasisPoints = Number(
+      product.targetProfitMarginBasisPoints ?? 0
+    );
+    const costScaled = BigInt(baseCost.unitCostScaled);
+    const saleScaled = (
+      costScaled * (10_000n + BigInt(marginBasisPoints)) + 5_000n
+    ) / 10_000n;
+
+    if (saleScaled <= BigInt(Number.MAX_SAFE_INTEGER)) {
+      basePrices.push({
+        unitId: product.baseUnitId,
+        currencyCode: baseCurrencyCode,
+        priceType: 'sale',
+        unitPriceScaled: Number(saleScaled),
+        unitPrice: formatScaledProductPrice(saleScaled),
+        isDerived: true,
+        isCostBased: true,
+      });
+    }
+  }
+
+  if (unit.isBaseUnit) {
+    for (const basePrice of basePrices) {
+      if (!pricesByCurrency.has(basePrice.currencyCode)) {
+        pricesByCurrency.set(basePrice.currencyCode, basePrice);
+      }
+    }
+
+    return Array.from(pricesByCurrency.values())
+      .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
+  }
+
+  const conversion = getProductUnitConversion(unit, baseUnit);
   if (!conversion) {
     return Array.from(pricesByCurrency.values())
       .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
-
-  const basePrices = product.prices.filter(
-    (price) =>
-      price.unitId === product.baseUnitId &&
-      price.priceType === priceType
-  );
 
   for (const basePrice of basePrices) {
     // قیمت مستقل این واحد و ارز، محاسبه خودکار را کنار می‌زند.
@@ -139,11 +184,63 @@ function getProductUnitPrices(product, unit, priceType) {
       unitPriceScaled: Number(scaled),
       unitPrice: formatScaledProductPrice(scaled),
       isDerived: true,
+      isCostBased: Boolean(basePrice.isCostBased),
     });
   }
 
   return Array.from(pricesByCurrency.values())
     .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
+}
+
+// نمایش بهای تمام‌شده واحد پایه از مانده واقعی لایه‌های FIFO.
+function ProductCostSummary({ product, currencies }) {
+  const costs = product.unitCosts || [];
+  if (costs.length === 0) {
+    return <span className="product-price-empty">ثبت نشده</span>;
+  }
+
+  return (
+    <div className="product-price-list">
+      {costs.map((cost) => {
+        const currency = currencies.find(
+          (item) => item.code === cost.currencyCode
+        );
+
+        return (
+          <div
+            className="product-price-item"
+            key={cost.currencyCode}
+          >
+            <span className="product-price-currency">
+              {cost.currencyCode}
+            </span>
+            <strong>
+              {formatNumber(cost.unitCost, {
+                maximumFractionDigits: Math.max(2, currency?.minorUnitDigits ?? 2),
+              })}
+            </strong>
+            {currency?.symbol && <small>{currency.symbol}</small>}
+            <small className="product-price-source">
+              {cost.isLastKnown ? 'آخرین بهای ثبت‌شده' : 'میانگین موجودی'}
+            </small>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// نمایش درصد سود هدف محصول.
+function ProductProfitMargin({ product }) {
+  const basisPoints = Number(product.targetProfitMarginBasisPoints ?? 0);
+  return (
+    <span className="product-profit-margin-value">
+      {formatNumber(basisPoints / 100, {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+      })}٪
+    </span>
+  );
 }
 
 // نمایش قیمت‌های ثبت‌شده یا محاسبه‌شده برای یک واحد
@@ -494,7 +591,7 @@ function ProductList({ currentUser }) {
 
     setProductToManagePrices(null);
     setCreateSuccessMessage(
-      `قیمت‌های فروش محصول «${updatedProduct.name}» با موفقیت به‌روزرسانی شد.`
+`قیمت‌ها و درصد سود هدف محصول «${updatedProduct.name}» با موفقیت به‌روزرسانی شد.`
     );
   }
 
@@ -839,6 +936,8 @@ function ProductList({ currentUser }) {
                   <th>واحد پایه</th>
                   <th>واحدهای دیگر</th>
                   <th>قیمت خرید پایه</th>
+                  <th>بهای تمام‌شده پایه</th>
+                  <th>سود هدف</th>
                   <th>قیمت فروش پایه</th>
                   <th>قیمت فروش واحدهای دیگر</th>
                   <th>وضعیت</th>
@@ -911,6 +1010,17 @@ function ProductList({ currentUser }) {
                           priceType="purchase"
                           currencies={currencies}
                         />
+                      </td>
+
+                      <td className="product-price-cell">
+                        <ProductCostSummary
+                          product={product}
+                          currencies={currencies}
+                        />
+                      </td>
+
+                      <td className="product-profit-margin-cell">
+                        <ProductProfitMargin product={product} />
                       </td>
 
                       <td className="product-price-cell">

@@ -1049,3 +1049,20 @@
 .product-other-unit-price-cell {
   min-width: 165px;
 }
+
+
+.product-profit-margin-cell {
+  min-width: 75px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.product-profit-margin-value {
+  display: inline-flex;
+  min-width: 42px;
+  justify-content: center;
+  color: var(--product-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
