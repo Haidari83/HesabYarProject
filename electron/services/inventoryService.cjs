@@ -3168,7 +3168,9 @@ function getInventoryStockList(database, actor) {
       ON stock_totals.product_id = product.id
 
 
-    /* دریافت قیمت خرید جاریِ واحد پایه، فقط در ارز مبنا */
+    const purchasePriceAsOf = new Date().toISOString();
+
+    /* دریافت قیمت خرید مؤثرِ واحد پایه، فقط در ارز مبنا */
     LEFT JOIN product_prices AS purchase_price
 
       ON purchase_price.id = (
@@ -3189,17 +3191,21 @@ function getInventoryStockList(database, actor) {
 
           AND candidate.currency_code = ?
 
+          AND candidate.effective_at <= ?
+
           AND product_unit.is_active = 1
 
           AND product_unit.is_base_unit = 1
 
         ORDER BY
+          candidate.effective_at DESC,
           candidate.created_at DESC,
           candidate.id DESC
 
         LIMIT 1
 
       )
+      AND purchase_price.is_void = 0
 
 
         LEFT JOIN currencies AS purchase_currency
@@ -3222,7 +3228,7 @@ function getInventoryStockList(database, actor) {
       product.name COLLATE NOCASE ASC,
       product.code ASC
 
-  `).all(baseCurrencyCode);
+  `).all(baseCurrencyCode, purchasePriceAsOf);
 
 
   // تبدیل نتیجه SQLite به ساختار قابل استفاده در رابط React

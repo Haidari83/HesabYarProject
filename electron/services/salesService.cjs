@@ -183,7 +183,7 @@ function calculateConvertedSalePriceScaled(
 }
 
 // دریافت اطلاعات لازم برای فرم ثبت فروش
-function getSalesFormOptions(database, actor) {
+function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOString()) {
 
   // بررسی مجوز ثبت فروش
   assertPermission(
@@ -191,6 +191,12 @@ function getSalesFormOptions(database, actor) {
     actor,
     'sales.create'
   );
+
+  const parsedPriceAsOf = new Date(priceAsOfValue);
+  if (!Number.isFinite(parsedPriceAsOf.getTime())) {
+    throw new Error('زمان مبنای انتخاب قیمت فروش معتبر نیست.');
+  }
+  const priceAsOf = parsedPriceAsOf.toISOString();
 
 
   // دریافت ارز مبنای حساب‌یار
@@ -362,35 +368,32 @@ function getSalesFormOptions(database, actor) {
   `).all();
 
 
-  // دریافت قیمت‌های فروش جاری کالاها
+  // دریافت قیمت فروش مؤثر در زمان فاکتور؛ قیمت‌های آینده زودتر فعال نمی‌شوند
   const priceRows = database.prepare(`
-    SELECT
-
-      price.product_id,
-      price.product_unit_id,
-      price.currency_code,
-      price.unit_price_scaled,
-
-      currency.name AS currency_name,
-      currency.symbol AS currency_symbol,
-      currency.minor_unit_digits
-
-    FROM product_prices AS price
-
-    JOIN product_units AS product_unit
-      ON product_unit.id = price.product_unit_id
-      AND product_unit.is_active = 1
-
-    JOIN currencies AS currency
-      ON currency.code = price.currency_code
-      AND currency.is_active = 1
-
-    WHERE price.price_type = 'sale'
-      AND price.is_current = 1
-
-    ORDER BY
-      price.currency_code ASC
-  `).all();
+    WITH ranked_prices AS (
+      SELECT
+        price.product_id, price.product_unit_id, price.currency_code,
+        price.unit_price_scaled, price.effective_at, price.is_void,
+        currency.name AS currency_name,
+        currency.symbol AS currency_symbol,
+        currency.minor_unit_digits,
+        ROW_NUMBER() OVER (
+          PARTITION BY price.product_unit_id, price.currency_code
+          ORDER BY price.effective_at DESC, price.created_at DESC, price.id DESC
+        ) AS effective_rank
+      FROM product_prices AS price
+      JOIN product_units AS product_unit
+        ON product_unit.id = price.product_unit_id AND product_unit.is_active = 1
+      JOIN currencies AS currency
+        ON currency.code = price.currency_code AND currency.is_active = 1
+      WHERE price.price_type = 'sale'
+        AND price.is_current = 1
+        AND price.effective_at <= ?
+    )
+    SELECT * FROM ranked_prices
+    WHERE effective_rank = 1 AND is_void = 0
+    ORDER BY currency_code ASC
+  `).all(priceAsOf);
 
 
   // گروه‌بندی قیمت‌ها بر اساس واحد اختصاصی کالا
