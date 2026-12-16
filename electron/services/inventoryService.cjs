@@ -425,33 +425,66 @@ function getInventoryEntryFormOptions(
     ORDER BY party.name COLLATE NOCASE ASC
   `).all();
 
-  // صندوق‌ها و حساب‌های بانکی فعال برای پرداخت نقدی خرید
-  const canCreateFinancialTransaction = actor.role === 'admin' || Boolean(
-    database.prepare(`
-      SELECT 1
-      FROM user_permissions
-      WHERE user_id = ? AND permission_key = 'finance.transactions.create'
-      LIMIT 1
-    `).get(actor.id)
-  );
+  // دریافت مجوزهای لازم برای نمایش حساب‌های دارایی محل پرداخت.
+  // کاربرانی که مجوز مشاهده/مدیریت صندوق‌ها یا سرفصل‌های مالی را دارند
+  // باید بتوانند حساب‌های ثبت‌شده خود را در این فرم نیز ببینند.
+  const financialPermissionRows = actor.role === 'admin'
+    ? []
+    : database.prepare(`
+        SELECT permission_key
+        FROM user_permissions
+        WHERE user_id = ?
+          AND permission_key IN (
+            'finance.accounts.view',
+            'finance.accounts.manage',
+            'finance.money.view',
+            'finance.money.manage',
+            'finance.transactions.create'
+          )
+      `).all(actor.id);
 
-  const paymentAccounts = canCreateFinancialTransaction
+  const financialPermissions = new Set(
+    financialPermissionRows.map((row) => row.permission_key)
+  );
+  const canCreateFinancialTransaction = actor.role === 'admin'
+    || financialPermissions.has('finance.transactions.create');
+  const canViewAllPaymentAccounts = actor.role === 'admin'
+    || financialPermissions.has('finance.accounts.view')
+    || financialPermissions.has('finance.accounts.manage')
+    || canCreateFinancialTransaction;
+  const canViewMoneyLocations = actor.role === 'admin'
+    || financialPermissions.has('finance.money.view')
+    || financialPermissions.has('finance.money.manage');
+
+  // تمام حساب‌های داراییِ قابل ثبت نمایش داده می‌شوند.
+  // اگر دسترسی کاربر فقط به صندوق‌ها و بانک‌ها محدود است،
+  // حساب‌های متصل به محل‌های پولی فعال در فهرست قرار می‌گیرند.
+  const paymentAccounts = canViewAllPaymentAccounts || canViewMoneyLocations
     ? database.prepare(`
         SELECT
           account.id,
           account.code,
           account.name,
-          COALESCE(SUM(
-            CASE
-              WHEN entry.id IS NULL THEN 0
-              WHEN line.side = 'debit' THEN line.base_amount_scaled
-              ELSE -line.base_amount_scaled
-            END
-          ), 0) AS balanceBaseScaled
+          COALESCE((
+            SELECT SUM(
+              CASE
+                WHEN line.side = 'debit' THEN line.base_amount_scaled
+                ELSE -line.base_amount_scaled
+              END
+            )
+            FROM journal_lines AS line
+            JOIN journal_entries AS entry
+              ON entry.id = line.journal_entry_id
+             AND entry.status = 'posted'
+            WHERE line.account_id = account.id
+          ), 0) AS balanceBaseScaled,
+          COALESCE((
+            SELECT GROUP_CONCAT(DISTINCT location.name)
+            FROM money_locations AS location
+            WHERE location.account_id = account.id
+              AND location.is_active = 1
+          ), '') AS moneyLocationNames
         FROM chart_of_accounts AS account
-        LEFT JOIN journal_lines AS line ON line.account_id = account.id
-        LEFT JOIN journal_entries AS entry
-          ON entry.id = line.journal_entry_id AND entry.status = 'posted'
         WHERE account.account_type = 'asset'
           AND account.is_postable = 1
           AND account.is_active = 1
@@ -459,7 +492,14 @@ function getInventoryEntryFormOptions(
             SELECT account_id FROM account_mappings
             WHERE mapping_key = 'inventory' LIMIT 1
           )
-        GROUP BY account.id
+          ${canViewAllPaymentAccounts ? '' : `
+            AND EXISTS (
+              SELECT 1
+              FROM money_locations AS location
+              WHERE location.account_id = account.id
+                AND location.is_active = 1
+            )
+          `}
         ORDER BY account.code ASC
       `).all()
     : [];
@@ -478,6 +518,8 @@ function getInventoryEntryFormOptions(
     suppliers,
 
     paymentAccounts,
+
+    canCreateFinancialTransaction,
 
   };
 
