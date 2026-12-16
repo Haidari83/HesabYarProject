@@ -96,7 +96,9 @@ function buildContactPayload(contacts) {
 function PartyCreateModal({
   onClose,
   onCreated,
+  initialRoles = [],
   defaultRoles = [],
+  fixedRoles = [],
 }) {
 
   // کنترل اولیه برای انتقال فوکوس به ورودی نام
@@ -114,7 +116,7 @@ function PartyCreateModal({
   // نقش‌های قابل انتخاب از دیتابیس
   const [roleOptions, setRoleOptions] = useState([]);
 
-  const [selectedRoles, setSelectedRoles] = useState(() => [...defaultRoles]);
+  const [selectedRoles, setSelectedRoles] = useState(() => [...(initialRoles.length ? initialRoles : defaultRoles)]);
 
   const [isLoadingRoles, setIsLoadingRoles] = useState(true);
 
@@ -234,6 +236,8 @@ function PartyCreateModal({
 
   // انتخاب یا لغو انتخاب نقش
   function handleRoleChange(roleCode, checked) {
+
+    if (fixedRoles.includes(roleCode) && !checked) return;
 
     setSelectedRoles((previous) => {
 
@@ -779,7 +783,7 @@ function PartyCreateModal({
 
       <ModalShell.Header
 
-        title="ایجاد طرف‌حساب جدید"
+        title={(initialRoles.includes('supplier') || defaultRoles.includes('supplier')) ? 'ایجاد تأمین‌کننده جدید' : 'ایجاد طرف‌حساب جدید'}
 
         titleId="party-create-modal-title"
 
@@ -998,7 +1002,7 @@ function PartyCreateModal({
 
                           }}
 
-                          disabled={isWorking}
+                          disabled={isWorking || fixedRoles.includes(role.code)}
 
                         />
 
