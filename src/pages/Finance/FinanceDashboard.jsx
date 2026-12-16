@@ -430,6 +430,45 @@ function FinanceDashboard({
     return () => { isCurrent = false; };
   }, [currentUser?.id, canCreateTransactions, canAccounts]);
 
+  // Backspace در جزئیات داخلی امور مالی ابتدا به فهرست قبلی همین صفحه برمی‌گردد.
+  // در صفحه‌های مستقل بدهکاران/بستانکاران، بازگشت به عهده تاریخچه اصلی برنامه است.
+  useEffect(() => {
+    function handleFinanceBackspace(event) {
+      if (
+        event.key !== 'Backspace' ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.defaultPrevented ||
+        event.isComposing
+      ) return;
+
+      const target = event.target;
+      const isEditing = target instanceof HTMLElement && (
+        target.isContentEditable ||
+        target.matches('input, textarea, select, [role="textbox"], [role="combobox"]') ||
+        Boolean(target.closest('[contenteditable="true"]'))
+      );
+      const isInsideDialog = target instanceof HTMLElement &&
+        Boolean(target.closest('[role="dialog"][aria-modal="true"]'));
+      if (isEditing || isInsideDialog) return;
+
+      if (ledger) {
+        event.preventDefault();
+        setLedger(null);
+        return;
+      }
+
+      if (detailView && !initialView) {
+        event.preventDefault();
+        setDetailView('');
+      }
+    }
+
+    document.addEventListener('keydown', handleFinanceBackspace, true);
+    return () => document.removeEventListener('keydown', handleFinanceBackspace, true);
+  }, [detailView, ledger, initialView]);
+
   useEffect(() => {
     if (!toast) return undefined;
     const timer = window.setTimeout(() => setToast(''), 3500);
