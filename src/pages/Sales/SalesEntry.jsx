@@ -595,8 +595,16 @@ function SalesEntry({
         }
 
 
-        // دریافت اطلاعات واقعی از SQLite
-        const result = await getFormOptions();
+        // فاکتور فقط تاریخ دارد؛ قیمت معتبر پایان همان روز کاری کابل انتخاب می‌شود.
+        const priceAsOf = new Date(
+          `${documentDate}T23:59:59.999+04:30`
+        );
+        if (!Number.isFinite(priceAsOf.getTime())) {
+          throw new Error('تاریخ فاکتور برای انتخاب قیمت معتبر نیست.');
+        }
+
+        // دریافت اطلاعات واقعی از SQLite بر اساس تاریخ فاکتور
+        const result = await getFormOptions(priceAsOf.toISOString());
 
 
         if (!isCurrent) {
@@ -644,6 +652,8 @@ function SalesEntry({
 
 
     // اجرای درخواست پس از تکمیل چرخه فعلی React
+    setIsLoadingOptions(true);
+    setLoadError('');
     void Promise.resolve().then(loadFormOptions);
 
 
@@ -651,8 +661,37 @@ function SalesEntry({
       isCurrent = false;
     };
 
-  }, [reloadToken]);
+  }, [reloadToken, documentDate]);
 
+
+  // با تغییر تاریخ فاکتور، قیمت ردیف‌های خودکار از نرخ مؤثر همان تاریخ تازه می‌شود.
+  useEffect(() => {
+    if (!Array.isArray(formOptions?.products)) return;
+
+    setItems((previous) => previous.map((item) => {
+      if (!item.productId || item.unitPriceManuallyEdited) return item;
+
+      const product = formOptions.products.find(
+        (current) => current.id === item.productId
+      );
+      const selectedUnit = product?.productUnits.find(
+        (unit) => unit.productUnitId === item.productUnitId
+      );
+      if (!selectedUnit) return item;
+
+      const preferredPrice = getPreferredSalePrice(
+        selectedUnit,
+        item.currencyCode,
+        formOptions.baseCurrencyCode
+      );
+
+      return {
+        ...item,
+        unitPrice: preferredPrice ? String(preferredPrice.unitPrice) : '',
+        currencyCode: preferredPrice?.currencyCode || formOptions.baseCurrencyCode,
+      };
+    }));
+  }, [formOptions]);
 
   // حذف خودکار اعلان پس از سه ثانیه
   useEffect(() => {
@@ -836,6 +875,8 @@ function SalesEntry({
       currencyCode: defaultPrice?.currencyCode ||
         formOptions.baseCurrencyCode,
 
+      unitPriceManuallyEdited: false,
+
     });
 
   }
@@ -880,6 +921,8 @@ function SalesEntry({
       currencyCode: defaultPrice?.currencyCode ||
         formOptions.baseCurrencyCode,
 
+      unitPriceManuallyEdited: false,
+
     });
 
   }
@@ -912,6 +955,8 @@ function SalesEntry({
       unitPrice: matchingPrice
         ? String(matchingPrice.unitPrice)
         : '',
+
+      unitPriceManuallyEdited: false,
 
     });
 
@@ -1900,6 +1945,7 @@ function SalesEntry({
                                 item.id,
                                 {
                                   unitPrice: event.target.value,
+                                  unitPriceManuallyEdited: true,
                                 }
                               )
                             }

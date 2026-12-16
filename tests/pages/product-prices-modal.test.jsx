@@ -126,6 +126,7 @@ describe('قیمت فروش در فهرست محصولات', () => {
     });
 
     expect(packagePriceInput).toHaveValue('');
+    expect(screen.getByLabelText('تاریخ و ساعت شروع اعتبار')).toBeInTheDocument();
     expect(screen.getByText(/معادل محاسبه‌شده: ۱۲۰/)).toBeInTheDocument();
 
     await user.type(packagePriceInput, '130');
@@ -133,6 +134,7 @@ describe('قیمت فروش در فهرست محصولات', () => {
 
     await waitFor(() => {
       expect(savePrices).toHaveBeenCalledWith('product-rice', {
+        effectiveAt: expect.any(String),
         prices: [
           {
             unitId: 'unit-kg',

@@ -104,6 +104,70 @@ function calculateDerivedPrice(basePrice, unit, baseUnit) {
   return Number(scaled) / Number(PRICE_SCALE);
 }
 
+function getKabulDateTimeInputValue(date = new Date()) {
+  const values = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kabul',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date).map((part) => [part.type, part.value])
+  );
+  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+}
+
+function parseKabulDateTime(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
+    return null;
+  }
+  const parsed = new Date(`${value}:00+04:30`);
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
+function getEffectiveSalePrice(product, unitId, currencyCode, effectiveAt) {
+  const history = Array.isArray(product?.priceHistory)
+    ? product.priceHistory
+    : (Array.isArray(product?.prices) ? product.prices : []);
+  const asOf = new Date(effectiveAt).getTime();
+
+  const eligible = history.filter((price) => {
+    if (
+      price.priceType !== 'sale' ||
+      price.unitId !== unitId ||
+      price.currencyCode !== currencyCode ||
+      price.isCurrent === false
+    ) return false;
+
+    const timestamp = Date.parse(price.effectiveAt || price.createdAt || '');
+    return !Number.isFinite(timestamp) || timestamp <= asOf;
+  });
+
+  eligible.sort((first, second) => {
+    const firstTime = Date.parse(first.effectiveAt || first.createdAt || '') || 0;
+    const secondTime = Date.parse(second.effectiveAt || second.createdAt || '') || 0;
+    return firstTime - secondTime;
+  });
+
+  const latest = eligible.at(-1);
+  return latest && !latest.isVoid ? latest : null;
+}
+
+function buildPriceValues(product, currencies, units, effectiveAt) {
+  const values = {};
+  for (const currency of currencies) {
+    for (const unit of units) {
+      const current = getEffectiveSalePrice(
+        product, unit.unitId, currency.code, effectiveAt
+      );
+      values[`${currency.code}|${unit.unitId}`] = current?.unitPrice ?? '';
+    }
+  }
+  return values;
+}
+
 function ProductPricesModal({
   product,
   currencies,
@@ -118,26 +182,13 @@ function ProductPricesModal({
     ? [baseUnit, ...productUnits.filter((unit) => !unit.isBaseUnit)]
     : productUnits;
 
-  const existingSalePrices = (Array.isArray(product?.prices) ? product.prices : [])
-    .filter((price) => price.priceType === 'sale');
+  const [effectiveAtValue, setEffectiveAtValue] = useState(
+    () => getKabulDateTimeInputValue()
+  );
 
-  const [priceValues, setPriceValues] = useState(() => {
-    const values = {};
-
-    for (const currency of currencies) {
-      for (const unit of units) {
-        const current = existingSalePrices.find((price) =>
-          price.currencyCode === currency.code &&
-          price.unitId === unit.unitId
-        );
-
-        values[`${currency.code}|${unit.unitId}`] =
-          current?.unitPrice ?? '';
-      }
-    }
-
-    return values;
-  });
+  const [priceValues, setPriceValues] = useState(() =>
+    buildPriceValues(product, currencies, units, new Date().toISOString())
+  );
 
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState('');
@@ -153,6 +204,20 @@ function ProductPricesModal({
 
   function getCurrentValue(currencyCode, unitId) {
     return priceValues[`${currencyCode}|${unitId}`] ?? '';
+  }
+
+  function handleEffectiveAtChange(value) {
+    setEffectiveAtValue(value);
+    const parsed = parseKabulDateTime(value);
+    if (!parsed) {
+      setFormError('تاریخ و ساعت شروع اعتبار معتبر نیست.');
+      return;
+    }
+
+    setPriceValues(
+      buildPriceValues(product, currencies, units, parsed.toISOString())
+    );
+    setFormError('');
   }
 
   function getDerivedValue(currencyCode, unit) {
@@ -175,15 +240,21 @@ function ProductPricesModal({
       return;
     }
 
+    const effectiveDate = parseKabulDateTime(effectiveAtValue);
+    if (!effectiveDate) {
+      setFormError('تاریخ و ساعت شروع اعتبار معتبر نیست.');
+      return;
+    }
+    const effectiveAt = effectiveDate.toISOString();
+
     const prices = [];
     const removePrices = [];
 
     for (const currency of currencies) {
       for (const unit of units) {
         const value = getCurrentValue(currency.code, unit.unitId).trim();
-        const existing = existingSalePrices.find((price) =>
-          price.currencyCode === currency.code &&
-          price.unitId === unit.unitId
+        const existing = getEffectiveSalePrice(
+          product, unit.unitId, currency.code, effectiveAt
         );
 
         if (value) {
@@ -222,6 +293,7 @@ function ProductPricesModal({
 
     try {
       const updatedProduct = await savePrices(product.id, {
+        effectiveAt,
         prices,
         removePrices,
       });
@@ -291,6 +363,21 @@ function ProductPricesModal({
                 قیمت مستقلِ ثبت‌شده بر قیمت محاسبه‌شده اولویت دارد؛ خالی گذاشتن فیلد واحد فرعی یعنی استفاده از قیمت محاسبه‌شده.
               </small>
             </div>
+
+            <label className="product-prices-effective-field">
+              <span>تاریخ و ساعت شروع اعتبار (به وقت کابل)</span>
+              <input
+                type="datetime-local"
+                value={effectiveAtValue}
+                onChange={(event) => handleEffectiveAtChange(event.target.value)}
+                aria-label="تاریخ و ساعت شروع اعتبار"
+                required
+                disabled={isSaving}
+              />
+              <small>
+                قیمت‌های واردشده از این زمان معتبر می‌شوند؛ قیمت قبلی تا پیش از آن حفظ خواهد شد.
+              </small>
+            </label>
 
             {currencies.length === 0 && (
               <div className="product-prices-empty">

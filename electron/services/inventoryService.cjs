@@ -3086,6 +3086,7 @@ function getInventoryStockList(database, actor) {
   const baseCurrencyCode =
     baseCurrencySetting.setting_value.toUpperCase();
 
+  const purchasePriceAsOf = new Date().toISOString();
 
   // محاسبه موجودی هر کالا از مجموع گردش‌های اسناد ثبت‌نهایی‌شده
   const rows = database.prepare(`
@@ -3167,8 +3168,6 @@ function getInventoryStockList(database, actor) {
     LEFT JOIN stock_totals
       ON stock_totals.product_id = product.id
 
-
-    const purchasePriceAsOf = new Date().toISOString();
 
     /* دریافت قیمت خرید مؤثرِ واحد پایه، فقط در ارز مبنا */
     LEFT JOIN product_prices AS purchase_price

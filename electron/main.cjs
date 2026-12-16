@@ -1194,15 +1194,16 @@ function registerIpcHandlers() {
   // دریافت اطلاعات لازم برای فرم ثبت فروش
   ipcMain.handle(
     'sales:form-options',
-    (event) => {
+    (event, priceAsOf) => {
 
       // دریافت هویت کاربر دارای نشست معتبر
       const actor = requireAuthenticatedSession(event);
 
-      // دریافت اطلاعات فرم با بررسی مجوز ثبت فروش
+      // دریافت اطلاعات فرم و قیمت مؤثر در تاریخ فاکتور
       return getSalesFormOptions(
         database,
-        actor
+        actor,
+        priceAsOf
       );
 
     }
