@@ -4,7 +4,10 @@ const {
   assertPermission,
 } = require('./authorizationService.cjs');
 
-const { getProductUnitCosts } = require('./productPricingUtils.cjs');
+const {
+  getProductUnitCosts,
+  getCategoryPricingRules,
+} = require('./productPricingUtils.cjs');
 
 
 // مقیاس ذخیره قیمت؛ هر واحد پولی به یک میلیون بخش تقسیم می‌شود
@@ -600,6 +603,7 @@ function selectProducts(database, productId = null) {
           p.base_unit_id,
           p.base_quantity_decimal_places,
           p.target_profit_margin_basis_points,
+          p.target_profit_margin_is_custom,
           p.is_active,
           p.created_at,
           p.created_by_user_id,
@@ -625,6 +629,7 @@ function selectProducts(database, productId = null) {
           p.base_unit_id,
           p.base_quantity_decimal_places,
           p.target_profit_margin_basis_points,
+          p.target_profit_margin_is_custom,
           p.is_active,
           p.created_at,
           p.created_by_user_id,
@@ -654,6 +659,10 @@ function selectProducts(database, productId = null) {
   ).get('base_currency_code');
   const baseCurrencyCode = baseCurrencySetting?.setting_value?.toUpperCase() || null;
   const unitCostsByProduct = getProductUnitCosts(database, productIds);
+  const pricingRulesByCategory = getCategoryPricingRules(
+    database,
+    productRows.map((product) => product.category_id)
+  );
 
   // دریافت واحدهای فعال هر محصول
   const unitRows = database.prepare(`
@@ -740,6 +749,10 @@ function selectProducts(database, productId = null) {
       targetProfitMarginBasisPoints: Number(
         row.target_profit_margin_basis_points ?? 0
       ),
+      targetProfitMarginIsCustom: Boolean(
+        row.target_profit_margin_is_custom
+      ) || Number(row.target_profit_margin_basis_points ?? 0) > 0,
+      categoryPricingRules: pricingRulesByCategory.get(row.category_id) || [],
       unitCosts: unitCostsByProduct.get(row.id) || [],
 
       isActive: Boolean(row.is_active),
@@ -1643,7 +1656,8 @@ function saveProductPrices(
         code,
         name,
         is_active,
-        target_profit_margin_basis_points
+        target_profit_margin_basis_points,
+        target_profit_margin_is_custom
       FROM products
       WHERE id = ?
     `).get(productId);
@@ -1674,21 +1688,36 @@ function saveProductPrices(
       throw new Error('درصد سود باید عددی صحیح بین صفر تا ۱۰۰۰ درصد باشد.');
     }
 
+    const hasCustomMarginFlag = typeof input.targetProfitMarginIsCustom === 'boolean';
+    const targetProfitMarginIsCustom = hasCustomMarginFlag
+      ? input.targetProfitMarginIsCustom
+      : (
+        targetProfitMarginBasisPoints > 0 ||
+        Boolean(product.target_profit_margin_is_custom)
+      );
     const previousProfitMarginBasisPoints = Number(
       product.target_profit_margin_basis_points ?? 0
     );
-    const profitMarginChanged = hasTargetProfitMargin
-      && targetProfitMarginBasisPoints !== previousProfitMarginBasisPoints;
+    const previousProfitMarginIsCustom = Boolean(
+      product.target_profit_margin_is_custom
+    ) || previousProfitMarginBasisPoints > 0;
+    const profitMarginChanged = (
+      (hasTargetProfitMargin && targetProfitMarginBasisPoints !== previousProfitMarginBasisPoints) ||
+      (hasCustomMarginFlag && targetProfitMarginIsCustom !== previousProfitMarginIsCustom)
+    );
 
     if (profitMarginChanged) {
       database.prepare(`
         UPDATE products
-        SET target_profit_margin_basis_points = ?,
-            updated_at = ?,
-            updated_by_user_id = ?
+        SET
+          target_profit_margin_basis_points = ?,
+          target_profit_margin_is_custom = ?,
+          updated_at = ?,
+          updated_by_user_id = ?
         WHERE id = ?
       `).run(
-        targetProfitMarginBasisPoints,
+        targetProfitMarginIsCustom ? targetProfitMarginBasisPoints : 0,
+        targetProfitMarginIsCustom ? 1 : 0,
         createdAt,
         actor.id,
         productId
@@ -1968,7 +1997,9 @@ function saveProductPrices(
           targetProfitMarginChange: profitMarginChanged
             ? {
                 previousBasisPoints: previousProfitMarginBasisPoints,
-                newBasisPoints: targetProfitMarginBasisPoints,
+                newBasisPoints: targetProfitMarginIsCustom ? targetProfitMarginBasisPoints : 0,
+                previousIsCustom: previousProfitMarginIsCustom,
+                newIsCustom: targetProfitMarginIsCustom,
               }
             : null,
         },
