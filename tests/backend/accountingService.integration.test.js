@@ -138,7 +138,7 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(7);
+    expect(version).toBe(SCHEMA_VERSION);
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all();
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_account_id',

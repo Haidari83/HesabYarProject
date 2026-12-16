@@ -104,6 +104,28 @@ function calculateDerivedPrice(basePrice, unit, baseUnit) {
   return Number(scaled) / Number(PRICE_SCALE);
 }
 
+// تبدیل درصد سود با دقت صدم درصد به مقدار صحیح قابل ذخیره.
+function parseProfitMarginToBasisPoints(value) {
+  const normalized = normalizePriceInput(value);
+  const match = /^(\d{1,4})(?:\.(\d{1,2}))?$/.exec(normalized);
+  if (!match) return null;
+
+  const whole = BigInt(match[1]);
+  const fraction = BigInt((match[2] || '').padEnd(2, '0') || '0');
+  const basisPoints = whole * 100n + fraction;
+  return basisPoints <= 100_000n ? Number(basisPoints) : null;
+}
+
+// نمایش مقدار مقیاس‌شده قیمت بدون از دست‌دادن دقت.
+function formatScaledPrice(value) {
+  const scaled = BigInt(value);
+  const whole = scaled / PRICE_SCALE;
+  const fraction = String(scaled % PRICE_SCALE)
+    .padStart(6, '0')
+    .replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : String(whole);
+}
+
 function getKabulDateTimeInputValue(date = new Date()) {
   const values = Object.fromEntries(
     new Intl.DateTimeFormat('en-CA', {
@@ -186,6 +208,18 @@ function ProductPricesModal({
     () => getKabulDateTimeInputValue()
   );
 
+  const [profitMarginValue, setProfitMarginValue] = useState(
+    () => formatNumber(
+      Number(product?.targetProfitMarginBasisPoints ?? 0) / 100,
+      { maximumFractionDigits: 2 }
+    )
+  );
+
+  const baseCurrencyCode = product?.baseCurrencyCode || 'AFN';
+  const baseCurrencyCost = (product?.unitCosts || []).find(
+    (cost) => cost.currencyCode === baseCurrencyCode
+  );
+
   const [priceValues, setPriceValues] = useState(() =>
     buildPriceValues(product, currencies, units, new Date().toISOString())
   );
@@ -220,11 +254,46 @@ function ProductPricesModal({
     setFormError('');
   }
 
+  function getAutomaticBasePriceScaled() {
+    if (!baseCurrencyCost) return null;
+
+    const marginBasisPoints = parseProfitMarginToBasisPoints(
+      profitMarginValue
+    );
+    if (marginBasisPoints === null) return null;
+
+    const costScaled = BigInt(baseCurrencyCost.unitCostScaled);
+    const saleScaled = (
+      costScaled * (10_000n + BigInt(marginBasisPoints)) + 5_000n
+    ) / 10_000n;
+
+    return saleScaled <= MAX_SAFE_SCALED ? saleScaled : null;
+  }
+
   function getDerivedValue(currencyCode, unit) {
-    if (!baseUnit || unit.isBaseUnit) return null;
+    if (!baseUnit) return null;
+
+    const baseValue = getCurrentValue(currencyCode, baseUnit.unitId);
+    if (baseValue) {
+      const parsedBaseValue = parsePriceToScaled(baseValue);
+      if (parsedBaseValue === null) return null;
+
+      return unit.isBaseUnit
+        ? Number(parsedBaseValue) / Number(PRICE_SCALE)
+        : calculateDerivedPrice(baseValue, unit, baseUnit);
+    }
+
+    if (currencyCode !== baseCurrencyCode) return null;
+
+    const automaticBasePrice = getAutomaticBasePriceScaled();
+    if (automaticBasePrice === null) return null;
+
+    if (unit.isBaseUnit) {
+      return Number(automaticBasePrice) / Number(PRICE_SCALE);
+    }
 
     return calculateDerivedPrice(
-      getCurrentValue(currencyCode, baseUnit.unitId),
+      formatScaledPrice(automaticBasePrice),
       unit,
       baseUnit
     );
@@ -246,6 +315,14 @@ function ProductPricesModal({
       return;
     }
     const effectiveAt = effectiveDate.toISOString();
+
+    const targetProfitMarginBasisPoints = parseProfitMarginToBasisPoints(
+      profitMarginValue
+    );
+    if (targetProfitMarginBasisPoints === null) {
+      setFormError('درصد سود هدف باید عددی بین صفر تا ۱۰۰۰ و حداکثر دو رقم اعشار باشد.');
+      return;
+    }
 
     const prices = [];
     const removePrices = [];
@@ -296,6 +373,7 @@ function ProductPricesModal({
         effectiveAt,
         prices,
         removePrices,
+        targetProfitMarginBasisPoints,
       });
 
       if (!updatedProduct?.id) {
@@ -363,6 +441,57 @@ function ProductPricesModal({
                 قیمت مستقلِ ثبت‌شده بر قیمت محاسبه‌شده اولویت دارد؛ خالی گذاشتن فیلد واحد فرعی یعنی استفاده از قیمت محاسبه‌شده.
               </small>
             </div>
+
+            <section className="product-profit-settings">
+              <label className="product-prices-field">
+                <span className="product-prices-field-label">
+                  درصد سود هدف
+                </span>
+                <span className="product-prices-input-wrap product-profit-input-wrap">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={profitMarginValue}
+                    onChange={(event) => {
+                      setProfitMarginValue(normalizePriceInput(event.target.value));
+                      setFormError('');
+                    }}
+                    aria-label="درصد سود هدف"
+                    disabled={isSaving}
+                    autoComplete="off"
+                  />
+                  <small>٪</small>
+                </span>
+                <small className="product-prices-hint">
+                  این درصد به بهای تمام‌شده افزوده می‌شود. در صورت ثبت قیمت فروش دستی، قیمت دستی اولویت دارد.
+                </small>
+              </label>
+
+              <div className="product-profit-cost-preview">
+                <span>بهای تمام‌شده واحد پایه ({baseCurrencyCode})</span>
+                <strong>
+                  {baseCurrencyCost
+                    ? formatNumber(baseCurrencyCost.unitCost, { maximumFractionDigits: 6 })
+                    : 'پس از ثبت ورود کالا محاسبه می‌شود'}
+                </strong>
+                {baseCurrencyCost?.isLastKnown && (
+                  <small>موجودی فعلی تمام شده است؛ آخرین بهای ثبت‌شده نمایش داده می‌شود.</small>
+                )}
+                {baseCurrencyCost && (
+                  <>
+                    <span>قیمت فروش پیشنهادی با سود هدف</span>
+                    <strong>
+                      {getAutomaticBasePriceScaled() === null
+                        ? 'قابل محاسبه نیست'
+                        : formatNumber(
+                            Number(getAutomaticBasePriceScaled()) / Number(PRICE_SCALE),
+                            { maximumFractionDigits: 6 }
+                          )}
+                    </strong>
+                  </>
+                )}
+              </div>
+            </section>
 
             <label className="product-prices-effective-field">
               <span>تاریخ و ساعت شروع اعتبار (به وقت کابل)</span>
@@ -435,7 +564,11 @@ function ProductPricesModal({
 
                         {unit.isBaseUnit ? (
                           <small className="product-prices-hint">
-                            مبنای محاسبه قیمت واحدهای دیگر
+                            {value
+                              ? 'قیمت فروش دستی؛ بر قیمت محاسبه‌شده اولویت دارد.'
+                              : getDerivedValue(currency.code, unit) !== null
+                                ? 'خالی گذاشتن فیلد یعنی استفاده از قیمت بهای تمام‌شده به‌علاوه سود هدف.'
+                                : 'مبنای محاسبه قیمت واحدهای دیگر'}
                           </small>
                         ) : value ? (
                           <small className="product-prices-hint">
@@ -449,7 +582,9 @@ function ProductPricesModal({
                           </small>
                         ) : (
                           <small className="product-prices-hint">
-                            برای محاسبه خودکار، قیمت واحد پایه را وارد کن.
+                            {currency.code === baseCurrencyCode && baseCurrencyCost
+                              ? 'قیمت واحد از بهای تمام‌شده، سود هدف و نسبت تبدیل محاسبه می‌شود.'
+                              : 'برای محاسبه خودکار، ابتدا قیمت واحد پایه را مشخص کن.'}
                           </small>
                         )}
                       </label>
