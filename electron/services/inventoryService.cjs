@@ -1226,6 +1226,73 @@ function createInventoryEntryDraft(
     );
 
 
+    // اعتبارسنجی و ثبت هزینه‌های جانبی خرید؛ نرخ تبدیل هر هزینه در زمان ورود ثابت می‌ماند.
+    const rawAdditionalCosts = input.additionalCosts ?? [];
+    if (!Array.isArray(rawAdditionalCosts) || rawAdditionalCosts.length > 100) {
+      throw new Error('فهرست هزینه‌های جانبی معتبر نیست؛ حداکثر ۱۰۰ ردیف مجاز است.');
+    }
+
+    const validatedAdditionalCosts = [];
+    if (input.documentType === 'purchase') {
+      for (let index = 0; index < rawAdditionalCosts.length; index += 1) {
+        const cost = rawAdditionalCosts[index];
+        if (!cost || typeof cost !== 'object' || Array.isArray(cost)) {
+          throw new Error(`اطلاعات هزینه جانبی ردیف ${index + 1} معتبر نیست.`);
+        }
+
+        const description = getOptionalInventoryText(
+          cost.description,
+          `شرح هزینه جانبی ردیف ${index + 1}`,
+          200
+        );
+        const rawAmount = String(cost.amount ?? '').trim();
+        if (!description && !rawAmount) continue;
+        if (!description || !rawAmount) {
+          throw new Error(`شرح و مبلغ هزینه جانبی ردیف ${index + 1} را کامل کن.`);
+        }
+
+        const amountScaled = parseInventoryDecimal(
+          cost.amount,
+          `مبلغ هزینه جانبی ردیف ${index + 1}`,
+          6
+        );
+        const currencyCode = String(
+          cost.currencyCode || baseCurrencyCode
+        ).trim().toUpperCase();
+
+        if (!findCurrency.get(currencyCode)) {
+          throw new Error(`ارز هزینه جانبی ردیف ${index + 1} فعال یا معتبر نیست.`);
+        }
+
+        const exchangeRate = getInventoryExchangeRate(
+          database,
+          currencyCode,
+          baseCurrencyCode,
+          documentDate
+        );
+
+        validatedAdditionalCosts.push({
+          id: crypto.randomUUID(),
+          lineNumber: validatedAdditionalCosts.length + 1,
+          description,
+          amountScaled: Number(amountScaled),
+          currencyCode,
+          exchangeRateNum: exchangeRate.rateNum,
+          exchangeRateDen: exchangeRate.rateDen,
+        });
+      }
+    } else if (rawAdditionalCosts.length > 0) {
+      throw new Error('هزینه‌های جانبی فقط برای سند خرید قابل ثبت هستند.');
+    }
+
+
+    const additionalCostBaseTotal = validatedAdditionalCosts.reduce((sum, cost) => {
+      const amount = BigInt(cost.amountScaled);
+      const rateNum = BigInt(cost.exchangeRateNum);
+      const rateDen = BigInt(cost.exchangeRateDen);
+      return sum + ((amount * rateNum + rateDen / 2n) / rateDen);
+    }, 0n);
+
     // اعتبارسنجی روش تسویه خرید؛ محل پرداخت از حساب‌های دارایی انتخاب می‌شود.
     let paymentAmountScaled = 0n;
     let paymentBaseAmountScaled = 0n;
@@ -1375,6 +1442,8 @@ function createInventoryEntryDraft(
 
         remainingGoodsPayableBase += totals.baseAmount - allocatedAdvanceBase;
       }
+      const remainingTotalPayableBase =
+        remainingGoodsPayableBase + additionalCostBaseTotal;
 
       if (hasOutstandingBalance) {
         paymentAmountScaled = parseInventoryDecimal(
@@ -1390,23 +1459,24 @@ function createInventoryEntryDraft(
             ) / BigInt(marketRate.rateDen)
           : 0n;
 
-        if (paymentBaseAmountScaled > remainingGoodsPayableBase) {
-          throw new Error('مبلغ پرداخت‌شده از مانده بدهی پس از کسر پیش‌پرداخت قبلی بیشتر است.');
+        if (paymentBaseAmountScaled > remainingTotalPayableBase) {
+          throw new Error('مبلغ پرداخت‌شده از مانده کل خرید پس از کسر پیش‌پرداخت قبلی و هزینه‌های جانبی بیشتر است.');
         }
       } else {
-        // بدون مانده: مانده واقعی پس از کسر پیش‌پرداخت‌های قبلی خودکار پرداخت می‌شود.
-        paymentAmountScaled = remainingGoodsPayableBase > 0n
+        // بدون مانده: مانده کالا و هزینه‌های جانبی سرمایه‌ای خودکار پرداخت می‌شود.
+        paymentAmountScaled = remainingTotalPayableBase > 0n
           ? (
-              remainingGoodsPayableBase * BigInt(marketRate.rateDen)
+              remainingTotalPayableBase * BigInt(marketRate.rateDen)
               + BigInt(marketRate.rateNum) / 2n
             ) / BigInt(marketRate.rateNum)
           : 0n;
-        paymentBaseAmountScaled = remainingGoodsPayableBase;
+        paymentBaseAmountScaled = remainingTotalPayableBase;
       }
 
       if (
         paymentAmountScaled > BigInt(Number.MAX_SAFE_INTEGER) ||
-        paymentBaseAmountScaled > BigInt(Number.MAX_SAFE_INTEGER)
+        paymentBaseAmountScaled > BigInt(Number.MAX_SAFE_INTEGER) ||
+        (paymentAmountScaled > 0n && paymentBaseAmountScaled <= 0n)
       ) {
         throw new Error('مبلغ پرداخت از محدوده مجاز حسابداری بیشتر است.');
       }
@@ -1436,65 +1506,6 @@ function createInventoryEntryDraft(
           );
         }
       }
-    }
-
-    // اعتبارسنجی و ثبت هزینه‌های جانبی خرید؛ نرخ تبدیل هر هزینه در زمان ورود ثابت می‌ماند.
-    const rawAdditionalCosts = input.additionalCosts ?? [];
-    if (!Array.isArray(rawAdditionalCosts) || rawAdditionalCosts.length > 100) {
-      throw new Error('فهرست هزینه‌های جانبی معتبر نیست؛ حداکثر ۱۰۰ ردیف مجاز است.');
-    }
-
-    const validatedAdditionalCosts = [];
-    if (input.documentType === 'purchase') {
-      for (let index = 0; index < rawAdditionalCosts.length; index += 1) {
-        const cost = rawAdditionalCosts[index];
-        if (!cost || typeof cost !== 'object' || Array.isArray(cost)) {
-          throw new Error(`اطلاعات هزینه جانبی ردیف ${index + 1} معتبر نیست.`);
-        }
-
-        const description = getOptionalInventoryText(
-          cost.description,
-          `شرح هزینه جانبی ردیف ${index + 1}`,
-          200
-        );
-        const rawAmount = String(cost.amount ?? '').trim();
-        if (!description && !rawAmount) continue;
-        if (!description || !rawAmount) {
-          throw new Error(`شرح و مبلغ هزینه جانبی ردیف ${index + 1} را کامل کن.`);
-        }
-
-        const amountScaled = parseInventoryDecimal(
-          cost.amount,
-          `مبلغ هزینه جانبی ردیف ${index + 1}`,
-          6
-        );
-        const currencyCode = String(
-          cost.currencyCode || baseCurrencyCode
-        ).trim().toUpperCase();
-
-        if (!findCurrency.get(currencyCode)) {
-          throw new Error(`ارز هزینه جانبی ردیف ${index + 1} فعال یا معتبر نیست.`);
-        }
-
-        const exchangeRate = getInventoryExchangeRate(
-          database,
-          currencyCode,
-          baseCurrencyCode,
-          documentDate
-        );
-
-        validatedAdditionalCosts.push({
-          id: crypto.randomUUID(),
-          lineNumber: validatedAdditionalCosts.length + 1,
-          description,
-          amountScaled: Number(amountScaled),
-          currencyCode,
-          exchangeRateNum: exchangeRate.rateNum,
-          exchangeRateDen: exchangeRate.rateDen,
-        });
-      }
-    } else if (rawAdditionalCosts.length > 0) {
-      throw new Error('هزینه‌های جانبی فقط برای سند خرید قابل ثبت هستند.');
     }
 
     // تولید شناسه و شماره یکتای سند
