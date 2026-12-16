@@ -450,11 +450,15 @@ function getInventoryEntryFormOptions(
     || financialPermissions.has('finance.money.view')
     || financialPermissions.has('finance.money.manage');
 
-  const canCreateParty = actor.role === 'admin' || Boolean(database.prepare(`
-    SELECT 1 FROM user_permissions
-    WHERE user_id = ? AND permission_key = 'parties.create'
-    LIMIT 1
-  `).get(actor.id));
+  const canCreateParty = actor.role === 'admin' || (() => {
+    const permissions = new Set(database.prepare(`
+      SELECT permission_key
+      FROM user_permissions
+      WHERE user_id = ?
+        AND permission_key IN ('parties.create', 'parties.view')
+    `).all(actor.id).map((row) => row.permission_key));
+    return permissions.has('parties.create') && permissions.has('parties.view');
+  })();
 
   const paymentSources = [];
   if (canViewPaymentSources) {
@@ -1440,6 +1444,9 @@ function createInventoryEntryDraft(
       for (let index = 0; index < rawAllocations.length; index += 1) {
         const allocation = rawAllocations[index];
         if (allocation?.sourceType !== 'supplier_advance') continue;
+        if (!sourcePartyId) {
+          throw new Error('برای استفاده از پیش‌پرداخت، ابتدا تأمین‌کننده را انتخاب کنید.');
+        }
         if (allocation.sourceId !== 'supplier-advance' || !advanceAccount) {
           throw new Error('حساب پیش‌پرداخت تأمین‌کننده فعال یا معتبر نیست.');
         }
