@@ -167,7 +167,7 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(9);
+    expect(version).toBe(10);
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all();
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
