@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 
 /* =========================================
@@ -2433,6 +2433,7 @@ function migrateVersion1To2(database) {
           loan_due_date IS NULL OR
           (date(loan_due_date) IS NOT NULL AND date(loan_due_date) = loan_due_date)
         ),
+        loan_id TEXT,
         memo TEXT NOT NULL CHECK (length(trim(memo)) > 0),
         source_type TEXT NOT NULL,
         source_id TEXT NOT NULL,
@@ -2714,6 +2715,26 @@ function migrateVersion4To5(database) {
   }
 }
 
+/* =========================================
+   مهاجرت نسخه ۵ به نسخه ۶؛ شناسه مستقل هر قرض
+========================================= */
+function migrateVersion5To6(database) {
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    const columns = database.prepare('PRAGMA table_info(journal_entries)').all();
+    if (!columns.some((column) => column.name === 'loan_id')) {
+      database.exec('ALTER TABLE journal_entries ADD COLUMN loan_id TEXT');
+    }
+
+    database.exec('PRAGMA user_version = 6');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
 // شناسه مدیر اولیه برای ثبت مالکیت صندوق پیش‌فرض در زمان مهاجرت.
 // اگر پایگاه داده هنوز مدیر نداشته باشد (اجرای نصب اولیه)، ایجاد صندوق به پس از setup موکول نمی‌شود؛
 // به همین دلیل ستون مالک ایجادکننده برای صندوق پیش‌فرض در نسخه ۲ اختیاری باقی می‌ماند.
@@ -2785,6 +2806,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 4) {
         migrateVersion4To5(database);
         appliedVersion = 5;
+      } else if (appliedVersion === 5) {
+        migrateVersion5To6(database);
+        appliedVersion = 6;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`

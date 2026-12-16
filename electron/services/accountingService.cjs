@@ -226,6 +226,7 @@ function getPartyLoanBalance(
   accountCode,
   partyId,
   currencyCode,
+  loanId,
   loanDueDate,
   normalSide,
   asOfDate
@@ -241,9 +242,10 @@ function getPartyLoanBalance(
       AND line.party_id = ?
       AND line.currency_code = ?
       AND entry.status = 'posted'
+      AND entry.loan_id IS ?
       AND entry.loan_due_date IS ?
       AND date(entry.entry_date) <= date(?)
-  `).get(accountCode, partyId, currencyCode, loanDueDate, asOfDate);
+  `).get(accountCode, partyId, currencyCode, loanId, loanDueDate, asOfDate);
 
   const sign = normalSide === 'debit' ? 1n : -1n;
   const nativeScaled = BigInt(row?.nativeMovement || 0) * sign;
@@ -344,6 +346,8 @@ function assertPeriodOpen(database, date) {
 function createJournalEntry(database, actor, input) {
   const entryDate = validateDate(input.entryDate);
   const loanDueDate = input.loanDueDate ? validateDate(input.loanDueDate) : null;
+  const loanId = input.loanId ? String(input.loanId).trim() : null;
+  if (loanId && loanId.length > 100) throw new Error('شناسه قرض معتبر نیست.');
   const memo = String(input.memo || '').trim();
   if (!memo || memo.length > 500) throw new Error('شرح سند باید بین ۱ تا ۵۰۰ نویسه باشد.');
   if (!Array.isArray(input.lines) || input.lines.length < 2 || input.lines.length > 200) {
@@ -441,16 +445,17 @@ function createJournalEntry(database, actor, input) {
 
   database.prepare(`
     INSERT INTO journal_entries (
-      id, entry_number, entry_date, loan_due_date, memo,
+      id, entry_number, entry_date, loan_due_date, loan_id, memo,
       source_type, source_id, event_type,
       total_debit_base_scaled, total_credit_base_scaled,
       status, reversal_of_entry_id, created_at, created_by_user_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, ?, ?)
   `).run(
     entryId,
     entryNumber,
     entryDate,
     loanDueDate,
+    loanId,
     memo,
     input.sourceType,
     input.sourceId,
@@ -1141,6 +1146,7 @@ function reverseJournalEntry(database, actor, entryId, reason = '') {
         entry_number AS entryNumber,
         entry_date AS entryDate,
         loan_due_date AS loanDueDate,
+        loan_id AS loanId,
         source_type AS sourceType
       FROM journal_entries
       WHERE id = ? AND status = 'posted' AND reversal_of_entry_id IS NULL
@@ -1178,6 +1184,7 @@ function reverseJournalEntry(database, actor, entryId, reason = '') {
     const result = createJournalEntry(database, actor, {
       entryDate: getLocalDate(),
       loanDueDate: original.loanDueDate,
+      loanId: original.loanId,
       memo: `برگشت سند ${original.entryNumber}: ${normalizedReason}`,
       sourceType: 'journal_reversal',
       sourceId: original.id,
@@ -1366,6 +1373,7 @@ function createFinancialVoucher(database, actor, input) {
     throw new Error('تاریخ سررسید قرض نمی‌تواند پیش از تاریخ دریافت یا پرداخت آن باشد.');
   }
   let loanDueDateForEntry = dueDate;
+  let loanIdForEntry = isLoanOrigination ? crypto.randomUUID() : null;
   const memo = String(input.memo || '').trim();
   if (!memo || memo.length > 300) throw new Error('شرح تراکنش را وارد کن.');
   const amountScaled = parseScaledAmount(input.amount, 'مبلغ');
@@ -1659,13 +1667,17 @@ function createFinancialVoucher(database, actor, input) {
       if (!allowedLoanCodes.includes(loanAccountCode)) {
         throw new Error('قرض موردنظر برای تسویه معتبر نیست.');
       }
+      const loanId = input.loanId ? String(input.loanId).trim() : null;
+      if (loanId && loanId.length > 100) throw new Error('شناسه قرض معتبر نیست.');
       const loanDueDate = input.loanDueDate ? validateDate(input.loanDueDate) : null;
+      loanIdForEntry = loanId;
       loanDueDateForEntry = loanDueDate;
       const outstanding = getPartyLoanBalance(
         database,
         loanAccountCode,
         partyId,
         sourceLocation.currencyCode,
+        loanId,
         loanDueDate,
         isReceived ? 'debit' : 'credit',
         entryDate
@@ -1722,6 +1734,7 @@ function createFinancialVoucher(database, actor, input) {
       sourceType,
       sourceId,
       eventType,
+      loanId: loanIdForEntry,
       loanDueDate: loanDueDateForEntry,
       lines,
     });
@@ -1917,6 +1930,7 @@ function getFinancialReports(database, actor, filters = {}, options = {}) {
       line.party_id AS partyId,
       COALESCE(party.name, 'بدون طرف‌حساب مشخص') AS partyName,
       line.currency_code AS currencyCode,
+      entry.loan_id AS loanId,
       entry.loan_due_date AS loanDueDate,
       SUM(CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END) AS rawNativeScaled,
       SUM(CASE WHEN line.side = 'debit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END) AS rawBaseScaled
@@ -1927,7 +1941,7 @@ function getFinancialReports(database, actor, filters = {}, options = {}) {
     LEFT JOIN parties AS party ON party.id = line.party_id
     WHERE account.code IN ('1109', '1203', '2106', '2201')
       AND date(entry.entry_date) <= date(?)
-    GROUP BY account.code, line.party_id, line.currency_code, entry.loan_due_date
+    GROUP BY account.code, line.party_id, line.currency_code, entry.loan_id, entry.loan_due_date
     HAVING rawNativeScaled <> 0
     ORDER BY partyName, entry.loan_due_date, account.code, line.currency_code
   `).all(toDate).map((row) => {
@@ -1941,6 +1955,7 @@ function getFinancialReports(database, actor, filters = {}, options = {}) {
       partyId: row.partyId,
       partyName: row.partyName,
       currencyCode: row.currencyCode,
+      loanId: row.loanId,
       loanDueDate: row.loanDueDate,
       direction: isBorrowed ? 'borrowed' : 'lent',
       balanceScaled,
