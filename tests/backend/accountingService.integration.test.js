@@ -274,7 +274,7 @@ describe('موتور حسابداری یکپارچه', () => {
       WHERE id = ?
     `);
 
-    expect(migratedVersion).toBe(9);
+    expect(migratedVersion).toBe(10);
     expect(readPaymentFields.get('migration-v8-draft')).toMatchObject({
       status: 'draft',
       payment_account_id: 'account-1101',
