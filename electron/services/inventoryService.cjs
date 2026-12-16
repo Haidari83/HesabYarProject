@@ -425,9 +425,7 @@ function getInventoryEntryFormOptions(
     ORDER BY party.name COLLATE NOCASE ASC
   `).all();
 
-  // دریافت مجوزهای لازم برای نمایش حساب‌های دارایی محل پرداخت.
-  // کاربرانی که مجوز مشاهده/مدیریت صندوق‌ها یا سرفصل‌های مالی را دارند
-  // باید بتوانند حساب‌های ثبت‌شده خود را در این فرم نیز ببینند.
+  // فهرست مجاز منابع واقعی تسویه: صندوق، بانک و پیش‌پرداخت همین تأمین‌کننده.
   const financialPermissionRows = actor.role === 'admin'
     ? []
     : database.prepare(`
@@ -442,67 +440,98 @@ function getInventoryEntryFormOptions(
             'finance.transactions.create'
           )
       `).all(actor.id);
-
-  const financialPermissions = new Set(
-    financialPermissionRows.map((row) => row.permission_key)
-  );
+  const financialPermissions = new Set(financialPermissionRows.map((row) => row.permission_key));
   const canCreateFinancialTransaction = actor.role === 'admin'
     || financialPermissions.has('finance.transactions.create');
-  const canViewAllPaymentAccounts = actor.role === 'admin'
+  const canViewPaymentSources = actor.role === 'admin'
+    || canCreateFinancialTransaction
     || financialPermissions.has('finance.accounts.view')
     || financialPermissions.has('finance.accounts.manage')
-    || canCreateFinancialTransaction;
-  const canViewMoneyLocations = actor.role === 'admin'
     || financialPermissions.has('finance.money.view')
     || financialPermissions.has('finance.money.manage');
 
-  // تمام حساب‌های داراییِ قابل ثبت نمایش داده می‌شوند.
-  // اگر دسترسی کاربر فقط به صندوق‌ها و بانک‌ها محدود است،
-  // حساب‌های متصل به محل‌های پولی فعال در فهرست قرار می‌گیرند.
-  const paymentAccounts = canViewAllPaymentAccounts || canViewMoneyLocations
-    ? database.prepare(`
-        SELECT
-          account.id,
-          account.code,
-          account.name,
-          COALESCE((
-            SELECT SUM(
-              CASE
-                WHEN line.side = 'debit' THEN line.base_amount_scaled
-                ELSE -line.base_amount_scaled
-              END
-            )
-            FROM journal_lines AS line
-            JOIN journal_entries AS entry
-              ON entry.id = line.journal_entry_id
-             AND entry.status = 'posted'
-            WHERE line.account_id = account.id
-          ), 0) AS balanceBaseScaled,
-          COALESCE((
-            SELECT GROUP_CONCAT(DISTINCT location.name)
-            FROM money_locations AS location
-            WHERE location.account_id = account.id
-              AND location.is_active = 1
-          ), '') AS moneyLocationNames
-        FROM chart_of_accounts AS account
-        WHERE account.account_type = 'asset'
-          AND account.is_postable = 1
-          AND account.is_active = 1
-          AND account.id <> (
-            SELECT account_id FROM account_mappings
-            WHERE mapping_key = 'inventory' LIMIT 1
+  const canCreateParty = actor.role === 'admin' || (() => {
+    const permissions = new Set(database.prepare(`
+      SELECT permission_key
+      FROM user_permissions
+      WHERE user_id = ?
+        AND permission_key IN ('parties.create', 'parties.view')
+    `).all(actor.id).map((row) => row.permission_key));
+    return permissions.has('parties.create') && permissions.has('parties.view');
+  })();
+
+  const paymentSources = [];
+  if (canViewPaymentSources) {
+    const moneyLocationRows = database.prepare(`
+      SELECT
+        location.id AS id,
+        location.name AS name,
+        location.location_type AS locationType,
+        location.currency_code AS currencyCode,
+        account.id AS accountId,
+        account.code AS accountCode,
+        account.name AS accountName,
+        COALESCE((
+          SELECT SUM(
+            CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END
           )
-          ${canViewAllPaymentAccounts ? '' : `
-            AND EXISTS (
-              SELECT 1
-              FROM money_locations AS location
-              WHERE location.account_id = account.id
-                AND location.is_active = 1
-            )
-          `}
-        ORDER BY account.code ASC
-      `).all()
-    : [];
+          FROM journal_lines AS line
+          JOIN journal_entries AS entry
+            ON entry.id = line.journal_entry_id AND entry.status = 'posted'
+          WHERE line.money_location_id = location.id
+            AND line.currency_code = location.currency_code
+        ), 0) AS balanceScaled
+      FROM money_locations AS location
+      JOIN chart_of_accounts AS account ON account.id = location.account_id
+      WHERE location.is_active = 1
+        AND location.location_type IN ('cash', 'bank')
+        AND account.account_type = 'asset'
+        AND account.is_postable = 1
+        AND account.is_active = 1
+      ORDER BY
+        CASE location.location_type WHEN 'cash' THEN 0 ELSE 1 END,
+        location.name COLLATE NOCASE ASC
+    `).all();
+
+    for (const row of moneyLocationRows) {
+      paymentSources.push({
+        id: row.id,
+        sourceType: 'money_location',
+        name: row.name,
+        locationType: row.locationType,
+        currencyCode: row.currencyCode,
+        accountId: row.accountId,
+        accountCode: row.accountCode,
+        accountName: row.accountName,
+        balanceScaled: Number(row.balanceScaled || 0),
+      });
+    }
+
+    const supplierAdvance = database.prepare(`
+      SELECT account.id AS accountId, account.code AS accountCode, account.name AS accountName
+      FROM account_mappings AS mapping
+      JOIN chart_of_accounts AS account ON account.id = mapping.account_id
+      WHERE mapping.mapping_key = 'supplier_advances'
+        AND account.account_type = 'asset'
+        AND account.is_postable = 1
+        AND account.is_active = 1
+      LIMIT 1
+    `).get();
+
+    if (supplierAdvance) {
+      paymentSources.push({
+        id: 'supplier-advance',
+        sourceType: 'supplier_advance',
+        name: 'پیش‌پرداخت تأمین‌کننده',
+        locationType: null,
+        currencyCode: null,
+        accountId: supplierAdvance.accountId,
+        accountCode: supplierAdvance.accountCode,
+        accountName: supplierAdvance.accountName,
+        balanceScaled: null,
+      });
+    }
+  }
 
   // تحویل اطلاعات آماده‌شده به رابط کاربری
   return {
@@ -517,8 +546,9 @@ function getInventoryEntryFormOptions(
 
     suppliers,
 
-    paymentAccounts,
-
+    paymentSources,
+    paymentAccounts: paymentSources,
+    canCreateParty,
     canCreateFinancialTransaction,
 
   };
@@ -1346,7 +1376,326 @@ function createInventoryEntryDraft(
     let paymentExchangeRateNum = null;
     let paymentExchangeRateDen = null;
     let hasOutstandingBalance = false;
+    let paymentMoneyLocationId = null;
+    let validatedPaymentAllocations = [];
 
+    if (input.documentType === 'purchase') {
+      assertPermission(database, actor, 'finance.transactions.create');
+
+      if (Array.isArray(input.paymentAllocations)) {
+      const rawAllocations = input.paymentAllocations;
+      if (!Array.isArray(rawAllocations) || rawAllocations.length === 0 || rawAllocations.length > 20) {
+        throw new Error('حداقل یک و حداکثر ۲۰ ردیف برای منابع پرداخت لازم است.');
+      }
+
+      hasOutstandingBalance = input.hasOutstandingBalance === true;
+
+      const goodsTotalsByCurrency = new Map();
+      for (const item of validatedItems) {
+        const currencyCode = item.currencyCode;
+        const quantity = BigInt(item.quantityScaled);
+        const nativeAmount = (quantity * BigInt(item.unitPriceScaled) + 500_000n) / 1_000_000n;
+        const unitCostNumerator = BigInt(item.unitPriceScaled)
+          * BigInt(item.exchangeRateNum)
+          * BigInt(item.conversionDen);
+        const unitCostDenominator = BigInt(item.exchangeRateDen)
+          * BigInt(item.conversionNum);
+        const goodsUnitCost = (unitCostNumerator + unitCostDenominator / 2n) / unitCostDenominator;
+        const lineBaseCost = (
+          BigInt(item.baseQuantityScaled) * goodsUnitCost + 500_000n
+        ) / 1_000_000n;
+        const current = goodsTotalsByCurrency.get(currencyCode) || { nativeAmount: 0n, baseAmount: 0n };
+        current.nativeAmount += nativeAmount;
+        current.baseAmount += lineBaseCost;
+        goodsTotalsByCurrency.set(currencyCode, current);
+      }
+
+      const goodsBaseTotal = [...goodsTotalsByCurrency.values()]
+        .reduce((sum, totals) => sum + totals.baseAmount, 0n);
+      let remainingPaymentBase = goodsBaseTotal + additionalCostBaseTotal;
+      if (goodsBaseTotal <= 0n || remainingPaymentBase <= 0n
+        || remainingPaymentBase > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error('جمع ارزش خرید و هزینه‌های جانبی برای محاسبه پرداخت معتبر نیست.');
+      }
+
+      const supplierPartyId = sourcePartyId || 'system-party-public-supplier';
+      const advanceAccount = database.prepare(`
+        SELECT account.id, account.code, account.name
+        FROM account_mappings AS mapping
+        JOIN chart_of_accounts AS account ON account.id = mapping.account_id
+        WHERE mapping.mapping_key = 'supplier_advances'
+          AND account.account_type = 'asset'
+          AND account.is_postable = 1
+          AND account.is_active = 1
+        LIMIT 1
+      `).get();
+
+      const remainingGoods = new Map(
+        [...goodsTotalsByCurrency.entries()].map(([code, totals]) => [code, {
+          nativeAmount: totals.nativeAmount,
+          baseAmount: totals.baseAmount,
+        }])
+      );
+      const advanceBalances = new Map();
+      const allocatedPayments = [];
+      const moneyLocationUsage = new Map();
+
+      // پیش‌پرداخت فقط با انتخاب صریح کاربر و برای همان تأمین‌کننده و همان ارز مصرف می‌شود.
+      for (let index = 0; index < rawAllocations.length; index += 1) {
+        const allocation = rawAllocations[index];
+        if (allocation?.sourceType !== 'supplier_advance') continue;
+        if (!sourcePartyId) {
+          throw new Error('برای استفاده از پیش‌پرداخت، ابتدا تأمین‌کننده را انتخاب کنید.');
+        }
+        if (allocation.sourceId !== 'supplier-advance' || !advanceAccount) {
+          throw new Error('حساب پیش‌پرداخت تأمین‌کننده فعال یا معتبر نیست.');
+        }
+        if (allocation.autoAmount === true) {
+          throw new Error('مبلغ پیش‌پرداخت تأمین‌کننده باید به‌صورت دستی وارد شود.');
+        }
+
+        const currencyCode = String(allocation.currencyCode || '').trim().toUpperCase();
+        if (!findCurrency.get(currencyCode)) throw new Error('ارز پیش‌پرداخت تأمین‌کننده فعال یا معتبر نیست.');
+        const payable = remainingGoods.get(currencyCode);
+        if (!payable || payable.nativeAmount <= 0n || payable.baseAmount <= 0n) {
+          throw new Error(`برای تأمین‌کننده در ارز ${currencyCode} بدهی قابل تسویه‌ای وجود ندارد.`);
+        }
+
+        if (!advanceBalances.has(currencyCode)) {
+          const balance = database.prepare(`
+            SELECT
+              COALESCE(SUM(CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END), 0) AS nativeScaled,
+              COALESCE(SUM(CASE WHEN line.side = 'debit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END), 0) AS baseScaled
+            FROM journal_lines AS line
+            JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+            WHERE line.account_id = ?
+              AND line.party_id = ?
+              AND line.currency_code = ?
+              AND entry.status = 'posted'
+              AND date(entry.entry_date) <= date(?)
+          `).get(advanceAccount.id, supplierPartyId, currencyCode, documentDate);
+          advanceBalances.set(currencyCode, {
+            nativeAmount: BigInt(balance?.nativeScaled || 0),
+            baseAmount: BigInt(balance?.baseScaled || 0),
+          });
+        }
+
+        const availableAdvance = advanceBalances.get(currencyCode);
+        const amountScaled = parseInventoryDecimal(
+          allocation.amount,
+          'مبلغ پیش‌پرداخت تخصیصی',
+          6,
+          true
+        );
+        if (amountScaled <= 0n) {
+          allocatedPayments.push({
+            lineNumber: index + 1,
+            sourceType: 'supplier_advance',
+            sourceId: 'supplier-advance',
+            accountId: advanceAccount.id,
+            moneyLocationId: null,
+            amountScaled: 0n,
+            currencyCode,
+            exchangeRateNum: 1n,
+            exchangeRateDen: 1n,
+            baseAmountScaled: 0n,
+          });
+          continue;
+        }
+        if (amountScaled > availableAdvance.nativeAmount) {
+          throw new Error(`مانده پیش‌پرداخت تأمین‌کننده در ارز ${currencyCode} کافی نیست.`);
+        }
+        if (amountScaled > payable.nativeAmount) {
+          throw new Error(`مبلغ پیش‌پرداخت در ارز ${currencyCode} از بدهی همان ارز بیشتر است.`);
+        }
+
+        const payableBase = amountScaled === payable.nativeAmount
+          ? payable.baseAmount
+          : (payable.baseAmount * amountScaled + payable.nativeAmount / 2n) / payable.nativeAmount;
+        const advanceBase = amountScaled === availableAdvance.nativeAmount
+          ? availableAdvance.baseAmount
+          : (availableAdvance.baseAmount * amountScaled + availableAdvance.nativeAmount / 2n) / availableAdvance.nativeAmount;
+        if (payableBase <= 0n || advanceBase <= 0n
+          || payableBase > BigInt(Number.MAX_SAFE_INTEGER)
+          || advanceBase > BigInt(Number.MAX_SAFE_INTEGER)) {
+          throw new Error('ارزش پیش‌پرداخت تخصیص‌یافته معتبر نیست.');
+        }
+
+        allocatedPayments.push({
+          lineNumber: index + 1,
+          sourceType: 'supplier_advance',
+          sourceId: 'supplier-advance',
+          accountId: advanceAccount.id,
+          moneyLocationId: null,
+          amountScaled,
+          currencyCode,
+          exchangeRateNum: payableBase,
+          exchangeRateDen: amountScaled,
+          baseAmountScaled: payableBase,
+          advanceBookValueScaled: advanceBase,
+        });
+
+        payable.nativeAmount -= amountScaled;
+        payable.baseAmount -= payableBase;
+        availableAdvance.nativeAmount -= amountScaled;
+        availableAdvance.baseAmount -= advanceBase;
+        remainingPaymentBase -= payableBase;
+      }
+
+      // پرداخت از صندوق و بانک؛ ارز هر منبع همان ارز ثبت‌شده برای آن محل پولی است.
+      for (let index = 0; index < rawAllocations.length; index += 1) {
+        const allocation = rawAllocations[index];
+        if (allocation?.sourceType === 'supplier_advance') continue;
+        if (allocation?.sourceType !== 'money_location') {
+          throw new Error('نوع منبع پرداخت معتبر نیست.');
+        }
+
+        const sourceId = getOptionalInventoryText(allocation.sourceId, 'محل پولی پرداخت', 100);
+        if (!sourceId) throw new Error('محل صندوق یا بانک را انتخاب کنید.');
+        const source = database.prepare(`
+          SELECT
+            location.id,
+            location.name,
+            location.location_type AS locationType,
+            location.currency_code AS currencyCode,
+            account.id AS accountId,
+            account.name AS accountName
+          FROM money_locations AS location
+          JOIN chart_of_accounts AS account ON account.id = location.account_id
+          WHERE location.id = ?
+            AND location.is_active = 1
+            AND location.location_type IN ('cash', 'bank')
+            AND account.account_type = 'asset'
+            AND account.is_postable = 1
+            AND account.is_active = 1
+          LIMIT 1
+        `).get(sourceId);
+        if (!source) throw new Error('منبع پرداخت باید صندوق یا بانک فعال و قابل ثبت باشد.');
+
+        const currencyCode = String(allocation.currencyCode || source.currencyCode || '').trim().toUpperCase();
+        if (!findCurrency.get(currencyCode) || currencyCode !== source.currencyCode) {
+          throw new Error(`ارز انتخاب‌شده با ارز ثبت‌شده برای محل «${source.name}» مطابقت ندارد.`);
+        }
+
+        const marketRate = getInventoryExchangeRate(
+          database,
+          currencyCode,
+          baseCurrencyCode,
+          documentDate
+        );
+        if (
+          !Number.isSafeInteger(marketRate.rateNum)
+          || !Number.isSafeInteger(marketRate.rateDen)
+          || marketRate.rateNum <= 0
+          || marketRate.rateDen <= 0
+        ) {
+          throw new Error(`نرخ ارز منبع پرداخت «${source.name}» معتبر نیست.`);
+        }
+
+        const isAutoAmount = allocation.autoAmount === true;
+        if (isAutoAmount && (hasOutstandingBalance || index !== rawAllocations.length - 1)) {
+          throw new Error('مبلغ خودکار فقط برای آخرین ردیف پرداخت و در حالت بدون مانده مجاز است.');
+        }
+
+        let amountScaled;
+        let baseAmountScaled;
+        let rateNum;
+        let rateDen;
+        if (isAutoAmount) {
+          if (remainingPaymentBase > BigInt(Number.MAX_SAFE_INTEGER)) {
+            throw new Error('مانده پرداخت از محدوده مجاز حسابداری بیشتر است.');
+          }
+          amountScaled = remainingPaymentBase > 0n
+            ? (remainingPaymentBase * BigInt(marketRate.rateDen) + BigInt(marketRate.rateNum) / 2n) / BigInt(marketRate.rateNum)
+            : 0n;
+          baseAmountScaled = remainingPaymentBase;
+          rateNum = amountScaled > 0n ? baseAmountScaled : BigInt(marketRate.rateNum);
+          rateDen = amountScaled > 0n ? amountScaled : BigInt(marketRate.rateDen);
+        } else {
+          amountScaled = parseInventoryDecimal(
+            allocation.amount,
+            'مبلغ پرداخت از صندوق یا بانک',
+            6,
+            true
+          );
+          baseAmountScaled = amountScaled > 0n
+            ? (amountScaled * BigInt(marketRate.rateNum) + BigInt(marketRate.rateDen) / 2n) / BigInt(marketRate.rateDen)
+            : 0n;
+          rateNum = amountScaled > 0n ? baseAmountScaled : BigInt(marketRate.rateNum);
+          rateDen = amountScaled > 0n ? amountScaled : BigInt(marketRate.rateDen);
+        }
+
+        if (
+          amountScaled > BigInt(Number.MAX_SAFE_INTEGER)
+          || baseAmountScaled > BigInt(Number.MAX_SAFE_INTEGER)
+          || baseAmountScaled > remainingPaymentBase
+        ) {
+          throw new Error('مبلغ پرداخت از این منبع از مانده بدهی خرید بیشتر است.');
+        }
+
+        const usageKey = `${source.id}:${currencyCode}`;
+        const previousUsed = moneyLocationUsage.get(usageKey) || 0n;
+        const balanceRow = database.prepare(`
+          SELECT COALESCE(SUM(
+            CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END
+          ), 0) AS balanceScaled
+          FROM journal_lines AS line
+          JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+          WHERE line.money_location_id = ?
+            AND line.currency_code = ?
+            AND entry.status = 'posted'
+        `).get(source.id, currencyCode);
+        const available = BigInt(balanceRow?.balanceScaled || 0) - previousUsed;
+        if (amountScaled > available) {
+          throw new Error(`موجودی محل «${source.name}» در ارز ${currencyCode} کافی نیست.`);
+        }
+        moneyLocationUsage.set(usageKey, previousUsed + amountScaled);
+
+        allocatedPayments.push({
+          lineNumber: index + 1,
+          sourceType: 'money_location',
+          sourceId: source.id,
+          accountId: source.accountId,
+          moneyLocationId: source.id,
+          amountScaled,
+          currencyCode,
+          exchangeRateNum: rateNum,
+          exchangeRateDen: rateDen,
+          baseAmountScaled,
+        });
+        remainingPaymentBase -= baseAmountScaled;
+      }
+
+      if (remainingPaymentBase < 0n) {
+        throw new Error('جمع منابع پرداخت از مانده قابل تسویه خرید بیشتر است.');
+      }
+      if (!hasOutstandingBalance && remainingPaymentBase !== 0n) {
+        throw new Error('برای تسویه کامل، آخرین ردیف را از یک صندوق یا بانک انتخاب کنید تا مانده به‌صورت خودکار پرداخت شود.');
+      }
+
+      if (allocatedPayments.length !== rawAllocations.length) {
+        throw new Error('همه ردیف‌های منابع پرداخت باید معتبر باشند.');
+      }
+
+      validatedPaymentAllocations = allocatedPayments.sort((a, b) => a.lineNumber - b.lineNumber);
+      const totalPaidBase = validatedPaymentAllocations.reduce(
+        (sum, payment) => sum + payment.baseAmountScaled,
+        0n
+      );
+      if (totalPaidBase > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error('جمع پرداخت‌ها از محدوده مجاز حسابداری بیشتر است.');
+      }
+
+      const firstPayment = validatedPaymentAllocations[0];
+      paymentAmountScaled = firstPayment.amountScaled;
+      paymentCurrencyCode = firstPayment.currencyCode;
+      paymentAccountId = firstPayment.accountId;
+      paymentMoneyLocationId = firstPayment.moneyLocationId;
+      paymentExchangeRateNum = Number(firstPayment.exchangeRateNum);
+      paymentExchangeRateDen = Number(firstPayment.exchangeRateDen);
+      paymentBaseAmountScaled = totalPaidBase;
+
+      } else {
     if (input.documentType === 'purchase') {
       assertPermission(database, actor, 'finance.transactions.create');
 
@@ -1552,6 +1901,8 @@ function createInventoryEntryDraft(
         }
       }
     }
+      }
+    }
 
     // تولید شناسه و شماره یکتای سند
     const documentId = crypto.randomUUID();
@@ -1616,7 +1967,7 @@ function createInventoryEntryDraft(
       sourcePartyId,
       Number(paymentAmountScaled),
       paymentCurrencyCode,
-      null,
+      paymentMoneyLocationId,
       paymentAccountId,
       paymentExchangeRateNum,
       paymentExchangeRateDen,
@@ -1628,6 +1979,34 @@ function createInventoryEntryDraft(
 
     );
 
+
+    if (validatedPaymentAllocations.length > 0) {
+      const insertPayment = database.prepare(`
+        INSERT INTO inventory_document_payments (
+          id, document_id, line_number, source_type, account_id,
+          money_location_id, amount_scaled, currency_code,
+          exchange_rate_num, exchange_rate_den, base_amount_scaled,
+          created_at, created_by_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const payment of validatedPaymentAllocations) {
+        insertPayment.run(
+          crypto.randomUUID(),
+          documentId,
+          payment.lineNumber,
+          payment.sourceType,
+          payment.accountId,
+          payment.moneyLocationId,
+          Number(payment.amountScaled),
+          payment.currencyCode,
+          Number(payment.exchangeRateNum),
+          Number(payment.exchangeRateDen),
+          Number(payment.baseAmountScaled),
+          createdAt,
+          actor.id
+        );
+      }
+    }
 
     // آماده‌سازی دستور ثبت ردیف‌های سند
     const insertDocumentItem = database.prepare(`
