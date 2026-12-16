@@ -135,6 +135,7 @@ function getEmptyVoucher(type, defaultLocationId = '') {
     amount: '',
     memo: '',
     dueDate: '',
+    loanId: '',
     loanDueDate: '',
     loanAccountCode: '',
     confirmExcessAdvance: false,
@@ -142,11 +143,12 @@ function getEmptyVoucher(type, defaultLocationId = '') {
 }
 
 function getLoanOptionKey(loan) {
-  return [
+  return loan.loanId || [
+    'legacy',
     loan.accountCode,
     loan.partyId,
     loan.currencyCode,
-    loan.loanDueDate || 'legacy',
+    loan.loanDueDate || 'none',
   ].join('::');
 }
 
@@ -281,6 +283,7 @@ function FinanceDashboard({ currentUser }) {
   }, [dashboard, isLoanRepayment, loanRepaymentDirection, voucher.partyId, selectedLocation]);
 
   const selectedLoanChoice = loanRepaymentChoices.find((loan) =>
+    (loan.loanId || null) === (voucher.loanId || null) &&
     loan.accountCode === voucher.loanAccountCode &&
     (loan.loanDueDate || null) === (voucher.loanDueDate || null)
   );
@@ -397,6 +400,7 @@ function FinanceDashboard({ currentUser }) {
       ...getEmptyVoucher(transactionType, matchingLocation?.id || ''),
       partyId: loan.partyId,
       amount: String(loan.balance),
+      loanId: loan.loanId || '',
       loanDueDate: loan.loanDueDate || '',
       loanAccountCode: loan.accountCode,
       memo: isBorrowed ? 'بازپرداخت قرض دریافتی' : 'دریافت بازپرداخت قرض داده‌شده',
@@ -413,6 +417,7 @@ function FinanceDashboard({ currentUser }) {
       categoryAccountId: '',
       destinationMoneyLocationId: '',
       dueDate: '',
+      loanId: '',
       loanDueDate: '',
       loanAccountCode: '',
       confirmExcessAdvance: false,
@@ -1369,6 +1374,7 @@ function FinanceDashboard({ currentUser }) {
                     setVoucher((previous) => ({
                       ...previous,
                       partyId: event.target.value,
+                      loanId: '',
                       loanDueDate: '',
                       loanAccountCode: '',
                       confirmExcessAdvance: false,
@@ -1427,6 +1433,7 @@ function FinanceDashboard({ currentUser }) {
                     );
                     setVoucher((previous) => ({
                       ...previous,
+                      loanId: selectedLoan?.loanId || '',
                       loanDueDate: selectedLoan?.loanDueDate || '',
                       loanAccountCode: selectedLoan?.accountCode || '',
                       amount: selectedLoan ? String(selectedLoan.balance) : '',
@@ -1469,7 +1476,7 @@ function FinanceDashboard({ currentUser }) {
                     moneyLocationId: event.target.value,
                     destinationMoneyLocationId: '',
                     ...(selectedLocation?.currencyCode !== nextLocation?.currencyCode
-                      ? { loanDueDate: '', loanAccountCode: '' }
+                      ? { loanId: '', loanDueDate: '', loanAccountCode: '' }
                       : {}),
                     confirmExcessAdvance: false,
                   }));
