@@ -2306,7 +2306,7 @@ function getDashboardData(database, actor, filters = {}) {
     trends: analytics,
     partyBalances: report.partyBalances,
     outstandingLoans: report.outstandingLoans,
-    transactionHistory: database.prepare(`,
+    transactionHistory: database.prepare(`
       SELECT
         entry.id,
         entry.entry_number AS entryNumber,
