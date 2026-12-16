@@ -187,7 +187,7 @@ function resolvePartyId(database, partyId, partyName, roleCode) {
   return matches.length === 1 ? matches[0].id : null;
 }
 
-function getPartyMonetaryBalance(database, accountCode, partyId, currencyCode, normalSide) {
+function getPartyMonetaryBalance(database, accountCode, partyId, currencyCode, normalSide, asOfDate = null) {
   const row = database.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END), 0) AS debitNative,
@@ -199,7 +199,8 @@ function getPartyMonetaryBalance(database, accountCode, partyId, currencyCode, n
       AND line.party_id = ?
       AND line.currency_code = ?
       AND entry.status = 'posted'
-  `).get(accountCode, partyId, currencyCode);
+      AND (? IS NULL OR date(entry.entry_date) <= date(?))
+  `).get(accountCode, partyId, currencyCode, asOfDate, asOfDate);
 
   const sign = normalSide === 'debit' ? 1n : -1n;
   const nativeBalance = BigInt(row?.debitNative || 0) * sign;
@@ -703,7 +704,25 @@ function postInventoryDocumentAccounting(database, actor, document, validatedIte
         remainingPaymentBase -= allocatedBase;
       }
 
-      // پرداخت بیش از مانده پس از پیش‌پرداخت‌های قبلی، به‌عنوان پیش‌پرداخت جدید تأمین‌کننده ثبت می‌شود.
+      // پس از تسویه بدهی کالا، پرداخت باقیمانده هزینه‌های جانبی ثبت‌شده در سایر پرداختنی‌ها را تسویه می‌کند.
+      const otherPayableToSettle = remainingPaymentBase < capitalizedAdditionalCost
+        ? remainingPaymentBase
+        : capitalizedAdditionalCost;
+      if (otherPayableToSettle > 0n) {
+        lines.push({
+          accountCode: otherPayablesCode,
+          side: 'debit',
+          amountScaled: Number(otherPayableToSettle),
+          currencyCode: baseCurrency,
+          rateNum: 1,
+          rateDen: 1,
+          baseAmountScaled: Number(otherPayableToSettle),
+          description: 'تسویه هزینه‌های جانبی خرید',
+        });
+        remainingPaymentBase -= otherPayableToSettle;
+      }
+
+      // پرداخت بیش از مجموع بدهی کالا و هزینه‌های جانبی، به‌عنوان پیش‌پرداخت جدید تأمین‌کننده ثبت می‌شود.
       if (remainingPaymentBase > 0n) {
         const advanceAmount = remainingPaymentBase === paymentBaseAmount
           ? paymentAmount
