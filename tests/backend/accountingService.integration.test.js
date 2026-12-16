@@ -167,7 +167,7 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(10);
+    expect(version).toBe(11);
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all();
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
@@ -274,7 +274,7 @@ describe('موتور حسابداری یکپارچه', () => {
       WHERE id = ?
     `);
 
-    expect(migratedVersion).toBe(10);
+    expect(migratedVersion).toBe(11);
     expect(readPaymentFields.get('migration-v8-draft')).toMatchObject({
       status: 'draft',
       payment_account_id: 'account-1101',

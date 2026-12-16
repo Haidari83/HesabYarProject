@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 
 /* =========================================
@@ -3081,6 +3081,162 @@ function migrateVersion9To10(database) {
 }
 
 
+
+/* =========================================
+   مهاجرت نسخه 10To11؛ بازسازی قیمت خرید از اسناد ثبت‌شده
+========================================= */
+function migrateVersion10To11(database) {
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    const purchaseRows = database.prepare(`
+      SELECT
+        document.document_date AS documentDate,
+        document.posted_at AS postedAt,
+        COALESCE(document.posted_by_user_id, document.created_by_user_id) AS actorId,
+        item.product_id AS productId,
+        item.quantity_scaled AS quantityScaled,
+        item.base_quantity_scaled AS baseQuantityScaled,
+        item.unit_price_scaled AS unitPriceScaled,
+        item.currency_code AS currencyCode,
+        base_unit.id AS baseProductUnitId
+      FROM inventory_document_items AS item
+      JOIN inventory_documents AS document
+        ON document.id = item.document_id
+      JOIN products AS product
+        ON product.id = item.product_id
+        AND product.is_active = 1
+      JOIN product_units AS base_unit
+        ON base_unit.product_id = item.product_id
+        AND base_unit.is_active = 1
+        AND base_unit.is_base_unit = 1
+      JOIN currencies AS currency
+        ON currency.code = item.currency_code
+        AND currency.is_active = 1
+      WHERE document.document_type = 'purchase'
+        AND document.status = 'posted'
+      ORDER BY
+        document.document_date ASC,
+        document.posted_at ASC,
+        item.line_number ASC
+    `).all();
+
+    // در هر روز، برای هر کالا و ارز یک میانگین موزون بر مبنای واحد پایه می‌سازیم.
+    const groups = new Map();
+    for (const row of purchaseRows) {
+      const key = `${row.productId}|${row.currencyCode}|${row.documentDate}`;
+      let group = groups.get(key);
+
+      if (!group) {
+        group = {
+          productId: row.productId,
+          baseProductUnitId: row.baseProductUnitId,
+          currencyCode: row.currencyCode,
+          documentDate: row.documentDate,
+          purchaseValueNumerator: 0n,
+          baseQuantityScaled: 0n,
+          postedAt: row.postedAt,
+          actorId: row.actorId,
+        };
+        groups.set(key, group);
+      }
+
+      group.purchaseValueNumerator +=
+        BigInt(row.quantityScaled) * BigInt(row.unitPriceScaled);
+      group.baseQuantityScaled += BigInt(row.baseQuantityScaled);
+
+      if (row.postedAt > group.postedAt) {
+        group.postedAt = row.postedAt;
+        group.actorId = row.actorId;
+      }
+    }
+
+    const findExisting = database.prepare(`
+      SELECT id
+      FROM product_prices
+      WHERE product_id = ?
+        AND product_unit_id = ?
+        AND currency_code = ?
+        AND price_type = 'purchase'
+        AND effective_at = ?
+        AND is_current = 1
+      LIMIT 1
+    `);
+
+    const insertPrice = database.prepare(`
+      INSERT INTO product_prices (
+        id,
+        product_id,
+        product_unit_id,
+        currency_code,
+        price_type,
+        unit_price_scaled,
+        is_current,
+        effective_at,
+        is_void,
+        created_at,
+        created_by_user_id,
+        note
+      )
+      VALUES (?, ?, ?, ?, 'purchase', ?, 1, ?, 0, ?, ?, ?)
+    `);
+
+    for (const group of groups.values()) {
+      if (group.baseQuantityScaled <= 0n) continue;
+
+      const priceScaled = (
+        group.purchaseValueNumerator +
+        group.baseQuantityScaled / 2n
+      ) / group.baseQuantityScaled;
+
+      if (
+        priceScaled < 0n ||
+        priceScaled > BigInt(Number.MAX_SAFE_INTEGER)
+      ) {
+        throw new Error('قیمت خرید بازسازی‌شده از محدوده مجاز خارج است.');
+      }
+
+      // تاریخ سند با نیمه‌شب به وقت کابل مبنای اعتبار قیمت است.
+      const effectiveAt = new Date(
+        `${group.documentDate}T00:00:00.000+04:30`
+      ).toISOString();
+
+      // اگر قیمت دستی دقیقاً در همان لحظه ثبت شده باشد، آن قیمت مقدم است.
+      if (findExisting.get(
+        group.productId,
+        group.baseProductUnitId,
+        group.currencyCode,
+        effectiveAt
+      )) {
+        continue;
+      }
+
+      insertPrice.run(
+        randomUUID(),
+        group.productId,
+        group.baseProductUnitId,
+        group.currencyCode,
+        Number(priceScaled),
+        effectiveAt,
+        group.postedAt || new Date().toISOString(),
+        group.actorId,
+        'بازسازی‌شده از اسناد خرید ثبت‌شده'
+      );
+    }
+
+    database.exec('PRAGMA user_version = 11');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
+
+/* =========================================
+   اتصال به پایگاه داده یا ایجاد آن
+========================================= */
+
 /* =========================================
    اتصال به پایگاه داده یا ایجاد آن
 ========================================= */
@@ -3158,6 +3314,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 9) {
         migrateVersion9To10(database);
         appliedVersion = 10;
+      } else if (appliedVersion === 10) {
+        migrateVersion10To11(database);
+        appliedVersion = 11;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`
