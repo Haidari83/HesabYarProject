@@ -922,13 +922,42 @@
 
 .entry-additional-cost-row {
   display: grid;
-  grid-template-columns: minmax(220px, 2fr) minmax(130px, 1fr) minmax(150px, 1fr) auto;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
   align-items: end;
   gap: 12px;
   padding: 14px;
   border: 1px solid var(--color-border, #e5e7eb);
   border-radius: 9px;
   background: var(--color-surface, #fff);
+}
+
+.entry-additional-cost-row > *,
+.entry-additional-cost-row .ui-field {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.entry-additional-cost-row input,
+.entry-additional-cost-row select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.entry-additional-cost-row > button {
+  min-width: 0;
+  justify-self: end;
+}
+
+.entry-payment-access-note {
+  margin: 0 0 14px;
+  color: var(--color-text-muted, #6b7280);
+  font-size: 12px;
+  line-height: 1.8;
 }
 
 .entry-payment-grid {
