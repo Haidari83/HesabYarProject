@@ -413,6 +413,26 @@ function getInventoryEntryFormOptions(
     );
 
 
+  // تأمین‌کنندگان فعال برای اتصال مانده خرید به دفتر تفصیلی
+  const suppliers = database.prepare(`
+    SELECT party.id, party.name
+    FROM parties AS party
+    JOIN party_role_assignments AS assignment
+      ON assignment.party_id = party.id
+     AND assignment.role_code = 'supplier'
+     AND assignment.is_active = 1
+    WHERE party.is_active = 1
+    ORDER BY party.name COLLATE NOCASE ASC
+  `).all();
+
+  // صندوق‌ها و حساب‌های بانکی فعال برای پرداخت خرید
+  const moneyLocations = database.prepare(`
+    SELECT id, name, currency_code AS currencyCode
+    FROM money_locations
+    WHERE is_active = 1
+    ORDER BY name COLLATE NOCASE ASC
+  `).all();
+
   // تحویل اطلاعات آماده‌شده به رابط کاربری
   return {
 
@@ -423,6 +443,10 @@ function getInventoryEntryFormOptions(
     currencies,
 
     products,
+
+    suppliers,
+
+    moneyLocations,
 
   };
 
@@ -783,6 +807,29 @@ function createInventoryEntryDraft(
     'نام طرف حساب',
     150
   );
+
+  const sourcePartyId = getOptionalInventoryText(
+    input.sourcePartyId,
+    'شناسه تأمین‌کننده',
+    100
+  );
+
+  if (sourcePartyId) {
+    const selectedSupplier = database.prepare(`
+      SELECT party.id
+      FROM parties AS party
+      JOIN party_role_assignments AS assignment
+        ON assignment.party_id = party.id
+       AND assignment.role_code = 'supplier'
+       AND assignment.is_active = 1
+      WHERE party.id = ? AND party.is_active = 1
+      LIMIT 1
+    `).get(sourcePartyId);
+
+    if (!selectedSupplier) {
+      throw new Error('تأمین‌کننده انتخاب‌شده فعال نیست یا نقش تأمین‌کننده ندارد.');
+    }
+  }
 
   const sourceInvoiceNumber = getOptionalInventoryText(
     input.sourceInvoiceNumber,
@@ -1151,6 +1198,91 @@ function createInventoryEntryDraft(
     );
 
 
+    // اعتبارسنجی مبلغ پرداخت هنگام ثبت خرید
+    let paymentAmountScaled = 0n;
+    let paymentCurrencyCode = null;
+    let moneyLocationId = null;
+
+    if (input.documentType === 'purchase') {
+      paymentAmountScaled = parseInventoryDecimal(
+        input.paymentAmount ?? '0',
+        'مبلغ پرداخت‌شده',
+        6,
+        true
+      );
+
+      if (paymentAmountScaled > 0n) {
+        const documentCurrencies = [...new Set(
+          validatedItems.map((item) => item.currencyCode)
+        )];
+
+        if (documentCurrencies.length !== 1) {
+          throw new Error('برای ثبت پرداخت یکجا، تمام ردیف‌های خرید باید یک ارز داشته باشند.');
+        }
+
+        paymentCurrencyCode = documentCurrencies[0];
+        moneyLocationId = getOptionalInventoryText(
+          input.moneyLocationId,
+          'محل پرداخت',
+          100
+        );
+
+        if (!moneyLocationId) {
+          throw new Error('برای ثبت مبلغ پرداخت‌شده، صندوق یا حساب بانکی را انتخاب کن.');
+        }
+
+        const location = database.prepare(`
+          SELECT id, currency_code
+          FROM money_locations
+          WHERE id = ? AND is_active = 1
+          LIMIT 1
+        `).get(moneyLocationId);
+
+        if (!location) {
+          throw new Error('صندوق یا حساب بانکی انتخاب‌شده فعال نیست.');
+        }
+
+        if (location.currency_code !== paymentCurrencyCode) {
+          throw new Error('ارز صندوق یا بانک باید با ارز فاکتور خرید یکسان باشد.');
+        }
+
+        const invoiceTotal = validatedItems.reduce((sum, item) => {
+          const quantity = BigInt(item.quantityScaled);
+          const unitPrice = BigInt(item.unitPriceScaled);
+          return sum + ((quantity * unitPrice + 500_000n) / 1_000_000n);
+        }, 0n);
+
+        const supplierPartyId = sourcePartyId || 'system-party-public-supplier';
+        const supplierAdvance = database.prepare(`
+          SELECT COALESCE(SUM(
+            CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END
+          ), 0) AS balanceScaled
+          FROM journal_lines AS line
+          JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+          JOIN chart_of_accounts AS account ON account.id = line.account_id
+          JOIN account_mappings AS mapping ON mapping.account_id = account.id
+          WHERE mapping.mapping_key = 'supplier_advances'
+            AND line.party_id = ?
+            AND line.currency_code = ?
+            AND entry.status = 'posted'
+            AND date(entry.entry_date) <= date(?)
+        `).get(supplierPartyId, paymentCurrencyCode, documentDate);
+        const existingAdvance = BigInt(supplierAdvance?.balanceScaled || 0);
+        const allocatedAdvance = existingAdvance > invoiceTotal
+          ? invoiceTotal
+          : existingAdvance > 0n ? existingAdvance : 0n;
+        const remainingPayable = invoiceTotal - allocatedAdvance;
+
+        if (paymentAmountScaled > remainingPayable) {
+          throw new Error('مبلغ پرداخت‌شده نمی‌تواند از مانده بدهی پس از کسر پیش‌پرداخت قبلی بیشتر باشد.');
+        }
+
+        if (paymentAmountScaled > BigInt(Number.MAX_SAFE_INTEGER)) {
+          throw new Error('مبلغ پرداخت‌شده از محدوده مجاز بیشتر است.');
+        }
+      }
+    }
+
     // تولید شناسه و شماره یکتای سند
     const documentId = crypto.randomUUID();
 
@@ -1175,6 +1307,10 @@ function createInventoryEntryDraft(
         source_invoice_number,
         reason,
         notes,
+        party_id,
+        payment_amount_scaled,
+        payment_currency_code,
+        money_location_id,
 
         created_at,
         created_by_user_id
@@ -1184,6 +1320,7 @@ function createInventoryEntryDraft(
       VALUES (
         ?, ?, ?, ?, 'draft',
         ?, ?, ?, ?, ?,
+        ?, ?, ?, ?,
         ?, ?
       )
     `).run(
@@ -1201,6 +1338,10 @@ function createInventoryEntryDraft(
       sourceInvoiceNumber,
       reason,
       notes,
+      sourcePartyId,
+      Number(paymentAmountScaled),
+      paymentCurrencyCode,
+      moneyLocationId,
 
       createdAt,
       actor.id
@@ -1391,7 +1532,10 @@ function postInventoryDocument(
         document_date,
         status,
         party_id,
-        source_party_name
+        source_party_name,
+        payment_amount_scaled,
+        payment_currency_code,
+        money_location_id
       FROM inventory_documents
       WHERE id = ?
       LIMIT 1
