@@ -118,24 +118,25 @@ export const navigationItems = [
     requiredPermission: 'parties.view',
   },
 
-  // بدهکاری و طلبکاری
+  // مدیریت اشخاصی که به کسب‌وکار بدهکارند یا کسب‌وکار به آن‌ها بدهکار است
   {
     id: 'accounts',
-    label: 'بدهکاری و طلبکاری',
+    label: 'بدهکاران و بستانکاران',
     icon: 'accounts',
-    adminOnly: true,
     children: [
       {
-        id: 'debts',
-        label: 'بدهکاری‌ها',
-        description: 'مدیریت بدهی‌های اشخاص.'
+        id: 'debtors',
+        label: 'بدهکاران و مطالبات',
+        description: 'مطالبات از مشتریان، قرض‌های پرداخت‌شده و پیش‌پرداخت‌های قابل پیگیری.',
+        requiredPermission: 'finance.overview.view',
       },
       {
-        id: 'receivables',
-        label: 'طلبکاری‌ها',
-        description: 'مدیریت مطالبات و طلب‌ها.'
-      }
-    ]
+        id: 'creditors',
+        label: 'بستانکاران و بدهی‌ها',
+        description: 'بدهی به تأمین‌کنندگان، قرض‌های دریافتی و تعهدات پرداختنی.',
+        requiredPermission: 'finance.overview.view',
+      },
+    ],
   },
 
   // گزارش‌ها

@@ -152,6 +152,35 @@ function getLoanOptionKey(loan) {
   ].join('::');
 }
 
+// اگر گزارش ریزقرض‌ها برای داده‌های قدیمی خالی باشد، مانده دفتر تفصیلی
+// حساب‌های قرض به‌عنوان ردیف تجمیعی استفاده می‌شود تا قرض باز پنهان نماند.
+function getDashboardLoanRows(data) {
+  const currentRows = Array.isArray(data?.outstandingLoans)
+    ? data.outstandingLoans
+    : [];
+  const representedBalances = new Set(currentRows.map((loan) => [
+    loan.accountCode,
+    loan.partyId || '',
+    loan.currencyCode,
+  ].join('|')));
+
+  const legacyRows = (data?.partyBalances || [])
+    .filter((row) => ['1109', '1203', '2106', '2201'].includes(row.accountCode))
+    .filter((row) => !representedBalances.has([
+      row.accountCode,
+      row.partyId || '',
+      row.currencyCode,
+    ].join('|')))
+    .map((row) => ({
+      ...row,
+      loanId: null,
+      loanDueDate: null,
+      direction: ['2106', '2201'].includes(row.accountCode) ? 'borrowed' : 'lent',
+    }));
+
+  return [...currentRows, ...legacyRows];
+}
+
 function getPartyBalance(data, partyId, accountCode, currencyCode) {
   return (data?.partyBalances || []).find((row) =>
     row.partyId === partyId &&
@@ -160,7 +189,11 @@ function getPartyBalance(data, partyId, accountCode, currencyCode) {
   )?.balance || 0;
 }
 
-function FinanceDashboard({ currentUser }) {
+function FinanceDashboard({
+  currentUser,
+  initialView = '',
+  onPageNavigate = () => {},
+}) {
   const hasFinancePermission = (permission) =>
     hasPermission(currentUser, permission);
 
@@ -208,6 +241,7 @@ function FinanceDashboard({ currentUser }) {
     notes: '',
   });
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [quickAction, setQuickAction] = useState('');
@@ -216,9 +250,14 @@ function FinanceDashboard({ currentUser }) {
   const [requiresExcessConfirmation, setRequiresExcessConfirmation] = useState(false);
   const [isPartyModalOpen, setIsPartyModalOpen] = useState(false);
   const [partyDefaultRoles, setPartyDefaultRoles] = useState([]);
-  const [detailView, setDetailView] = useState('');
+  const [detailView, setDetailView] = useState(initialView || '');
   const [ledger, setLedger] = useState(null);
   const [isLedgerLoading, setIsLedgerLoading] = useState(false);
+
+  useEffect(() => {
+    setDetailView(initialView || '');
+    setLedger(null);
+  }, [initialView]);
 
   const activeLocations = useMemo(
     () => (dashboard?.position?.cashLocations || []).filter((item) => item.isActive),
@@ -275,7 +314,7 @@ function FinanceDashboard({ currentUser }) {
 
   const loanRepaymentChoices = useMemo(() => {
     if (!isLoanRepayment || !voucher.partyId || !selectedLocation) return [];
-    return (dashboard?.outstandingLoans || []).filter((loan) =>
+    return getDashboardLoanRows(dashboard).filter((loan) =>
       loan.direction === loanRepaymentDirection &&
       loan.partyId === voucher.partyId &&
       loan.currencyCode === selectedLocation.currencyCode
@@ -329,47 +368,72 @@ function FinanceDashboard({ currentUser }) {
     let isCurrent = true;
 
     async function loadDashboard() {
-      setIsLoading(true);
+      setIsRefreshing(true);
       setError('');
       try {
         const api = window.hesabyar?.finance;
         if (typeof api?.getDashboardData !== 'function') {
           throw new Error('سرویس داشبورد مالی در دسترس نیست. برنامه را به‌روزرسانی کن.');
         }
-        const [result, auxiliary] = await Promise.all([
-          api.getDashboardData({
-            fromDate: dashboardFromDate,
-            toDate: dashboardToDate,
-            groupBy: dashboardGroupBy,
-          }),
-          api.getOptions ? api.getOptions().catch(() => null) : Promise.resolve(null),
-        ]);
-        let nextAccounts = [];
-        if ((canAccounts || canCreateTransactions) && api.listAccounts) {
-          nextAccounts = await api.listAccounts().catch(() => []);
-        }
+
+        const result = await api.getDashboardData({
+          fromDate: dashboardFromDate,
+          toDate: dashboardToDate,
+          groupBy: dashboardGroupBy,
+        });
+
         if (!isCurrent) return;
         setDashboard(result);
-        if (auxiliary) {
-          setOptions(auxiliary);
-          setMoneyForm((previous) => ({
-            ...previous,
-            currencyCode: (auxiliary.currencies || []).some((currency) => currency.code === previous.currencyCode)
-              ? previous.currencyCode
-              : (auxiliary.baseCurrencyCode || 'AFN'),
-          }));
-        }
-        setAccounts(Array.isArray(nextAccounts) ? nextAccounts : []);
       } catch (loadError) {
         if (isCurrent) setError(loadError?.message || 'بارگذاری داشبورد مالی ناموفق بود.');
       } finally {
-        if (isCurrent) setIsLoading(false);
+        if (isCurrent) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+        }
       }
     }
 
     void loadDashboard();
     return () => { isCurrent = false; };
-  }, [dashboardFromDate, dashboardToDate, dashboardGroupBy, currentUser?.id, canCreateTransactions, canAccounts]);
+  }, [dashboardFromDate, dashboardToDate, dashboardGroupBy, currentUser?.id]);
+
+  useEffect(() => {
+    let isCurrent = true;
+
+    async function loadAuxiliaryLists() {
+      try {
+        const api = window.hesabyar?.finance;
+        if (!api?.getOptions) return;
+        const [nextOptions, nextAccounts] = await Promise.all([
+          api.getOptions(),
+          (canAccounts || canCreateTransactions) && api.listAccounts
+            ? api.listAccounts().catch(() => [])
+            : Promise.resolve([]),
+        ]);
+
+        if (!isCurrent) return;
+        const resolvedOptions = nextOptions || {
+          parties: [], allParties: [], currencies: [], baseCurrencyCode: 'AFN',
+        };
+        setOptions(resolvedOptions);
+        setAccounts(Array.isArray(nextAccounts) ? nextAccounts : []);
+        setMoneyForm((previous) => ({
+          ...previous,
+          currencyCode: (resolvedOptions.currencies || []).some(
+            (currency) => currency.code === previous.currencyCode
+          )
+            ? previous.currencyCode
+            : (resolvedOptions.baseCurrencyCode || 'AFN'),
+        }));
+      } catch (loadError) {
+        if (isCurrent) setError(loadError?.message || 'دریافت اطلاعات تکمیلی امور مالی ناموفق بود.');
+      }
+    }
+
+    void loadAuxiliaryLists();
+    return () => { isCurrent = false; };
+  }, [currentUser?.id, canCreateTransactions, canAccounts]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -384,6 +448,26 @@ function FinanceDashboard({ currentUser }) {
         ? 'supplier_payment'
         : action;
     setVoucher(getEmptyVoucher(initialType, activeLocations[0]?.id || ''));
+    setQuickAction(action);
+    setError('');
+  }
+
+  function openPartyBalanceOperation(row, transactionType) {
+    if (!canCreateTransactions || !row.partyId) return;
+
+    const action = transactionType === 'customer_receipt' ? 'receive' : 'pay';
+    const matchingLocation = activeLocations.find(
+      (location) => location.currencyCode === row.currencyCode
+    );
+
+    setVoucher({
+      ...getEmptyVoucher(transactionType, matchingLocation?.id || ''),
+      partyId: row.partyId,
+      amount: String(row.balance),
+      memo: transactionType === 'customer_receipt'
+        ? 'وصول طلب از مشتری'
+        : 'پرداخت بدهی به تأمین‌کننده',
+    });
     setQuickAction(action);
     setError('');
   }
@@ -630,13 +714,15 @@ function FinanceDashboard({ currentUser }) {
     { key: 'profit', label: 'سود خالص بازه', value: performance?.netProfit, tone: 'green', note: 'درآمد منهای تمام هزینه‌ها' },
   ];
 
-  function renderPartyRows(codes) {
+  function renderPartyRows(codes, settlementType = '') {
     const rows = (dashboard?.partyBalances || []).filter((row) => codes.includes(row.accountCode));
     if (!rows.length) return <EmptyState title="برای این بخش مانده‌ای ثبت نشده است." />;
     return (
       <div className="finance-unified__table-wrap">
         <table className="finance-unified__table">
-          <thead><tr><th>طرف‌حساب</th><th>نوع حساب</th><th>ارز</th><th>مانده</th><th>ارزش مبنا</th><th>گردش</th></tr></thead>
+          <thead><tr>
+            <th>طرف‌حساب</th><th>نوع حساب</th><th>ارز</th><th>مانده</th><th>ارزش مبنا</th><th>عملیات</th>
+          </tr></thead>
           <tbody>
             {rows.map((row, index) => (
               <tr key={row.partyId + '-' + row.accountCode + '-' + row.currencyCode + '-' + index}>
@@ -645,7 +731,16 @@ function FinanceDashboard({ currentUser }) {
                 <td>{row.currencyCode}</td>
                 <td>{formatMoney(row.balance, row.currencyCode)}</td>
                 <td>{formatMoney(row.balanceBase, baseCurrency)}</td>
-                <td><Button size="small" variant="secondary" onClick={() => openPartyLedger(row)}>مشاهده</Button></td>
+                <td>
+                  <div className="finance-unified__row-actions">
+                    <Button size="small" variant="secondary" onClick={() => openPartyLedger(row)}>گردش</Button>
+                    {settlementType && canCreateTransactions && row.partyId && (
+                      <Button size="small" onClick={() => openPartyBalanceOperation(row, settlementType)}>
+                        {settlementType === 'customer_receipt' ? 'وصول طلب' : 'پرداخت بدهی'}
+                      </Button>
+                    )}
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -655,7 +750,7 @@ function FinanceDashboard({ currentUser }) {
   }
 
   function renderLoanRows(direction) {
-    const rows = (dashboard?.outstandingLoans || []).filter(
+    const rows = getDashboardLoanRows(dashboard).filter(
       (loan) => loan.direction === direction
     );
     if (!rows.length) return <EmptyState title="قرض باز و قابل تسویه‌ای برای نمایش وجود ندارد." />;
@@ -737,6 +832,8 @@ function FinanceDashboard({ currentUser }) {
       trialBalance: 'تراز آزمایشی',
       borrowedLoans: 'قرض‌های دریافتی',
       lentLoans: 'قرض‌های داده‌شده',
+      debtors: 'بدهکاران و مطالبات',
+      creditors: 'بستانکاران و بدهی‌ها',
       inventory: 'ارزش موجودی کالا',
       revenue: 'جزئیات درآمد دوره',
       expenses: 'جزئیات هزینه‌های دوره',
@@ -752,7 +849,16 @@ function FinanceDashboard({ currentUser }) {
             <h2>{title}</h2>
             <p>بازه گزارش: {formatDate(filters.fromDate)} تا {formatDate(filters.toDate)}</p>
           </div>
-          <Button variant="secondary" onClick={() => { setDetailView(''); setLedger(null); }}>بازگشت به نمای کلی</Button>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setLedger(null);
+              if (initialView) onPageNavigate('finance-overview');
+              else setDetailView('');
+            }}
+          >
+            {initialView ? 'بازگشت به مدیریت مالی' : 'بازگشت به نمای کلی'}
+          </Button>
         </div>
 
         {detailView === 'cash' && (
@@ -781,6 +887,48 @@ function FinanceDashboard({ currentUser }) {
         {detailView === 'supplierAdvances' && renderPartyRows(['1106'])}
         {detailView === 'borrowedLoans' && renderLoanRows('borrowed')}
         {detailView === 'lentLoans' && renderLoanRows('lent')}
+
+        {detailView === 'debtors' && (
+          <section className="finance-unified__balance-management">
+            <div className="finance-unified__balance-navigation">
+              <p>اشخاصی که باید پول، قرض یا پیش‌پرداخت را به کسب‌وکار برگردانند.</p>
+              <Button variant="secondary" onClick={() => onPageNavigate('creditors')}>
+                مشاهده بستانکاران و بدهی‌ها
+              </Button>
+              {canCreateTransactions && (
+                <Button onClick={() => openOperation('receive')}>ثبت دریافت از بدهکار</Button>
+              )}
+            </div>
+            <h3>مطالبات از مشتریان</h3>
+            {renderPartyRows(['1104'], 'customer_receipt')}
+            <h3>قرض‌های داده‌شده و وصول‌نشده</h3>
+            {renderLoanRows('lent')}
+            <h3>پیش‌پرداخت به تأمین‌کنندگان</h3>
+            {renderPartyRows(['1106'])}
+          </section>
+        )}
+
+        {detailView === 'creditors' && (
+          <section className="finance-unified__balance-management">
+            <div className="finance-unified__balance-navigation">
+              <p>اشخاصی که کسب‌وکار باید بدهی یا قرض خود را به آن‌ها پرداخت کند.</p>
+              <Button variant="secondary" onClick={() => onPageNavigate('debtors')}>
+                مشاهده بدهکاران و مطالبات
+              </Button>
+              {canCreateTransactions && (
+                <Button onClick={() => openOperation('pay')} variant="secondary">
+                  ثبت پرداخت به بستانکار
+                </Button>
+              )}
+            </div>
+            <h3>بدهی به تأمین‌کنندگان</h3>
+            {renderPartyRows(['2101'], 'supplier_payment')}
+            <h3>قرض‌های دریافت‌شده و پرداخت‌نشده</h3>
+            {renderLoanRows('borrowed')}
+            <h3>پیش‌دریافت از مشتریان</h3>
+            {renderPartyRows(['2102'])}
+          </section>
+        )}
 
         {detailView === 'accounts' && (
           <>
@@ -1141,6 +1289,11 @@ function FinanceDashboard({ currentUser }) {
     <div className="finance-unified" dir="rtl">
       {error && <Alert variant="danger" inline closable onClose={() => setError('')}>{error}</Alert>}
       {toast && <Alert variant="success" inline>{toast}</Alert>}
+      {isRefreshing && (
+        <div className="finance-unified__refresh-indicator" role="status" aria-live="polite">
+          در حال به‌روزرسانی گزارش بازه انتخاب‌شده...
+        </div>
+      )}
 
       {detailView ? renderDetail() : (
         <>
@@ -1219,7 +1372,17 @@ function FinanceDashboard({ currentUser }) {
                 type="button"
                 key={card.key}
                 className={'finance-unified__kpi finance-unified__kpi--' + card.tone}
-                onClick={() => setDetailView(card.key)}
+                onClick={() => {
+                  const destinationPage = ({
+                    receivables: 'debtors',
+                    lentLoans: 'debtors',
+                    payables: 'creditors',
+                    borrowedLoans: 'creditors',
+                  })[card.key];
+
+                  if (destinationPage) onPageNavigate(destinationPage);
+                  else setDetailView(card.key);
+                }}
               >
                 <span>{card.label}</span>
                 <strong>{formatMoney(card.value, baseCurrency)}</strong>
