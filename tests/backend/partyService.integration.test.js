@@ -889,8 +889,6 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
         'customer',
         'employee',
         'landlord',
-        'loan_borrower',
-        'loan_lender',
         'other',
         'service_provider',
         'supplier',
