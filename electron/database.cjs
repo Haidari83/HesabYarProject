@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 
 /* =========================================
@@ -2654,6 +2654,141 @@ function migrateVersion2To3(database) {
 }
 
 
+
+/* =========================================
+   مهاجرت نسخه 3 به نسخه 4؛ هزینه‌های جانبی و پرداخت مستقل خرید
+========================================= */
+function migrateVersion3To4(database) {
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    const columns = database.prepare('PRAGMA table_info(inventory_documents)').all();
+    const existing = new Set(columns.map((column) => column.name));
+
+    const additions = [
+      ['payment_account_id', 'TEXT REFERENCES chart_of_accounts(id) ON DELETE RESTRICT'],
+      ['payment_exchange_rate_num', 'INTEGER'],
+      ['payment_exchange_rate_den', 'INTEGER'],
+      ['payment_base_amount_scaled', 'INTEGER NOT NULL DEFAULT 0 CHECK (payment_base_amount_scaled >= 0)'],
+      ['has_outstanding_balance', 'INTEGER NOT NULL DEFAULT 0 CHECK (has_outstanding_balance IN (0, 1))'],
+    ];
+
+    for (const [name, definition] of additions) {
+      if (!existing.has(name)) {
+        database.exec(`ALTER TABLE inventory_documents ADD COLUMN ${name} ${definition}`);
+      }
+    }
+
+    // انتقال اسناد قدیمی: صندوق/بانک قبلی به حساب دارایی متناظر متصل می‌شود.
+    database.exec(`
+      UPDATE inventory_documents
+      SET payment_account_id = (
+        SELECT account_id FROM money_locations
+        WHERE money_locations.id = inventory_documents.money_location_id
+      )
+      WHERE payment_account_id IS NULL AND money_location_id IS NOT NULL
+    `);
+
+    database.exec(`
+      UPDATE inventory_documents
+      SET
+        payment_exchange_rate_num = COALESCE((
+          SELECT exchange_rate_num FROM inventory_document_items
+          WHERE inventory_document_items.document_id = inventory_documents.id
+          ORDER BY line_number ASC LIMIT 1
+        ), 1),
+        payment_exchange_rate_den = COALESCE((
+          SELECT exchange_rate_den FROM inventory_document_items
+          WHERE inventory_document_items.document_id = inventory_documents.id
+          ORDER BY line_number ASC LIMIT 1
+        ), 1)
+      WHERE payment_amount_scaled > 0
+        AND payment_exchange_rate_num IS NULL
+    `);
+
+    database.exec(`
+      UPDATE inventory_documents
+      SET payment_base_amount_scaled = CASE
+        WHEN payment_amount_scaled <= 0 THEN 0
+        ELSE CAST((
+          payment_amount_scaled * payment_exchange_rate_num
+          + payment_exchange_rate_den / 2
+        ) / payment_exchange_rate_den AS INTEGER)
+      END
+      WHERE payment_base_amount_scaled = 0 AND payment_amount_scaled > 0
+    `);
+
+    database.exec(`
+      UPDATE inventory_documents
+      SET has_outstanding_balance = 1
+      WHERE payment_amount_scaled > 0
+    `);
+
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS inventory_document_charges (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL,
+        line_number INTEGER NOT NULL CHECK (line_number > 0),
+        description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+        amount_scaled INTEGER NOT NULL CHECK (typeof(amount_scaled) = 'integer' AND amount_scaled > 0),
+        currency_code TEXT NOT NULL,
+        exchange_rate_num INTEGER NOT NULL CHECK (exchange_rate_num > 0),
+        exchange_rate_den INTEGER NOT NULL CHECK (exchange_rate_den > 0),
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT NOT NULL,
+        UNIQUE (document_id, line_number),
+        FOREIGN KEY (document_id) REFERENCES inventory_documents(id) ON DELETE CASCADE,
+        FOREIGN KEY (currency_code) REFERENCES currencies(code) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_inventory_document_charges_document
+        ON inventory_document_charges(document_id, line_number);
+
+      CREATE TRIGGER IF NOT EXISTS validate_inventory_document_charge_insert
+      BEFORE INSERT ON inventory_document_charges
+      WHEN NOT EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = NEW.document_id
+          AND document_type = 'purchase'
+          AND status = 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Additional purchase costs can only be added to a purchase draft.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_inventory_document_charge_update
+      BEFORE UPDATE ON inventory_document_charges
+      WHEN EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = OLD.document_id AND status <> 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted purchase costs are immutable.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_inventory_document_charge_delete
+      BEFORE DELETE ON inventory_document_charges
+      WHEN EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = OLD.document_id AND status <> 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted purchase costs cannot be deleted.');
+      END;
+    `);
+
+    database.exec('PRAGMA user_version = 4');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
+
+
+
 /* =========================================
    اتصال به پایگاه داده یا ایجاد آن
 ========================================= */
@@ -2708,6 +2843,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 2) {
         migrateVersion2To3(database);
         appliedVersion = 3;
+      } else if (appliedVersion === 3) {
+        migrateVersion3To4(database);
+        appliedVersion = 4;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`
