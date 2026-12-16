@@ -2995,6 +2995,131 @@ function postInventoryDocument(
     }
 
 
+    // ثبت قیمت خرید کالا در سابقه قیمت محصول.
+    // قیمت فاکتور به ارز خودش و بر مبنای واحد پایه ذخیره می‌شود؛
+    // هزینه‌های جانبی فقط در لایه FIFO سرمایه‌ای می‌شوند و در این قیمت وارد نمی‌شوند.
+    if (document.document_type === 'purchase') {
+      const purchasePriceGroups = new Map();
+
+      for (const item of validatedItems) {
+        const key = `${item.product_id}|${item.currency_code}`;
+        let group = purchasePriceGroups.get(key);
+
+        if (!group) {
+          group = {
+            productId: item.product_id,
+            currencyCode: item.currency_code,
+            purchaseValueNumerator: 0n,
+            baseQuantityScaled: 0n,
+          };
+          purchasePriceGroups.set(key, group);
+        }
+
+        // مقدار × قیمت واحد؛ جمع این مقادیر تقسیم بر مقدار پایه،
+        // میانگین موزون قیمت خرید به ازای واحد پایه را می‌دهد.
+        group.purchaseValueNumerator +=
+          BigInt(item.quantity_scaled) * BigInt(item.unit_price_scaled);
+        group.baseQuantityScaled += BigInt(item.base_quantity_scaled);
+      }
+
+      // تاریخ شروع اعتبار، ابتدای روز سند به وقت رسمی حساب‌یار (کابل) است.
+      const purchasePriceEffectiveAt = new Date(
+        `${documentDate}T00:00:00.000+04:30`
+      ).toISOString();
+
+      const findActiveBaseUnit = database.prepare(`
+        SELECT id
+        FROM product_units
+        WHERE product_id = ?
+          AND is_active = 1
+          AND is_base_unit = 1
+        LIMIT 1
+      `);
+
+      const findPriceAtSameEffectiveTime = database.prepare(`
+        SELECT id
+        FROM product_prices
+        WHERE product_id = ?
+          AND product_unit_id = ?
+          AND currency_code = ?
+          AND price_type = 'purchase'
+          AND effective_at = ?
+          AND is_current = 1
+        LIMIT 1
+      `);
+
+      const archivePriceAtSameEffectiveTime = database.prepare(`
+        UPDATE product_prices
+        SET is_current = 0
+        WHERE id = ?
+          AND is_current = 1
+      `);
+
+      const insertPurchasePrice = database.prepare(`
+        INSERT INTO product_prices (
+          id,
+          product_id,
+          product_unit_id,
+          currency_code,
+          price_type,
+          unit_price_scaled,
+          is_current,
+          effective_at,
+          is_void,
+          created_at,
+          created_by_user_id,
+          note
+        )
+        VALUES (?, ?, ?, ?, 'purchase', ?, 1, ?, 0, ?, ?, NULL)
+      `);
+
+      for (const group of purchasePriceGroups.values()) {
+        if (group.baseQuantityScaled <= 0n) {
+          throw new Error('مقدار پایه برای ثبت قیمت خرید معتبر نیست.');
+        }
+
+        const baseUnit = findActiveBaseUnit.get(group.productId);
+        if (!baseUnit) {
+          throw new Error('واحد پایه فعال برای ثبت قیمت خرید پیدا نشد.');
+        }
+
+        const weightedAverageScaled = (
+          group.purchaseValueNumerator +
+          group.baseQuantityScaled / 2n
+        ) / group.baseQuantityScaled;
+
+        if (
+          weightedAverageScaled <= 0n ||
+          weightedAverageScaled > BigInt(Number.MAX_SAFE_INTEGER)
+        ) {
+          throw new Error('میانگین قیمت خرید از محدوده مجاز خارج است.');
+        }
+
+        // اگر برای همین روز و کالا/ارز رویدادی وجود داشته باشد،
+        // نسخه جدید همان روز جای آن را می‌گیرد و تاریخچه حذف نمی‌شود.
+        const existing = findPriceAtSameEffectiveTime.get(
+          group.productId,
+          baseUnit.id,
+          group.currencyCode,
+          purchasePriceEffectiveAt
+        );
+        if (existing) {
+          archivePriceAtSameEffectiveTime.run(existing.id);
+        }
+
+        insertPurchasePrice.run(
+          crypto.randomUUID(),
+          group.productId,
+          baseUnit.id,
+          group.currencyCode,
+          Number(weightedAverageScaled),
+          purchasePriceEffectiveAt,
+          postedAt,
+          actor.id
+        );
+      }
+    }
+
     // ثبت سند حسابداری در همان تراکنش ثبت گردش و لایه‌های FIFO.
     // در صورت شکست ثبت مالی، کل ثبت نهایی سند انبار نیز بازگردانده می‌شود.
     postInventoryDocumentAccounting(
