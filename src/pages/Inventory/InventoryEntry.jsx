@@ -1097,7 +1097,7 @@ function InventoryEntry() {
 
     allItemsComplete &&
     allAdditionalCostsComplete &&
-    (entryType !== 'purchase' || paymentAllocationsComplete)
+    (entryType !== 'purchase' || paymentAllocationsComplete) &&
 
     (
       entryType !== 'other' ||
