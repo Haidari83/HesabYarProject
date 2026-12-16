@@ -159,7 +159,81 @@ function calculateSalePriceScaled(unitCostScaled, profitMarginBasisPoints = 0) {
   return Number(salePrice);
 }
 
+function getCategoryPricingRules(database, categoryIds) {
+  const uniqueIds = [...new Set((categoryIds || []).filter(Boolean))];
+  if (!uniqueIds.length) return new Map();
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const rows = database.prepare(`
+    SELECT
+      id,
+      category_id AS categoryId,
+      customer_group AS customerGroup,
+      minimum_cost_scaled AS minimumCostScaled,
+      adjustment_type AS adjustmentType,
+      adjustment_value AS adjustmentValue
+    FROM category_pricing_rules
+    WHERE category_id IN (${placeholders})
+    ORDER BY category_id, customer_group, minimum_cost_scaled DESC
+  `).all(...uniqueIds);
+  const result = new Map();
+  for (const row of rows) {
+    if (!result.has(row.categoryId)) result.set(row.categoryId, []);
+    result.get(row.categoryId).push({
+      ...row,
+      minimumCostScaled: Number(row.minimumCostScaled),
+      adjustmentValue: Number(row.adjustmentValue),
+    });
+  }
+  return result;
+}
+
+// انتخاب بالاترین آستانه برقرار؛ آستانه‌ها با هم جمع نمی‌شوند.
+function selectCategoryPricingRule(rules, customerGroup, unitCostScaled) {
+  const cost = BigInt(unitCostScaled);
+  return (rules || [])
+    .filter((rule) =>
+      rule.customerGroup === customerGroup &&
+      BigInt(rule.minimumCostScaled) <= cost
+    )
+    .sort((first, second) =>
+      Number(BigInt(second.minimumCostScaled) - BigInt(first.minimumCostScaled))
+    )[0] || null;
+}
+
+function calculateAutomaticSalePriceScaled({
+  unitCostScaled,
+  targetProfitMarginBasisPoints = 0,
+  targetProfitMarginIsCustom = false,
+  categoryPricingRules = [],
+  customerGroup = 'retail',
+}) {
+  const cost = BigInt(unitCostScaled);
+  if (cost < 0n || cost > MAX_SAFE_SCALED) {
+    throw new Error('بهای تمام‌شده خارج از محدوده مجاز است.');
+  }
+
+  if (targetProfitMarginIsCustom || Number(targetProfitMarginBasisPoints) > 0) {
+    return calculateSalePriceScaled(cost, targetProfitMarginBasisPoints);
+  }
+
+  const rule = selectCategoryPricingRule(categoryPricingRules, customerGroup, cost);
+  if (!rule) return Number(cost);
+
+  const adjustment = BigInt(rule.adjustmentValue);
+  const salePrice = rule.adjustmentType === 'percentage'
+    ? (cost * (10_000n + adjustment) + 5_000n) / 10_000n
+    : cost + adjustment;
+
+  if (salePrice > MAX_SAFE_SCALED) {
+    throw new Error('قیمت فروش محاسبه‌شده خارج از محدوده مجاز است.');
+  }
+  return Number(salePrice);
+}
+
 module.exports = {
   getProductUnitCosts,
   calculateSalePriceScaled,
+  getCategoryPricingRules,
+  selectCategoryPricingRule,
+  calculateAutomaticSalePriceScaled,
 };

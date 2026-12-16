@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 
 /* =========================================
@@ -379,6 +379,35 @@ function createInitialSchema(database) {
       );
 
 
+      /* قواعد سود دسته‌بندی؛ آستانه‌ها بر حسب ارز مبنای سیستم */
+      CREATE TABLE IF NOT EXISTS category_pricing_rules (
+        id TEXT PRIMARY KEY,
+        category_id TEXT NOT NULL,
+        customer_group TEXT NOT NULL
+          CHECK (customer_group IN ('retail', 'wholesale', 'partner')),
+        minimum_cost_scaled INTEGER NOT NULL
+          CHECK (typeof(minimum_cost_scaled) = 'integer' AND minimum_cost_scaled >= 0),
+        adjustment_type TEXT NOT NULL
+          CHECK (adjustment_type IN ('percentage', 'fixed')),
+        adjustment_value INTEGER NOT NULL
+          CHECK (
+            typeof(adjustment_value) = 'integer'
+            AND (
+              (adjustment_type = 'percentage' AND adjustment_value BETWEEN 0 AND 100000)
+              OR
+              (adjustment_type = 'fixed' AND adjustment_value BETWEEN 0 AND 9007199254740991)
+            )
+          ),
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT NOT NULL,
+        FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT,
+        UNIQUE (category_id, customer_group, minimum_cost_scaled)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_category_pricing_rules_lookup
+        ON category_pricing_rules(category_id, customer_group, minimum_cost_scaled DESC);
+
       /* شاخص‌های ارز، واحد و دسته‌بندی */
       CREATE INDEX IF NOT EXISTS idx_exchange_rates_lookup
       ON exchange_rates (
@@ -428,6 +457,9 @@ function createInitialSchema(database) {
             typeof(target_profit_margin_basis_points) = 'integer'
             AND target_profit_margin_basis_points BETWEEN 0 AND 100000
           ),
+
+        target_profit_margin_is_custom INTEGER NOT NULL DEFAULT 0
+          CHECK (target_profit_margin_is_custom IN (0, 1)),
 
         is_active INTEGER NOT NULL DEFAULT 1
           CHECK (is_active IN (0, 1)),
@@ -946,6 +978,9 @@ function createInitialSchema(database) {
         normalized_name TEXT NOT NULL
           CHECK (length(trim(normalized_name)) > 0),
 
+        pricing_group TEXT NOT NULL DEFAULT 'retail'
+          CHECK (pricing_group IN ('retail', 'wholesale', 'partner')),
+
         system_code TEXT,
 
         is_active INTEGER NOT NULL DEFAULT 1
@@ -1460,6 +1495,9 @@ function createInitialSchema(database) {
 
         /* اتصال اختیاری به طرف‌حساب */
         party_id TEXT,
+
+        customer_pricing_group TEXT NOT NULL DEFAULT 'retail'
+          CHECK (customer_pricing_group IN ('retail', 'wholesale', 'partner')),
 
         created_at TEXT NOT NULL,
 
@@ -3138,6 +3176,94 @@ function migrateVersion7To8(database) {
 
 
 
+
+
+/* =========================================
+   مهاجرت نسخه ۸ به ۹؛ قواعد سود دسته‌بندی و گروه قیمت مشتری
+========================================= */
+function migrateVersion8To9(database) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const productColumns = new Set(
+      database.prepare('PRAGMA table_info(products)').all()
+        .map((column) => column.name)
+    );
+    if (!productColumns.has('target_profit_margin_is_custom')) {
+      database.exec(`
+        ALTER TABLE products
+        ADD COLUMN target_profit_margin_is_custom INTEGER NOT NULL DEFAULT 0
+          CHECK (target_profit_margin_is_custom IN (0, 1))
+      `);
+    }
+
+    // درصدهای غیرصفر پیشین به‌صورت سود اختصاصی حفظ می‌شوند.
+    database.exec(`
+      UPDATE products
+      SET target_profit_margin_is_custom = 1
+      WHERE target_profit_margin_basis_points > 0
+    `);
+
+    const partyColumns = new Set(
+      database.prepare('PRAGMA table_info(parties)').all()
+        .map((column) => column.name)
+    );
+    if (!partyColumns.has('pricing_group')) {
+      database.exec(`
+        ALTER TABLE parties
+        ADD COLUMN pricing_group TEXT NOT NULL DEFAULT 'retail'
+          CHECK (pricing_group IN ('retail', 'wholesale', 'partner'))
+      `);
+    }
+
+    const documentColumns = new Set(
+      database.prepare('PRAGMA table_info(inventory_documents)').all()
+        .map((column) => column.name)
+    );
+    if (!documentColumns.has('customer_pricing_group')) {
+      database.exec(`
+        ALTER TABLE inventory_documents
+        ADD COLUMN customer_pricing_group TEXT NOT NULL DEFAULT 'retail'
+          CHECK (customer_pricing_group IN ('retail', 'wholesale', 'partner'))
+      `);
+    }
+
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS category_pricing_rules (
+        id TEXT PRIMARY KEY,
+        category_id TEXT NOT NULL,
+        customer_group TEXT NOT NULL
+          CHECK (customer_group IN ('retail', 'wholesale', 'partner')),
+        minimum_cost_scaled INTEGER NOT NULL
+          CHECK (typeof(minimum_cost_scaled) = 'integer' AND minimum_cost_scaled >= 0),
+        adjustment_type TEXT NOT NULL
+          CHECK (adjustment_type IN ('percentage', 'fixed')),
+        adjustment_value INTEGER NOT NULL
+          CHECK (
+            typeof(adjustment_value) = 'integer'
+            AND (
+              (adjustment_type = 'percentage' AND adjustment_value BETWEEN 0 AND 100000)
+              OR
+              (adjustment_type = 'fixed' AND adjustment_value BETWEEN 0 AND 9007199254740991)
+            )
+          ),
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT NOT NULL,
+        FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT,
+        UNIQUE (category_id, customer_group, minimum_cost_scaled)
+      );
+      CREATE INDEX IF NOT EXISTS idx_category_pricing_rules_lookup
+        ON category_pricing_rules(category_id, customer_group, minimum_cost_scaled DESC);
+      PRAGMA user_version = 9;
+    `);
+
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* بازگشت تراکنش در صورت شکست */ }
+    throw error;
+  }
+}
+
 function openDatabase(databasePath) {
 
   const database = new DatabaseSync(databasePath);
@@ -3203,6 +3329,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 7) {
         migrateVersion7To8(database);
         appliedVersion = 8;
+      } else if (appliedVersion === 8) {
+        migrateVersion8To9(database);
+        appliedVersion = 9;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`
