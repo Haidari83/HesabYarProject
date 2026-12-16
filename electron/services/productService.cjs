@@ -1658,7 +1658,7 @@ function saveProductPrices(
     const activeProductUnitByUnitId = new Map(
       activeUnitRows.map((row) => [
         row.unit_id,
-        row.id,
+        row.product_unit_id,
       ])
     );
 

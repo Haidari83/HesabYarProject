@@ -2897,10 +2897,21 @@ function migrateVersion4To5(database) {
 function migrateVersion5To6(database) {
   database.exec('BEGIN IMMEDIATE');
   try {
+    // مهاجرت در پایگاه‌هایی که نسخه فعلی را دارند نیز باید امن و قابل تکرار باشد.
+    const existingPriceColumns = new Set(
+      database.prepare('PRAGMA table_info(product_prices)').all()
+        .map((column) => column.name)
+    );
+    if (!existingPriceColumns.has('effective_at')) {
+      database.exec('ALTER TABLE product_prices ADD COLUMN effective_at TEXT');
+    }
+    if (!existingPriceColumns.has('is_void')) {
+      database.exec(
+        'ALTER TABLE product_prices ADD COLUMN is_void INTEGER NOT NULL DEFAULT 0 CHECK (is_void IN (0, 1))'
+      );
+    }
+
     database.exec(`
-      ALTER TABLE product_prices ADD COLUMN effective_at TEXT;
-      ALTER TABLE product_prices ADD COLUMN is_void INTEGER NOT NULL DEFAULT 0
-        CHECK (is_void IN (0, 1));
       UPDATE product_prices
       SET effective_at = created_at
       WHERE effective_at IS NULL OR trim(effective_at) = '';
