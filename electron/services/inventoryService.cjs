@@ -1252,29 +1252,8 @@ function createInventoryEntryDraft(
           return sum + ((quantity * unitPrice + 500_000n) / 1_000_000n);
         }, 0n);
 
-        const supplierPartyId = sourcePartyId || 'system-party-public-supplier';
-        const supplierAdvance = database.prepare(`
-          SELECT COALESCE(SUM(
-            CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END
-          ), 0) AS balanceScaled
-          FROM journal_lines AS line
-          JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
-          JOIN chart_of_accounts AS account ON account.id = line.account_id
-          JOIN account_mappings AS mapping ON mapping.account_id = account.id
-          WHERE mapping.mapping_key = 'supplier_advances'
-            AND line.party_id = ?
-            AND line.currency_code = ?
-            AND entry.status = 'posted'
-            AND date(entry.entry_date) <= date(?)
-        `).get(supplierPartyId, paymentCurrencyCode, documentDate);
-        const existingAdvance = BigInt(supplierAdvance?.balanceScaled || 0);
-        const allocatedAdvance = existingAdvance > invoiceTotal
-          ? invoiceTotal
-          : existingAdvance > 0n ? existingAdvance : 0n;
-        const remainingPayable = invoiceTotal - allocatedAdvance;
-
-        if (paymentAmountScaled > remainingPayable) {
-          throw new Error('مبلغ پرداخت‌شده نمی‌تواند از مانده بدهی پس از کسر پیش‌پرداخت قبلی بیشتر باشد.');
+        if (paymentAmountScaled > invoiceTotal) {
+          throw new Error('مبلغ پرداخت‌شده نمی‌تواند از مبلغ کل خرید بیشتر باشد.');
         }
 
         if (paymentAmountScaled > BigInt(Number.MAX_SAFE_INTEGER)) {
