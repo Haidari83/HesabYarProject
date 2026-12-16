@@ -777,7 +777,25 @@ function postInventoryDocumentAccounting(database, actor, document, validatedIte
         remainingPaymentBase -= allocatedBase;
       }
 
-      // پرداخت بیش از مانده پس از پیش‌پرداخت‌های قبلی، به‌عنوان پیش‌پرداخت جدید تأمین‌کننده ثبت می‌شود.
+      // پس از تسویه بدهی کالا، پرداخت باقیمانده هزینه‌های جانبی ثبت‌شده در سایر پرداختنی‌ها را تسویه می‌کند.
+      const otherPayableToSettle = remainingPaymentBase < capitalizedAdditionalCost
+        ? remainingPaymentBase
+        : capitalizedAdditionalCost;
+      if (otherPayableToSettle > 0n) {
+        lines.push({
+          accountCode: otherPayablesCode,
+          side: 'debit',
+          amountScaled: Number(otherPayableToSettle),
+          currencyCode: baseCurrency,
+          rateNum: 1,
+          rateDen: 1,
+          baseAmountScaled: Number(otherPayableToSettle),
+          description: 'تسویه هزینه‌های جانبی خرید',
+        });
+        remainingPaymentBase -= otherPayableToSettle;
+      }
+
+      // پرداخت بیش از مجموع بدهی کالا و هزینه‌های جانبی، به‌عنوان پیش‌پرداخت جدید تأمین‌کننده ثبت می‌شود.
       if (remainingPaymentBase > 0n) {
         const advanceAmount = remainingPaymentBase === paymentBaseAmount
           ? paymentAmount
