@@ -195,6 +195,120 @@ describe('موتور حسابداری یکپارچه', () => {
     expect(publicSupplier?.id).toBe('system-party-public-supplier');
   });
 
+  it('مهاجرت نسخه ۷ به ۸ را بدون تغییر اسناد ثبت‌شده و لغوشده انجام می‌دهد', () => {
+    const now = new Date().toISOString();
+    const insertLegacyDocument = database.prepare(`
+      INSERT INTO inventory_documents (
+        id,
+        document_number,
+        document_type,
+        document_date,
+        status,
+        payment_amount_scaled,
+        payment_currency_code,
+        money_location_id,
+        created_at,
+        created_by_user_id,
+        posted_at,
+        posted_by_user_id,
+        cancelled_at,
+        cancelled_by_user_id
+      ) VALUES (
+        ?, ?, 'purchase', '2026-12-15', ?,
+        10000000, 'AFN', 'money-location-main-afn',
+        ?, ?, ?, ?, ?, ?
+      )
+    `);
+
+    insertLegacyDocument.run(
+      'migration-v8-draft',
+      'MIG-V8-DRAFT',
+      'draft',
+      now,
+      admin.id,
+      null,
+      null,
+      null,
+      null
+    );
+    insertLegacyDocument.run(
+      'migration-v8-posted',
+      'MIG-V8-POSTED',
+      'posted',
+      now,
+      admin.id,
+      now,
+      admin.id,
+      null,
+      null
+    );
+    insertLegacyDocument.run(
+      'migration-v8-cancelled',
+      'MIG-V8-CANCELLED',
+      'cancelled',
+      now,
+      admin.id,
+      null,
+      null,
+      now,
+      admin.id
+    );
+
+    // شبیه‌سازی دیتابیس نسخه ۷؛ ستون‌های نسخه ۸ در نصب واقعی هنوز وجود ندارند.
+    database.exec('PRAGMA user_version = 7');
+    database.close();
+    database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
+
+    const migratedVersion = Number(
+      database.prepare('PRAGMA user_version').get().user_version
+    );
+    const readPaymentFields = database.prepare(`
+      SELECT
+        status,
+        payment_account_id,
+        payment_exchange_rate_num,
+        payment_exchange_rate_den,
+        payment_base_amount_scaled,
+        has_outstanding_balance
+      FROM inventory_documents
+      WHERE id = ?
+    `);
+
+    expect(migratedVersion).toBe(8);
+    expect(readPaymentFields.get('migration-v8-draft')).toMatchObject({
+      status: 'draft',
+      payment_account_id: 'account-1101',
+      payment_exchange_rate_num: 1,
+      payment_exchange_rate_den: 1,
+      payment_base_amount_scaled: 10000000,
+      has_outstanding_balance: 1,
+    });
+    expect(readPaymentFields.get('migration-v8-posted')).toMatchObject({
+      status: 'posted',
+      payment_account_id: null,
+      payment_exchange_rate_num: null,
+      payment_exchange_rate_den: null,
+      payment_base_amount_scaled: 0,
+      has_outstanding_balance: 0,
+    });
+    expect(readPaymentFields.get('migration-v8-cancelled')).toMatchObject({
+      status: 'cancelled',
+      payment_account_id: null,
+      payment_exchange_rate_num: null,
+      payment_exchange_rate_den: null,
+      payment_base_amount_scaled: 0,
+      has_outstanding_balance: 0,
+    });
+
+    expect(() => database.prepare(`
+      UPDATE inventory_documents
+      SET notes = 'نباید تغییر کند'
+      WHERE id = ?
+    `).run('migration-v8-posted')).toThrow(
+      'Posted or cancelled inventory documents are immutable.'
+    );
+  });
+
   it('سند هزینه را تراز می‌کند، مانده‌ها را محاسبه می‌کند و برگشت تکراری را نمی‌پذیرد', () => {
     const expenseAccount = createCustomAccount(database, admin, {
       accountType: 'expense',
