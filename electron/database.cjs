@@ -2778,6 +2778,22 @@ function migrateVersion3To4(database) {
       END;
     `);
 
+    // نگاشت حساب هزینه‌های جانبی خرید برای ثبت هزینه‌های حمل و جابه‌جایی
+    const otherPayablesAccount = database.prepare(`
+      SELECT id FROM chart_of_accounts
+      WHERE code = '2105' AND account_type = 'liability'
+        AND is_postable = 1 AND is_active = 1
+      LIMIT 1
+    `).get();
+    if (!otherPayablesAccount) {
+      throw new Error('حساب سایر پرداختنی‌ها برای ثبت هزینه‌های جانبی خرید پیدا نشد.');
+    }
+    database.prepare(`
+      INSERT OR IGNORE INTO account_mappings (
+        mapping_key, account_id, updated_at
+      ) VALUES ('other_payables', ?, ?)
+    `).run(otherPayablesAccount.id, new Date().toISOString());
+
     database.exec('PRAGMA user_version = 4');
     database.exec('COMMIT');
   } catch (error) {
