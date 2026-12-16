@@ -442,8 +442,11 @@ function getInventoryEntryFormOptions(
           account.code,
           account.name,
           COALESCE(SUM(
-            CASE WHEN line.side = 'debit' THEN line.base_amount_scaled
-              ELSE -line.base_amount_scaled END
+            CASE
+              WHEN entry.id IS NULL THEN 0
+              WHEN line.side = 'debit' THEN line.base_amount_scaled
+              ELSE -line.base_amount_scaled
+            END
           ), 0) AS balanceBaseScaled
         FROM chart_of_accounts AS account
         LEFT JOIN journal_lines AS line ON line.account_id = account.id
