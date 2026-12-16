@@ -9,7 +9,9 @@ import productService from '../../electron/services/productService.cjs';
 import databaseModule from '../../electron/database.cjs'
 import authService from '../../electron/services/authService.cjs'
 import categoryService from '../../electron/services/categoryService.cjs'
+import accountingService from '../../electron/services/accountingService.cjs'
 
+const { createFinancialVoucher, getMoneyLocations } = accountingService
 const { openDatabase, SCHEMA_VERSION } = databaseModule
 const { createInitialAdmin, authenticateUser } = authService
 const { createCategory, createCategories, getCategories } = categoryService
@@ -58,7 +60,13 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(6)
+    expect(SCHEMA_VERSION).toBe(7)
+    const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
+    expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      'payment_amount_scaled',
+      'payment_currency_code',
+      'money_location_id',
+    ]))
     expect(usersTable?.name).toBe('users')
   })
 
@@ -216,6 +224,19 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       (item) => item.isBaseUnit
     );
 
+    // تأمین موجودی صندوق برای آزمون پرداخت جزئی خرید
+    const mainCash = getMoneyLocations(database, admin).find(
+      (location) => location.id === 'money-location-main-afn'
+    );
+    expect(mainCash).toBeDefined();
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-11-28',
+      moneyLocationId: mainCash.id,
+      amount: '1000',
+      memo: 'سرمایه اولیه آزمون خرید',
+    });
+
 
     // ساخت پیش‌نویس ورود کالا
     const draft = createInventoryEntryDraft(
@@ -224,6 +245,9 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       {
         documentType: 'purchase',
         documentDate: '2026-11-28',
+        sourcePartyId: 'system-party-public-supplier',
+        paymentAmount: '100',
+        moneyLocationId: mainCash.id,
         items: [
           {
             productId: product.id,
@@ -252,6 +276,34 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       admin,
       draft.id
     );
+
+    // پرداخت ۱۰۰ افغانی از صندوق ثبت و مانده بدهی نزد تأمین‌کننده عمومی باقی می‌ماند.
+    const payableCode = database.prepare(`
+      SELECT account.code
+      FROM account_mappings AS mapping
+      JOIN chart_of_accounts AS account ON account.id = mapping.account_id
+      WHERE mapping.mapping_key = 'payables'
+    `).get().code;
+    const purchaseLines = database.prepare(`
+      SELECT account.code AS accountCode, line.side, line.amount_scaled AS amountScaled,
+        line.party_id AS partyId, line.money_location_id AS moneyLocationId
+      FROM journal_lines AS line
+      JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+      JOIN chart_of_accounts AS account ON account.id = line.account_id
+      WHERE entry.source_type = 'inventory_document' AND entry.source_id = ?
+    `).all(draft.id);
+    const payableLines = purchaseLines.filter((line) => line.accountCode === payableCode);
+    const payableNetCredit = payableLines.reduce(
+      (sum, line) => sum + (line.side === 'credit' ? line.amountScaled : -line.amountScaled),
+      0
+    );
+    expect(payableNetCredit).toBe(462_500_000);
+    expect(payableLines.every((line) => line.partyId === 'system-party-public-supplier')).toBe(true);
+    expect(purchaseLines).toContainEqual(expect.objectContaining({
+      side: 'credit',
+      amountScaled: 100_000_000,
+      moneyLocationId: mainCash.id,
+    }));
 
 
     // دریافت دوباره موجودی پس از ثبت نهایی

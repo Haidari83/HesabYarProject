@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 
 /* =========================================
@@ -2735,6 +2735,48 @@ function migrateVersion5To6(database) {
   }
 }
 
+/* =========================================
+   مهاجرت نسخه ۶ به نسخه ۷؛ پرداخت هنگام ورود خرید
+========================================= */
+function migrateVersion6To7(database) {
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    const columns = database.prepare('PRAGMA table_info(inventory_documents)').all();
+    const existing = new Set(columns.map((column) => column.name));
+
+    if (!existing.has('payment_amount_scaled')) {
+      database.exec(`
+        ALTER TABLE inventory_documents
+        ADD COLUMN payment_amount_scaled INTEGER NOT NULL DEFAULT 0
+          CHECK (payment_amount_scaled >= 0)
+      `);
+    }
+
+    if (!existing.has('payment_currency_code')) {
+      database.exec(`
+        ALTER TABLE inventory_documents
+        ADD COLUMN payment_currency_code TEXT
+          REFERENCES currencies(code) ON DELETE RESTRICT
+      `);
+    }
+
+    if (!existing.has('money_location_id')) {
+      database.exec(`
+        ALTER TABLE inventory_documents
+        ADD COLUMN money_location_id TEXT
+          REFERENCES money_locations(id) ON DELETE RESTRICT
+      `);
+    }
+
+    database.exec('PRAGMA user_version = 7');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
 // شناسه مدیر اولیه برای ثبت مالکیت صندوق پیش‌فرض در زمان مهاجرت.
 // اگر پایگاه داده هنوز مدیر نداشته باشد (اجرای نصب اولیه)، ایجاد صندوق به پس از setup موکول نمی‌شود؛
 // به همین دلیل ستون مالک ایجادکننده برای صندوق پیش‌فرض در نسخه ۲ اختیاری باقی می‌ماند.
@@ -2809,6 +2851,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 5) {
         migrateVersion5To6(database);
         appliedVersion = 6;
+      } else if (appliedVersion === 6) {
+        migrateVersion6To7(database);
+        appliedVersion = 7;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`
