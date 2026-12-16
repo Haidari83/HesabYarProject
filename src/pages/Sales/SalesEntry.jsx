@@ -574,6 +574,41 @@ function SalesEntry({
   );
 
 
+  // همگام‌سازی نرخ‌های خودکار ردیف‌ها با قیمت‌های بازیابی‌شده برای تاریخ فاکتور.
+  function refreshAutoPricesFromOptions(options) {
+    if (!Array.isArray(options?.products)) return;
+
+    setItems((previous) => previous.map((item) => {
+      if (!item.productId || item.unitPriceManuallyEdited) return item;
+
+      const product = options.products.find(
+        (current) => current.id === item.productId
+      );
+      const selectedUnit = product?.productUnits.find(
+        (unit) => unit.productUnitId === item.productUnitId
+      );
+      if (!selectedUnit) return item;
+
+      const preferredPrice = getPreferredSalePrice(
+        selectedUnit,
+        item.currencyCode,
+        options.baseCurrencyCode
+      );
+
+      return {
+        ...item,
+        unitPrice: preferredPrice ? String(preferredPrice.unitPrice) : '',
+        currencyCode: preferredPrice?.currencyCode || options.baseCurrencyCode,
+      };
+    }));
+  }
+
+  function handleDocumentDateChange(value) {
+    setDocumentDate(value);
+    setIsLoadingOptions(true);
+    setLoadError('');
+  }
+
   // دریافت اطلاعات موردنیاز فرم فروش
   useEffect(() => {
 
@@ -626,6 +661,7 @@ function SalesEntry({
 
 
         setFormOptions(result);
+        refreshAutoPricesFromOptions(result);
 
         setLoadError('');
 
@@ -652,8 +688,6 @@ function SalesEntry({
 
 
     // اجرای درخواست پس از تکمیل چرخه فعلی React
-    setIsLoadingOptions(true);
-    setLoadError('');
     void Promise.resolve().then(loadFormOptions);
 
 
@@ -663,35 +697,6 @@ function SalesEntry({
 
   }, [reloadToken, documentDate]);
 
-
-  // با تغییر تاریخ فاکتور، قیمت ردیف‌های خودکار از نرخ مؤثر همان تاریخ تازه می‌شود.
-  useEffect(() => {
-    if (!Array.isArray(formOptions?.products)) return;
-
-    setItems((previous) => previous.map((item) => {
-      if (!item.productId || item.unitPriceManuallyEdited) return item;
-
-      const product = formOptions.products.find(
-        (current) => current.id === item.productId
-      );
-      const selectedUnit = product?.productUnits.find(
-        (unit) => unit.productUnitId === item.productUnitId
-      );
-      if (!selectedUnit) return item;
-
-      const preferredPrice = getPreferredSalePrice(
-        selectedUnit,
-        item.currencyCode,
-        formOptions.baseCurrencyCode
-      );
-
-      return {
-        ...item,
-        unitPrice: preferredPrice ? String(preferredPrice.unitPrice) : '',
-        currencyCode: preferredPrice?.currencyCode || formOptions.baseCurrencyCode,
-      };
-    }));
-  }, [formOptions]);
 
   // حذف خودکار اعلان پس از سه ثانیه
   useEffect(() => {
@@ -1576,7 +1581,7 @@ function SalesEntry({
 
               <SalesDocumentDatePicker
                 value={documentDate}
-                onChange={setDocumentDate}
+                onChange={handleDocumentDateChange}
               />
 
             </div>
