@@ -167,7 +167,13 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(6);
+    expect(version).toBe(7);
+    const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all();
+    expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      'payment_amount_scaled',
+      'payment_currency_code',
+      'money_location_id',
+    ]));
     const journalColumns = database.prepare('PRAGMA table_info(journal_entries)').all();
     expect(journalColumns.some((column) => column.name === 'loan_due_date')).toBe(true);
     expect(journalColumns.some((column) => column.name === 'loan_id')).toBe(true);
