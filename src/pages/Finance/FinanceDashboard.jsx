@@ -254,11 +254,6 @@ function FinanceDashboard({
   const [ledger, setLedger] = useState(null);
   const [isLedgerLoading, setIsLedgerLoading] = useState(false);
 
-  useEffect(() => {
-    setDetailView(initialView || '');
-    setLedger(null);
-  }, [initialView]);
-
   const activeLocations = useMemo(
     () => (dashboard?.position?.cashLocations || []).filter((item) => item.isActive),
     [dashboard]
