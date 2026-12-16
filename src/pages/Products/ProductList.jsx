@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import ProductFormModal from './ProductFormModal';
+import ProductPricesModal from './ProductPricesModal';
 import ExcelImportModal from './ExcelImportModal';
 import { normalizePersianText as normalizeSearch, } from '../../utils/persianText';
 
@@ -239,6 +240,10 @@ function ProductList({ currentUser }) {
     currentUser?.role === 'admin' ||
     currentUser?.permissions?.includes('products.deactivate') === true;
 
+  const canManagePrices =
+    currentUser?.role === 'admin' ||
+    currentUser?.permissions?.includes('products.prices.manage') === true;
+
   // اطلاعات مستقل صفحه محصولات
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -264,6 +269,9 @@ function ProductList({ currentUser }) {
 
   // محصول انتخاب‌شده برای ویرایش
   const [productToEdit, setProductToEdit] = useState(null);
+
+  // محصول انتخاب‌شده برای مدیریت قیمت فروش
+  const [productToManagePrices, setProductToManagePrices] = useState(null);
 
   // محصول انتخاب‌شده برای تغییر وضعیت
   const [productToChangeStatus, setProductToChangeStatus] = useState(null);
@@ -473,6 +481,20 @@ function ProductList({ currentUser }) {
     // نمایش پیام موفقیت
     setCreateSuccessMessage(
       `اطلاعات محصول «${updatedProduct.name}» با موفقیت به‌روزرسانی شد.`
+    );
+  }
+
+  // به‌روزرسانی قیمت‌های محصول در فهرست
+  function handleProductPricesSaved(updatedProduct) {
+    setProducts((previous) =>
+      previous.map((product) =>
+        product.id === updatedProduct.id ? updatedProduct : product
+      )
+    );
+
+    setProductToManagePrices(null);
+    setCreateSuccessMessage(
+      `قیمت‌های فروش محصول «${updatedProduct.name}» با موفقیت به‌روزرسانی شد.`
     );
   }
 
@@ -945,6 +967,21 @@ function ProductList({ currentUser }) {
                             </Button>
                           )}
 
+                          {/* مدیریت قیمت فروش مستقل از ویرایش مشخصات کالا */}
+                          {canManagePrices && product.isActive && (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="small"
+                              onClick={() => {
+                                setCreateSuccessMessage('');
+                                setProductToManagePrices(product);
+                              }}
+                            >
+                              قیمت‌گذاری
+                            </Button>
+                          )}
+
                           {/* دکمه فعال‌سازی یا غیرفعال‌سازی */}
                           {canDeactivateProducts && (
                             <Button
@@ -958,7 +995,7 @@ function ProductList({ currentUser }) {
                           )}
 
                           {/* پیام برای کاربری که مجوز عملیات ندارد */}
-                          {!canUpdateProducts && !canDeactivateProducts && (
+                          {!canUpdateProducts && !canDeactivateProducts && !canManagePrices && (
                             <span className="product-price-empty">—</span>
                           )}
 
@@ -1016,6 +1053,16 @@ function ProductList({ currentUser }) {
           />
         )
       }
+
+      {/* پنجره مدیریت قیمت فروش محصول */}
+      {productToManagePrices && (
+        <ProductPricesModal
+          product={productToManagePrices}
+          currencies={currencies}
+          onClose={() => setProductToManagePrices(null)}
+          onSaved={handleProductPricesSaved}
+        />
+      )}
 
       {/* پنجره تأیید فعال‌سازی یا غیرفعال‌سازی محصول */}
       {
