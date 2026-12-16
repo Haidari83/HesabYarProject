@@ -674,8 +674,21 @@ function postInventoryDocumentAccounting(database, actor, document, validatedIte
       }
 
       const invoiceTotal = totalsByCurrency.get(paymentCurrency).nativeAmount;
-      if (paymentAmount > invoiceTotal) {
-        throw new Error('مبلغ پرداخت‌شده از مبلغ کل خرید بیشتر است.');
+      const supplierAdvanceCode = getMappedAccountCode(database, 'supplier_advances');
+      const existingAdvance = getPartyMonetaryBalance(
+        database,
+        supplierAdvanceCode,
+        partyId,
+        paymentCurrency,
+        'debit',
+        document.document_date
+      );
+      const allocatedAdvance = existingAdvance.nativeScaled < invoiceTotal
+        ? existingAdvance.nativeScaled
+        : invoiceTotal;
+      const payableAfterAdvance = invoiceTotal - allocatedAdvance;
+      if (paymentAmount > payableAfterAdvance) {
+        throw new Error('مبلغ پرداخت‌شده نمی‌تواند از مانده بدهی پس از کسر پیش‌پرداخت قبلی بیشتر باشد.');
       }
 
       const availableBalance = getMoneyLocationBalance(database, moneyLocation.id, paymentCurrency);
