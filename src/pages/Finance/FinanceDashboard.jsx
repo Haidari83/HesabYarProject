@@ -1316,7 +1316,7 @@ function FinanceDashboard({ currentUser }) {
           onClose={() => setQuickAction('')}
           closeDisabled={isSaving}
         />
-        <form onSubmit={saveVoucher}>
+        <form className="ui-modal__form" onSubmit={saveVoucher}>
           <ModalShell.Body scrollable className="finance-unified__form">
             {quickAction !== 'income' && quickAction !== 'expense' && (
               <FormField
@@ -1341,8 +1341,18 @@ function FinanceDashboard({ currentUser }) {
                 maxDate={toPersianDate(getTodayGregorianDate())}
                 onChange={(value) => {
                   if (!value) return;
+                  const nextEntryDate = toGregorianDate(value);
+                  const dueDateBecomesInvalid = voucher.dueDate && voucher.dueDate < nextEntryDate;
                   setRequiresExcessConfirmation(false);
-                  setVoucher((previous) => ({ ...previous, entryDate: toGregorianDate(value), confirmExcessAdvance: false }));
+                  setVoucher((previous) => ({
+                    ...previous,
+                    entryDate: nextEntryDate,
+                    dueDate: previous.dueDate && previous.dueDate < nextEntryDate ? '' : previous.dueDate,
+                    confirmExcessAdvance: false,
+                  }));
+                  if (dueDateBecomesInvalid) {
+                    setError('تاریخ عملیات از سررسید قبلی جدیدتر است؛ تاریخ سررسید قرض را دوباره تعیین کن.');
+                  }
                 }}
                 format="DD MMMM YYYY"
                 calendarPosition="bottom-right"
