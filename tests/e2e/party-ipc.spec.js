@@ -517,7 +517,7 @@ test(
       const viewerList = await page.evaluate(async () => {
 
         return window.hesabyar.parties.list({
-          search: 'طرف‌حساب ویرایش‌شده IPC',
+          search: 'طرف‌حساب ذخیره یکپارچه IPC',
         });
 
       });
