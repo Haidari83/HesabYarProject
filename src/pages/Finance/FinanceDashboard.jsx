@@ -35,7 +35,7 @@ function can(user, permission) {
   return hasPermission(user, permission);
 }
 
-function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
+function FinanceDashboard({ currentUser }) {
   const [overview, setOverview] = useState(null);
   const [reportsData, setReportsData] = useState(null);
   const [reportRange, setReportRange] = useState({
@@ -1232,6 +1232,12 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
     );
   }
 
+  useEffect(() => {
+    void loadDashboardAnalytics(dashboardRange);
+    // بارگذاری دوباره فقط با تغییر بازه زمانی یا کاربر
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dashboardRange, currentUser?.id]);
+
   const content = {
     overview: renderOverview,
     accounts: renderAccounts,
@@ -1302,12 +1308,6 @@ function FinanceDashboard({ currentUser, initialTab = 'overview' }) {
       setIsAnalyticsLoading(false);
     }
   }
-
-  useEffect(() => {
-    void loadDashboardAnalytics(dashboardRange);
-    // بارگذاری دوباره فقط با تغییر بازه زمانی یا کاربر
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dashboardRange, currentUser?.id]);
 
 }
 
