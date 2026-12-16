@@ -138,7 +138,7 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(2);
+    expect(version).toBe(3);
     expect(accountCount).toBeGreaterThanOrEqual(60);
     expect(mainCash).toMatchObject({ name: 'صندوق اصلی', currencyCode: 'AFN' });
     expect(publicSupplier?.id).toBe('system-party-public-supplier');
