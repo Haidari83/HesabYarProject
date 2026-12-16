@@ -320,9 +320,10 @@ function InventoryEntry() {
 
   const [sourcePartyName, setSourcePartyName] = useState('');
   const [sourcePartyId, setSourcePartyId] = useState('');
-  const [paymentAmount, setPaymentAmount] = useState('0');
-  const [paymentMode, setPaymentMode] = useState('paid');
-  const [moneyLocationId, setMoneyLocationId] = useState('');
+  const [hasOutstandingBalance, setHasOutstandingBalance] = useState(false);
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentCurrencyCode, setPaymentCurrencyCode] = useState('');
+  const [paymentAccountId, setPaymentAccountId] = useState('');
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
@@ -348,11 +349,13 @@ function InventoryEntry() {
   const [reloadToken, setReloadToken] = useState(0);
 
 
-  // ردیف‌های اقلام ورودی
+  // ردیف‌های اقلام ورودی و هزینه‌های جانبی خرید
   const [items, setItems] = useState([]);
+  const [additionalCosts, setAdditionalCosts] = useState([]);
 
-  // شناسه مستقل برای هر ردیف
+  // شناسه مستقل برای ردیف‌های کالا و هزینه جانبی
   const nextItemId = useRef(1);
+  const nextAdditionalCostId = useRef(1);
 
 
   // وضعیت ذخیره سند
@@ -520,10 +523,12 @@ function InventoryEntry() {
     () => formOptions?.suppliers || [],
     [formOptions]
   );
-  const moneyLocations = useMemo(
-    () => formOptions?.moneyLocations || [],
+  const paymentAccounts = useMemo(
+    () => formOptions?.paymentAccounts || [],
     [formOptions]
   );
+  const selectedPaymentCurrencyCode =
+    paymentCurrencyCode || formOptions?.baseCurrencyCode || currencies[0]?.code || '';
 
 
   // نمایش اعلان
@@ -709,6 +714,33 @@ function InventoryEntry() {
 
     setItems((previous) => [...previous, newItem]);
 
+  }
+
+  // افزودن و ویرایش ردیف‌های هزینه جانبی
+  function addAdditionalCostRow() {
+    if (additionalCosts.length >= 100) {
+      showToast('error', 'حداکثر ۱۰۰ ردیف هزینه جانبی قابل ثبت است.');
+      return;
+    }
+    setAdditionalCosts((previous) => [
+      ...previous,
+      {
+        id: nextAdditionalCostId.current++,
+        description: '',
+        amount: '',
+        currencyCode: formOptions?.baseCurrencyCode || '',
+      },
+    ]);
+  }
+
+  function updateAdditionalCost(rowId, changes) {
+    setAdditionalCosts((previous) => previous.map((cost) =>
+      cost.id === rowId ? { ...cost, ...changes } : cost
+    ));
+  }
+
+  function removeAdditionalCost(rowId) {
+    setAdditionalCosts((previous) => previous.filter((cost) => cost.id !== rowId));
   }
 
 
@@ -959,13 +991,17 @@ function InventoryEntry() {
 
   }, [allItemsComplete, items, currencies]);
 
-  // مقدار واقعی پرداخت بر اساس حالت ورود: مبلغ پرداخت یا مبلغ مانده
-  const effectivePaymentAmount = entryType === 'purchase' && paymentMode === 'remaining'
-    ? totalsByCurrency.length === 1
-      ? totalsByCurrency[0].total - (Number(paymentAmount) || 0)
-      : 0
-    : Number(paymentAmount) || 0;
-
+  // هزینه جانبی نیمه‌کاره نباید در پیش‌نویس ذخیره شود.
+  const allAdditionalCostsComplete = additionalCosts.every((cost) => {
+    const hasAnyValue = Boolean(cost.description.trim() || cost.amount.trim());
+    if (!hasAnyValue) return true;
+    const amount = Number(cost.amount);
+    return Boolean(cost.description.trim())
+      && cost.amount !== ''
+      && Number.isFinite(amount)
+      && amount > 0
+      && currencies.some((currency) => currency.code === cost.currencyCode);
+  });
 
   // بررسی تکمیل اطلاعات لازم برای ذخیره پیش‌نویس
   const canSaveDraft = Boolean(
@@ -987,21 +1023,20 @@ function InventoryEntry() {
     documentDate &&
 
     allItemsComplete &&
+    allAdditionalCostsComplete &&
     (
       entryType !== 'purchase' ||
       (
-        Number.isFinite(effectivePaymentAmount) &&
-        effectivePaymentAmount >= 0 &&
+        Boolean(paymentAccountId) &&
+        paymentAccounts.some((account) => account.id === paymentAccountId) &&
+        Boolean(selectedPaymentCurrencyCode) &&
+        currencies.some((currency) => currency.code === selectedPaymentCurrencyCode) &&
         (
-          effectivePaymentAmount === 0 ||
+          !hasOutstandingBalance ||
           (
-            totalsByCurrency.length === 1 &&
-            effectivePaymentAmount <= totalsByCurrency[0].total &&
-            Boolean(moneyLocationId) &&
-            moneyLocations.some((location) =>
-              location.id === moneyLocationId &&
-              location.currencyCode === totalsByCurrency[0].currencyCode
-            )
+            paymentAmount.trim() !== '' &&
+            Number.isFinite(Number(paymentAmount)) &&
+            Number(paymentAmount) >= 0
           )
         )
       )
@@ -1042,10 +1077,17 @@ function InventoryEntry() {
 
       sourcePartyName,
       sourcePartyId: entryType === 'purchase' ? sourcePartyId || null : null,
-      paymentAmount: entryType === 'purchase'
-        ? String(Number(effectivePaymentAmount.toFixed(6)))
-        : '0',
-      moneyLocationId: entryType === 'purchase' ? moneyLocationId || null : null,
+      hasOutstandingBalance: entryType === 'purchase' && hasOutstandingBalance,
+      paymentAmount: entryType === 'purchase' && hasOutstandingBalance ? paymentAmount : undefined,
+      paymentCurrencyCode: entryType === 'purchase' ? selectedPaymentCurrencyCode : null,
+      paymentAccountId: entryType === 'purchase' ? paymentAccountId || null : null,
+      additionalCosts: entryType === 'purchase'
+        ? additionalCosts.map(({ description, amount, currencyCode }) => ({
+            description,
+            amount,
+            currencyCode,
+          }))
+        : [],
 
       sourceInvoiceNumber,
 
@@ -1272,9 +1314,12 @@ function InventoryEntry() {
     // پاک‌کردن اطلاعات منبع ورود و پرداخت
     setSourcePartyName('');
     setSourcePartyId('');
-    setPaymentAmount('0');
-    setPaymentMode('paid');
-    setMoneyLocationId('');
+    setHasOutstandingBalance(false);
+    setPaymentAmount('');
+    setPaymentCurrencyCode(formOptions?.baseCurrencyCode || '');
+    setPaymentAccountId('');
+    setAdditionalCosts([]);
+    nextAdditionalCostId.current = 1;
 
     setSourceInvoiceNumber('');
 
