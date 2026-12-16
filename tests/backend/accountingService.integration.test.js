@@ -138,7 +138,18 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(3);
+    expect(version).toBe(4);
+    const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all();
+    expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      'payment_account_id',
+      'payment_exchange_rate_num',
+      'payment_exchange_rate_den',
+      'payment_base_amount_scaled',
+      'has_outstanding_balance',
+    ]));
+    expect(database.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_document_charges'"
+    ).get()?.name).toBe('inventory_document_charges');
     expect(accountCount).toBeGreaterThanOrEqual(60);
     expect(mainCash).toMatchObject({ name: 'صندوق اصلی', currencyCode: 'AFN' });
     expect(publicSupplier?.id).toBe('system-party-public-supplier');
