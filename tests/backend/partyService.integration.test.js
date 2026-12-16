@@ -272,6 +272,7 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
         FROM parties
 
         WHERE party_type <> 'system'
+          AND id NOT LIKE 'system-party-%'
 
       `).get();
 
@@ -888,6 +889,8 @@ describe('سرویس طرف‌حساب‌های حساب‌یار', () => {
         'customer',
         'employee',
         'landlord',
+        'loan_borrower',
+        'loan_lender',
         'other',
         'service_provider',
         'supplier',
