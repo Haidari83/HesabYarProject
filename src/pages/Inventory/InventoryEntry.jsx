@@ -993,13 +993,10 @@ function InventoryEntry() {
         Number.isFinite(effectivePaymentAmount) &&
         effectivePaymentAmount >= 0 &&
         (
-          totalsByCurrency.length === 1 &&
-          effectivePaymentAmount <= totalsByCurrency[0].total
-        ) &&
-        (
           effectivePaymentAmount === 0 ||
           (
             totalsByCurrency.length === 1 &&
+            effectivePaymentAmount <= totalsByCurrency[0].total &&
             Boolean(moneyLocationId) &&
             moneyLocations.some((location) =>
               location.id === moneyLocationId &&
