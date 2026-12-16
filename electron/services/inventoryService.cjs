@@ -1734,7 +1734,7 @@ function postInventoryDocument(
       throw new Error('سند موردنظر پیدا نشد.');
     }
 
-    if (BigInt(document.payment_amount_scaled || 0) > 0n) {
+    if (document.document_type === 'purchase') {
       assertPermission(database, actor, 'finance.transactions.create');
     }
 
@@ -1972,12 +1972,94 @@ function postInventoryDocument(
       }
 
 
+      const goodsBaseCostScaled = (
+        BigInt(item.base_quantity_scaled) * unitCostScaled + 500_000n
+      ) / 1_000_000n;
+
+      if (goodsBaseCostScaled > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error(`ارزش خرید ردیف ${index + 1} خارج از محدوده مجاز است.`);
+      }
+
       return {
         ...item,
+        goodsUnitCostScaled: Number(unitCostScaled),
+        goodsBaseCostScaled: Number(goodsBaseCostScaled),
         unitCostScaled: Number(unitCostScaled),
       };
 
     });
+
+
+    // هزینه‌های جانبی به نسبت ارزش خرید بین اقلام سرشکن و به بهای FIFO افزوده می‌شوند.
+    const chargeRows = database.prepare(`
+      SELECT
+        description,
+        amount_scaled AS amountScaled,
+        currency_code AS currencyCode,
+        exchange_rate_num AS exchangeRateNum,
+        exchange_rate_den AS exchangeRateDen
+      FROM inventory_document_charges
+      WHERE document_id = ?
+      ORDER BY line_number ASC
+    `).all(normalizedDocumentId);
+
+    const totalAdditionalCostBase = chargeRows.reduce((sum, charge) => {
+      const amount = BigInt(charge.amountScaled);
+      const rateNum = BigInt(charge.exchangeRateNum);
+      const rateDen = BigInt(charge.exchangeRateDen);
+      return sum + ((amount * rateNum + rateDen / 2n) / rateDen);
+    }, 0n);
+
+    if (totalAdditionalCostBase > 0n) {
+      const totalGoodsBase = validatedItems.reduce(
+        (sum, item) => sum + BigInt(item.goodsBaseCostScaled),
+        0n
+      );
+
+      if (totalGoodsBase <= 0n) {
+        throw new Error('برای سرشکن‌کردن هزینه‌های جانبی، ارزش خرید کالاها معتبر نیست.');
+      }
+
+      let allocatedAdditionalCost = 0n;
+      for (let index = 0; index < validatedItems.length; index += 1) {
+        const item = validatedItems[index];
+        const goodsBase = BigInt(item.goodsBaseCostScaled);
+        const allocatedCost = index === validatedItems.length - 1
+          ? totalAdditionalCostBase - allocatedAdditionalCost
+          : (totalAdditionalCostBase * goodsBase + totalGoodsBase / 2n) / totalGoodsBase;
+        allocatedAdditionalCost += allocatedCost;
+
+        const targetLineValue = goodsBase + allocatedCost;
+        const quantity = BigInt(item.base_quantity_scaled);
+        const adjustedUnitCost = (
+          targetLineValue * 1_000_000n + quantity / 2n
+        ) / quantity;
+        const actualLineValue = (
+          quantity * adjustedUnitCost + 500_000n
+        ) / 1_000_000n;
+
+        if (
+          adjustedUnitCost > BigInt(Number.MAX_SAFE_INTEGER) ||
+          actualLineValue > BigInt(Number.MAX_SAFE_INTEGER) ||
+          actualLineValue < goodsBase
+        ) {
+          throw new Error(`سرشکن‌کردن هزینه جانبی ردیف ${index + 1} از محدوده مجاز خارج شد.`);
+        }
+
+        validatedItems[index] = {
+          ...item,
+          unitCostScaled: Number(adjustedUnitCost),
+          allocatedAdditionalCostBaseScaled: Number(actualLineValue - goodsBase),
+        };
+      }
+    } else {
+      for (let index = 0; index < validatedItems.length; index += 1) {
+        validatedItems[index] = {
+          ...validatedItems[index],
+          allocatedAdditionalCostBaseScaled: 0,
+        };
+      }
+    }
 
 
     // انتقال وضعیت سند به ثبت‌شده
