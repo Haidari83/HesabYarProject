@@ -408,6 +408,13 @@ contextBridge.exposeInMainWorld('hesabyar', {
         documentType
       ),
 
+    // محاسبه زنده مجموع پرداخت و بدهی خرید
+    getEntryPaymentSummary: (input) =>
+      ipcRenderer.invoke(
+        'inventory:entry:payment-summary',
+        input
+      ),
+
     // ثبت پیش‌نویس سند ورود کالا
     createEntryDraft: (input) =>
       ipcRenderer.invoke(
