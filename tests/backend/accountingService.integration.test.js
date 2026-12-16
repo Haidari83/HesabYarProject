@@ -518,6 +518,10 @@ describe('موتور حسابداری یکپارچه', () => {
     const purchase = createInventoryEntryDraft(database, admin, {
       documentType: 'purchase',
       documentDate: '2026-12-14',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
       sourcePartyName: 'تأمین‌کننده پیش‌پرداخت',
       items: [{
         productId: product.id,
@@ -575,6 +579,10 @@ describe('موتور حسابداری یکپارچه', () => {
     const purchase = createInventoryEntryDraft(database, admin, {
       documentType: 'purchase',
       documentDate: '2026-12-14',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
       items: [{
         productId: product.id,
         productUnitId,
@@ -634,6 +642,10 @@ describe('موتور حسابداری یکپارچه', () => {
     const purchase = createInventoryEntryDraft(database, admin, {
       documentType: 'purchase',
       documentDate: '2026-12-01',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
       items: [{ productId: product.id, productUnitId, quantity: '2', unitPrice: '10', currencyCode: 'AFN' }],
     });
     postInventoryDocument(database, admin, purchase.id);
@@ -675,6 +687,10 @@ describe('موتور حسابداری یکپارچه', () => {
     const foreignPurchase = createInventoryEntryDraft(database, admin, {
       documentType: 'purchase',
       documentDate: '2026-12-01',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
       sourcePartyName: 'تأمین‌کننده ارزی',
       items: [{
         productId: supplierProduct.id,
