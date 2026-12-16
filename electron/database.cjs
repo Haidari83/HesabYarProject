@@ -2721,7 +2721,7 @@ function migrateVersion3To4(database) {
     database.exec(`
       UPDATE inventory_documents
       SET has_outstanding_balance = 1
-      WHERE payment_amount_scaled > 0
+      WHERE document_type = 'purchase'
     `);
 
     database.exec(`
