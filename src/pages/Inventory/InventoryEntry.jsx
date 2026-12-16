@@ -1780,77 +1780,6 @@ function InventoryEntry() {
 
           </div>
 
-          {entryType === 'purchase' && (
-            <div className="entry-payment-panel">
-              <h3>پرداخت خرید</h3>
-              <div className="entry-form-grid">
-                <FormField className="ui-field" label="مبنای ورود مبلغ">
-                  <select
-                    value={paymentMode}
-                    disabled={totalsByCurrency.length !== 1}
-                    onChange={(event) => {
-                      const nextMode = event.target.value;
-                      setPaymentMode(nextMode);
-                      setPaymentAmount(
-                        nextMode === 'remaining' && totalsByCurrency.length === 1
-                          ? String(Number(totalsByCurrency[0].total.toFixed(6)))
-                          : '0'
-                      );
-                    }}
-                  >
-                    <option value="paid">مبلغ پرداخت‌شده</option>
-                    <option value="remaining">مبلغ مانده</option>
-                  </select>
-                </FormField>
-                <FormField
-                  className="ui-field"
-                  label={paymentMode === 'remaining' ? 'مبلغ مانده' : 'مبلغ پرداخت‌شده'}
-                >
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={paymentAmount}
-                    onChange={(event) => setPaymentAmount(event.target.value)}
-                    placeholder="۰"
-                  />
-                </FormField>
-                <FormField className="ui-field" label="پرداخت از محل">
-                  <select
-                    value={moneyLocationId}
-                    onChange={(event) => setMoneyLocationId(event.target.value)}
-                    disabled={effectivePaymentAmount <= 0 || totalsByCurrency.length !== 1}
-                  >
-                    <option value="">انتخاب صندوق یا بانک</option>
-                    {moneyLocations
-                      .filter((location) =>
-                        totalsByCurrency.length === 1 &&
-                        location.currencyCode === totalsByCurrency[0].currencyCode
-                      )
-                      .map((location) => (
-                        <option key={location.id} value={location.id}>
-                          {location.name} ({location.currencyCode})
-                        </option>
-                      ))}
-                  </select>
-                </FormField>
-              </div>
-              <p className="entry-payment-balance">
-                مبلغ کل: {totalsByCurrency.length === 1
-                  ? formatCurrency(totalsByCurrency[0].total, totalsByCurrency[0].currency)
-                  : '—'}
-                {' | '}
-                مانده پرداختنی: {totalsByCurrency.length === 1
-                  ? formatCurrency(Math.max(0, effectivePaymentAmount >= 0 ? totalsByCurrency[0].total - effectivePaymentAmount : totalsByCurrency[0].total), totalsByCurrency[0].currency)
-                  : 'برای پرداخت، ارز تمام ردیف‌ها باید یکسان باشد.'}
-              </p>
-              {effectivePaymentAmount > 0 && totalsByCurrency.length !== 1 && (
-                <p className="entry-summary-note">
-                  پرداخت یکجا زمانی فعال است که همه ردیف‌های خرید یک ارز داشته باشند.
-                </p>
-              )}
-            </div>
-          )}
 
         </section >
 
@@ -2279,6 +2208,159 @@ function InventoryEntry() {
         </section >
 
 
+        {entryType === 'purchase' && (
+          <>
+            <section className="entry-section entry-additional-costs">
+              <div className="entry-section-header">
+                <div>
+                  <h2>سایر هزینه‌های خرید</h2>
+                  <p>هزینه‌های مستقیم مانند حمل، بارگیری، جابه‌جایی و بسته‌بندی را برای محاسبه بهای تمام‌شده وارد کن.</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  startIcon="＋"
+                  onClick={addAdditionalCostRow}
+                  disabled={Boolean(savedDraft) || additionalCosts.length >= 100}
+                >
+                  افزودن هزینه
+                </Button>
+              </div>
+
+              {additionalCosts.length === 0 ? (
+                <p className="entry-summary-note">هزینه جانبی ثبت نشده است.</p>
+              ) : (
+                <div className="entry-additional-cost-list">
+                  {additionalCosts.map((cost, index) => (
+                    <div className="entry-additional-cost-row" key={cost.id}>
+                      <FormField className="ui-field" label={'شرح هزینه ' + (index + 1)}>
+                        <input
+                          type="text"
+                          maxLength={200}
+                          value={cost.description}
+                          onChange={(event) => updateAdditionalCost(cost.id, { description: event.target.value })}
+                          placeholder="مثلاً کرایه حمل، بارگیری یا جابه‌جایی"
+                        />
+                      </FormField>
+                      <FormField className="ui-field" label="مبلغ">
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={cost.amount}
+                          onChange={(event) => updateAdditionalCost(cost.id, { amount: event.target.value })}
+                          placeholder="۰"
+                        />
+                      </FormField>
+                      <FormField className="ui-field" label="ارز هزینه">
+                        <select
+                          value={cost.currencyCode}
+                          onChange={(event) => updateAdditionalCost(cost.id, { currencyCode: event.target.value })}
+                        >
+                          {currencies.map((currency) => (
+                            <option key={currency.code} value={currency.code}>
+                              {currency.code} - {currency.name}
+                            </option>
+                          ))}
+                        </select>
+                      </FormField>
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="small"
+                        onClick={() => removeAdditionalCost(cost.id)}
+                        disabled={Boolean(savedDraft)}
+                      >
+                        حذف
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className="entry-summary-note">
+                هزینه‌ها با نرخ روز سند به ارز مبنا تبدیل و به نسبت ارزش خرید بین اقلام سرشکن می‌شوند؛ سهم هر هزینه در بهای FIFO کالاها لحاظ خواهد شد.
+              </p>
+            </section>
+
+            <section className="entry-section entry-payment-panel">
+              <div className="entry-section-header">
+                <div>
+                  <h2>پرداخت خرید</h2>
+                  <p>ارز پرداخت مستقل از ارز فاکتور است و محل پرداخت از حساب‌های دارایی انتخاب می‌شود.</p>
+                </div>
+              </div>
+
+              <div className="entry-payment-grid">
+                <FormField className="ui-field" label="ارز پرداخت">
+                  <select
+                    value={selectedPaymentCurrencyCode}
+                    onChange={(event) => setPaymentCurrencyCode(event.target.value)}
+                  >
+                    {currencies.map((currency) => (
+                      <option key={currency.code} value={currency.code}>
+                        {currency.code} - {currency.name}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+
+                <FormField className="ui-field" label="حساب دارایی محل پرداخت">
+                  <select
+                    value={paymentAccountId}
+                    onChange={(event) => setPaymentAccountId(event.target.value)}
+                  >
+                    <option value="">انتخاب حساب دارایی</option>
+                    {paymentAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.code} - {account.name}
+                        {' | مانده: '}
+                        {formatCurrency(
+                          Number(account.balanceBaseScaled || 0) / 1_000_000,
+                          currencies.find((currency) => currency.code === formOptions?.baseCurrencyCode)
+                        )}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              </div>
+
+              <label className="entry-balance-toggle">
+                <input
+                  type="checkbox"
+                  checked={hasOutstandingBalance}
+                  onChange={(event) => {
+                    setHasOutstandingBalance(event.target.checked);
+                    setPaymentAmount('');
+                  }}
+                />
+                مانده دارد
+              </label>
+
+              {hasOutstandingBalance ? (
+                <div className="entry-payment-amount">
+                  <FormField className="ui-field" label={'مبلغ پرداخت‌شده (' + selectedPaymentCurrencyCode + ')'}>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={paymentAmount}
+                      onChange={(event) => setPaymentAmount(event.target.value)}
+                      placeholder="مبلغ پرداخت‌شده را وارد کن"
+                    />
+                  </FormField>
+                  <p className="entry-payment-balance">
+                    سیستم معادل پرداخت به ارز مبنا را محاسبه می‌کند و مانده بدهی را خودکار ثبت خواهد کرد.
+                  </p>
+                </div>
+              ) : (
+                <p className="entry-payment-balance">
+                  مانده‌ای وجود ندارد؛ مبلغ پرداخت به‌صورت خودکار معادل کل بدهی خرید محاسبه می‌شود و نیازی به ورود مبلغ پرداخت‌شده نیست.
+                </p>
+              )}
+            </section>
+          </>
+        )}
+
         {/* خلاصه سند */}
         <section className="entry-section">
 
@@ -2457,8 +2539,15 @@ function InventoryEntry() {
 
             sourcePartyName,
             sourcePartyId,
-            paymentAmount: String(Number(effectivePaymentAmount.toFixed(6))),
-            moneyLocationId,
+            hasOutstandingBalance,
+            paymentAmount: hasOutstandingBalance ? paymentAmount : undefined,
+            paymentCurrencyCode: selectedPaymentCurrencyCode,
+            paymentAccountId,
+            additionalCosts: additionalCosts.map(({ description, amount, currencyCode }) => ({
+              description,
+              amount,
+              currencyCode,
+            })),
 
             sourceInvoiceNumber,
 
