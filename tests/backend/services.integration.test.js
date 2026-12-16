@@ -58,7 +58,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(5)
+    expect(SCHEMA_VERSION).toBe(6)
     expect(usersTable?.name).toBe('users')
   })
 

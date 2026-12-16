@@ -126,8 +126,9 @@ function createTestProduct(name = 'کالای آزمون') {
 }
 
 describe('موتور حسابداری یکپارچه', () => {
-  it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات تا نسخه ۵ مهاجرت می‌دهد', () => {
-    // ستون جدید را حذف می‌کنیم تا مهاجرت نسخه ۴ به ۵ نیز اجرا شود.
+  it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات تا نسخه ۶ مهاجرت می‌دهد', () => {
+    // ستون‌های نسخه‌های ۵ و ۶ حذف می‌شوند تا هر دو مهاجرت افزایشی آزمایش شوند.
+    database.exec('ALTER TABLE journal_entries DROP COLUMN loan_id');
     database.exec('ALTER TABLE journal_entries DROP COLUMN loan_due_date');
 
     // پایگاه داده آماده‌شده را از نظر ساختار داده به شکل یک نصب نسخه ۲ شبیه‌سازی می‌کنیم.
@@ -166,8 +167,10 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(5);
-    expect(database.prepare('PRAGMA table_info(journal_entries)').all().some((column) => column.name === 'loan_due_date')).toBe(true);
+    expect(version).toBe(6);
+    const journalColumns = database.prepare('PRAGMA table_info(journal_entries)').all();
+    expect(journalColumns.some((column) => column.name === 'loan_due_date')).toBe(true);
+    expect(journalColumns.some((column) => column.name === 'loan_id')).toBe(true);
     expect(database.prepare("SELECT role_name FROM party_roles WHERE role_code = 'loan_lender'").get()?.role_name).toBe('قرض‌دهنده');
     expect(database.prepare("SELECT role_name FROM party_roles WHERE role_code = 'loan_borrower'").get()?.role_name).toBe('قرض‌گیرنده');
     expect(database.prepare('SELECT id FROM chart_of_accounts WHERE code = ?').get('1109')?.id).toBe('account-1109');
@@ -272,10 +275,30 @@ describe('موتور حسابداری یکپارچه', () => {
       moneyLocationId: cash.id,
       partyId: 'loan-lender',
       amount: '300',
-      memo: 'دریافت قرض کوتاه‌مدت',
+      memo: 'دریافت قرض اول',
     });
+    const firstBorrowedLoanId = database.prepare(
+      "SELECT loan_id FROM journal_entries WHERE memo = 'دریافت قرض اول'"
+    ).get()?.loan_id;
+    createFinancialVoucher(database, admin, {
+      transactionType: 'loan_received',
+      dueDate: '2027-01-14',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-lender',
+      amount: '80',
+      memo: 'دریافت قرض دوم با همان سررسید',
+    });
+    const secondBorrowedLoanId = database.prepare(
+      "SELECT loan_id FROM journal_entries WHERE memo = 'دریافت قرض دوم با همان سررسید'"
+    ).get()?.loan_id;
+    expect(firstBorrowedLoanId).toBeTruthy();
+    expect(secondBorrowedLoanId).toBeTruthy();
+    expect(firstBorrowedLoanId).not.toBe(secondBorrowedLoanId);
+
     createFinancialVoucher(database, admin, {
       transactionType: 'loan_repayment_made',
+      loanId: firstBorrowedLoanId,
       loanDueDate: '2027-01-14',
       loanAccountCode: '2106',
       entryDate: '2026-12-14',
@@ -293,8 +316,12 @@ describe('موتور حسابداری یکپارچه', () => {
       amount: '200',
       memo: 'پرداخت قرض به طرف‌حساب',
     });
+    const lentLoanId = database.prepare(
+      "SELECT loan_id FROM journal_entries WHERE memo = 'پرداخت قرض به طرف‌حساب'"
+    ).get()?.loan_id;
     createFinancialVoucher(database, admin, {
       transactionType: 'loan_repayment_received',
+      loanId: lentLoanId,
       loanDueDate: '2027-01-14',
       loanAccountCode: '1109',
       entryDate: '2026-12-14',
@@ -312,18 +339,36 @@ describe('موتور حسابداری یکپارچه', () => {
     const borrowedAccount = getAccounts(database, admin).find((account) => account.code === '2106');
     const lentAccount = getAccounts(database, admin).find((account) => account.code === '1109');
 
-    expect(borrowedAccount.balanceBase).toBe(200);
+    expect(borrowedAccount.balanceBase).toBe(280);
     expect(lentAccount.balanceBase).toBe(150);
-    expect(dashboard.position.cash).toBe(1050);
-    expect(dashboard.position.borrowedLoans).toBe(200);
+    expect(dashboard.position.cash).toBe(1130);
+    expect(dashboard.position.borrowedLoans).toBe(280);
     expect(dashboard.position.lentLoans).toBe(150);
-    expect(dashboard.outstandingLoans).toEqual(expect.arrayContaining([
+    const openBorrowedLoans = dashboard.outstandingLoans.filter((loan) => loan.direction === 'borrowed');
+    expect(openBorrowedLoans).toHaveLength(2);
+    expect(openBorrowedLoans).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        direction: 'borrowed',
+        loanId: firstBorrowedLoanId,
         accountCode: '2106',
         partyId: 'loan-lender',
         loanDueDate: '2027-01-14',
         balance: 200,
+      }),
+      expect.objectContaining({
+        loanId: secondBorrowedLoanId,
+        accountCode: '2106',
+        partyId: 'loan-lender',
+        loanDueDate: '2027-01-14',
+        balance: 80,
+      }),
+    ]));
+    expect(dashboard.outstandingLoans).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        direction: 'lent',
+        accountCode: '1109',
+        partyId: 'loan-borrower',
+        loanDueDate: '2027-01-14',
+        balance: 150,
       }),
       expect.objectContaining({
         direction: 'lent',
@@ -336,7 +381,7 @@ describe('موتور حسابداری یکپارچه', () => {
     expect(dashboard.performance.revenue).toBe(0);
     expect(dashboard.performance.expenses).toBe(0);
     expect(dashboard.balanceSheet.difference).toBe(0);
-    expect(dashboard.transactionHistory.length).toBe(5);
+    expect(dashboard.transactionHistory.length).toBe(6);
     expect(dashboard.trends.points).toHaveLength(12);
   });
 
