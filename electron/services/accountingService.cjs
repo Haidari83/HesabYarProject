@@ -78,6 +78,14 @@ function validateDate(value) {
   return date;
 }
 
+function getLoanMaturityTerm(entryDate, dueDate) {
+  const [year, month, day] = entryDate.split('-').map(Number);
+  const oneYearLater = new Date(Date.UTC(year + 1, month - 1, day))
+    .toISOString()
+    .slice(0, 10);
+  return dueDate > oneYearLater ? 'long' : 'short';
+}
+
 function getBaseCurrency(database) {
   const row = database.prepare(`
     SELECT setting_value AS code
@@ -213,6 +221,40 @@ function getPartyMonetaryBalance(database, accountCode, partyId, currencyCode, n
   };
 }
 
+function getPartyLoanBalance(
+  database,
+  accountCode,
+  partyId,
+  currencyCode,
+  loanDueDate,
+  normalSide,
+  asOfDate
+) {
+  const row = database.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END), 0) AS nativeMovement,
+      COALESCE(SUM(CASE WHEN line.side = 'debit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END), 0) AS baseMovement
+    FROM journal_lines AS line
+    JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+    JOIN chart_of_accounts AS account ON account.id = line.account_id
+    WHERE account.code = ?
+      AND line.party_id = ?
+      AND line.currency_code = ?
+      AND entry.status = 'posted'
+      AND entry.loan_due_date IS ?
+      AND date(entry.entry_date) <= date(?)
+  `).get(accountCode, partyId, currencyCode, loanDueDate, asOfDate);
+
+  const sign = normalSide === 'debit' ? 1n : -1n;
+  const nativeScaled = BigInt(row?.nativeMovement || 0) * sign;
+  const baseScaled = BigInt(row?.baseMovement || 0) * sign;
+
+  return {
+    nativeScaled: nativeScaled > 0n ? nativeScaled : 0n,
+    baseScaled: baseScaled > 0n ? baseScaled : 0n,
+  };
+}
+
 function getMoneyLocationBalance(database, moneyLocationId, currencyCode) {
   const row = database.prepare(`
     SELECT COALESCE(SUM(
@@ -301,6 +343,7 @@ function assertPeriodOpen(database, date) {
 
 function createJournalEntry(database, actor, input) {
   const entryDate = validateDate(input.entryDate);
+  const loanDueDate = input.loanDueDate ? validateDate(input.loanDueDate) : null;
   const memo = String(input.memo || '').trim();
   if (!memo || memo.length > 500) throw new Error('شرح سند باید بین ۱ تا ۵۰۰ نویسه باشد.');
   if (!Array.isArray(input.lines) || input.lines.length < 2 || input.lines.length > 200) {
@@ -398,15 +441,16 @@ function createJournalEntry(database, actor, input) {
 
   database.prepare(`
     INSERT INTO journal_entries (
-      id, entry_number, entry_date, memo,
+      id, entry_number, entry_date, loan_due_date, memo,
       source_type, source_id, event_type,
       total_debit_base_scaled, total_credit_base_scaled,
       status, reversal_of_entry_id, created_at, created_by_user_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, ?, ?)
   `).run(
     entryId,
     entryNumber,
     entryDate,
+    loanDueDate,
     memo,
     input.sourceType,
     input.sourceId,
@@ -1096,6 +1140,7 @@ function reverseJournalEntry(database, actor, entryId, reason = '') {
         id,
         entry_number AS entryNumber,
         entry_date AS entryDate,
+        loan_due_date AS loanDueDate,
         source_type AS sourceType
       FROM journal_entries
       WHERE id = ? AND status = 'posted' AND reversal_of_entry_id IS NULL
@@ -1132,6 +1177,7 @@ function reverseJournalEntry(database, actor, entryId, reason = '') {
 
     const result = createJournalEntry(database, actor, {
       entryDate: getLocalDate(),
+      loanDueDate: original.loanDueDate,
       memo: `برگشت سند ${original.entryNumber}: ${normalizedReason}`,
       sourceType: 'journal_reversal',
       sourceId: original.id,
@@ -1314,6 +1360,12 @@ function createFinancialVoucher(database, actor, input) {
   if (!allowedTypes.has(type)) throw new Error('نوع تراکنش مالی معتبر نیست.');
 
   const entryDate = validateDate(input.entryDate);
+  const isLoanOrigination = ['loan_received', 'loan_given'].includes(type);
+  const dueDate = isLoanOrigination ? validateDate(input.dueDate) : null;
+  if (dueDate && dueDate < entryDate) {
+    throw new Error('تاریخ سررسید قرض نمی‌تواند پیش از تاریخ دریافت یا پرداخت آن باشد.');
+  }
+  let loanDueDateForEntry = dueDate;
   const memo = String(input.memo || '').trim();
   if (!memo || memo.length > 300) throw new Error('شرح تراکنش را وارد کن.');
   const amountScaled = parseScaledAmount(input.amount, 'مبلغ');
@@ -1579,7 +1631,7 @@ function createFinancialVoucher(database, actor, input) {
           ? 'قرض‌دهنده را انتخاب کن.'
           : 'قرض‌گیرنده را انتخاب کن.');
       }
-      const loanTerm = input.loanTerm === 'long' ? 'long' : 'short';
+      const loanTerm = getLoanMaturityTerm(entryDate, dueDate);
       const mappingKey = type === 'loan_received'
         ? (loanTerm === 'long' ? 'long_term_loans' : 'short_term_loans')
         : (loanTerm === 'long' ? 'long_term_loan_receivable' : 'short_term_loan_receivable');
@@ -1601,14 +1653,20 @@ function createFinancialVoucher(database, actor, input) {
           ? 'قرض‌دهنده را برای بازپرداخت انتخاب کن.'
           : 'قرض‌گیرنده را برای دریافت بازپرداخت انتخاب کن.');
       }
-      const loanTerm = input.loanTerm === 'long' ? 'long' : 'short';
       const isReceived = type === 'loan_repayment_received';
-      const mappingKey = isReceived
-        ? (loanTerm === 'long' ? 'long_term_loan_receivable' : 'short_term_loan_receivable')
-        : (loanTerm === 'long' ? 'long_term_loans' : 'short_term_loans');
-      const loanAccountCode = getMappedAccountCode(database, mappingKey);
-      const outstanding = getPartyMonetaryBalance(
-        database, loanAccountCode, partyId, sourceLocation.currencyCode,
+      const allowedLoanCodes = isReceived ? ['1109', '1203'] : ['2106', '2201'];
+      const loanAccountCode = String(input.loanAccountCode || '').trim();
+      if (!allowedLoanCodes.includes(loanAccountCode)) {
+        throw new Error('قرض موردنظر برای تسویه معتبر نیست.');
+      }
+      const loanDueDate = input.loanDueDate ? validateDate(input.loanDueDate) : null;
+      loanDueDateForEntry = loanDueDate;
+      const outstanding = getPartyLoanBalance(
+        database,
+        loanAccountCode,
+        partyId,
+        sourceLocation.currencyCode,
+        loanDueDate,
         isReceived ? 'debit' : 'credit',
         entryDate
       );
@@ -1664,6 +1722,7 @@ function createFinancialVoucher(database, actor, input) {
       sourceType,
       sourceId,
       eventType,
+      loanDueDate: loanDueDateForEntry,
       lines,
     });
     database.exec('COMMIT');
@@ -1850,6 +1909,47 @@ function getFinancialReports(database, actor, filters = {}, options = {}) {
     };
   }).filter((row) => row.balanceScaled > 0);
 
+  const outstandingLoans = database.prepare(`
+    SELECT
+      account.code AS accountCode,
+      account.name AS accountName,
+      account.normal_side AS normalSide,
+      line.party_id AS partyId,
+      COALESCE(party.name, 'بدون طرف‌حساب مشخص') AS partyName,
+      line.currency_code AS currencyCode,
+      entry.loan_due_date AS loanDueDate,
+      SUM(CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END) AS rawNativeScaled,
+      SUM(CASE WHEN line.side = 'debit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END) AS rawBaseScaled
+    FROM journal_lines AS line
+    JOIN journal_entries AS entry
+      ON entry.id = line.journal_entry_id AND entry.status = 'posted'
+    JOIN chart_of_accounts AS account ON account.id = line.account_id
+    LEFT JOIN parties AS party ON party.id = line.party_id
+    WHERE account.code IN ('1109', '1203', '2106', '2201')
+      AND date(entry.entry_date) <= date(?)
+    GROUP BY account.code, line.party_id, line.currency_code, entry.loan_due_date
+    HAVING rawNativeScaled <> 0
+    ORDER BY partyName, entry.loan_due_date, account.code, line.currency_code
+  `).all(toDate).map((row) => {
+    const isBorrowed = ['2106', '2201'].includes(row.accountCode);
+    const sign = row.normalSide === 'debit' ? 1 : -1;
+    const balanceScaled = Number(row.rawNativeScaled || 0) * sign;
+    const balanceBaseScaled = Number(row.rawBaseScaled || 0) * sign;
+    return {
+      accountCode: row.accountCode,
+      accountName: row.accountName,
+      partyId: row.partyId,
+      partyName: row.partyName,
+      currencyCode: row.currencyCode,
+      loanDueDate: row.loanDueDate,
+      direction: isBorrowed ? 'borrowed' : 'lent',
+      balanceScaled,
+      balance: balanceScaled / Number(VALUE_SCALE),
+      balanceBaseScaled,
+      balanceBase: balanceBaseScaled / Number(VALUE_SCALE),
+    };
+  }).filter((row) => row.balanceScaled > 0);
+
   const inventoryLayerRows = database.prepare(`
     SELECT
       layer.id,
@@ -1961,6 +2061,7 @@ function getFinancialReports(database, actor, filters = {}, options = {}) {
       net: (Number(cashMovement.inflowScaled || 0) - Number(cashMovement.outflowScaled || 0)) / Number(VALUE_SCALE),
     },
     partyBalances,
+    outstandingLoans,
     inventoryValuation,
   };
 }
@@ -2204,7 +2305,8 @@ function getDashboardData(database, actor, filters = {}) {
     cashFlow: report.cashMovement,
     trends: analytics,
     partyBalances: report.partyBalances,
-    transactionHistory: database.prepare(`
+    outstandingLoans: report.outstandingLoans,
+    transactionHistory: database.prepare(`,
       SELECT
         entry.id,
         entry.entry_number AS entryNumber,

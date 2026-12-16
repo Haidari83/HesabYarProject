@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 
 /* =========================================
@@ -2429,6 +2429,10 @@ function migrateVersion1To2(database) {
         id TEXT PRIMARY KEY,
         entry_number TEXT NOT NULL UNIQUE,
         entry_date TEXT NOT NULL CHECK (date(entry_date) IS NOT NULL AND date(entry_date) = entry_date),
+        loan_due_date TEXT CHECK (
+          loan_due_date IS NULL OR
+          (date(loan_due_date) IS NOT NULL AND date(loan_due_date) = loan_due_date)
+        ),
         memo TEXT NOT NULL CHECK (length(trim(memo)) > 0),
         source_type TEXT NOT NULL,
         source_id TEXT NOT NULL,
@@ -2690,6 +2694,26 @@ function migrateVersion3To4(database) {
   }
 }
 
+/* =========================================
+   مهاجرت نسخه ۴ به نسخه ۵؛ تاریخ سررسید قرض
+========================================= */
+function migrateVersion4To5(database) {
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    const columns = database.prepare('PRAGMA table_info(journal_entries)').all();
+    if (!columns.some((column) => column.name === 'loan_due_date')) {
+      database.exec('ALTER TABLE journal_entries ADD COLUMN loan_due_date TEXT');
+    }
+
+    database.exec('PRAGMA user_version = 5');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
 // شناسه مدیر اولیه برای ثبت مالکیت صندوق پیش‌فرض در زمان مهاجرت.
 // اگر پایگاه داده هنوز مدیر نداشته باشد (اجرای نصب اولیه)، ایجاد صندوق به پس از setup موکول نمی‌شود؛
 // به همین دلیل ستون مالک ایجادکننده برای صندوق پیش‌فرض در نسخه ۲ اختیاری باقی می‌ماند.
@@ -2758,6 +2782,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 3) {
         migrateVersion3To4(database);
         appliedVersion = 4;
+      } else if (appliedVersion === 4) {
+        migrateVersion4To5(database);
+        appliedVersion = 5;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`
