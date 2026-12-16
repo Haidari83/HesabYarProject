@@ -262,14 +262,8 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
         categoryId: category.id,
         baseUnitId: unit.id,
         unitOptions: [],
-        prices: [
-          {
-            unitId: unit.id,
-            currencyCode: 'AFN',
-            priceType: 'purchase',
-            unitPrice: '45',
-          },
-        ],
+        // قیمت خرید باید با ثبت نهایی سند ورود کالا ثبت شود.
+        prices: [],
       }
     );
 
@@ -346,6 +340,20 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       database,
       admin,
       draft.id
+    );
+
+    // قیمت خرید پس از ثبت نهایی سند باید در سابقه قیمت محصول ظاهر شود.
+    const listedProductAfterPurchase = getProducts(database, admin).find(
+      (item) => item.id === product.id
+    );
+    expect(listedProductAfterPurchase.prices).toContainEqual(
+      expect.objectContaining({
+        productUnitId: baseProductUnit.productUnitId,
+        unitId: unit.id,
+        currencyCode: 'AFN',
+        priceType: 'purchase',
+        unitPrice: '45',
+      })
     );
 
     // پرداخت ۱۰۰ افغانی از صندوق ثبت و مانده بدهی نزد تأمین‌کننده عمومی باقی می‌ماند.
