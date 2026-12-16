@@ -1008,3 +1008,102 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+/* کنترل تأمین‌کننده و چندمنبعی‌بودن پرداخت خرید */
+.entry-supplier-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.entry-supplier-control select {
+  width: 100%;
+  min-width: 0;
+}
+
+.entry-payment-allocation-list {
+  display: grid;
+  gap: 12px;
+}
+
+.entry-payment-allocation-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 14px;
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: 9px;
+  background: var(--color-surface, #fff);
+}
+
+.entry-payment-allocation-row > *,
+.entry-payment-allocation-row .ui-field {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.entry-payment-allocation-row input,
+.entry-payment-allocation-row select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.entry-payment-source-balance {
+  display: block;
+  margin-top: 5px;
+  color: var(--color-text-muted, #6b7280);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.entry-payment-auto-amount {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 64px;
+  color: var(--color-text, #1f2937);
+}
+
+.entry-payment-auto-amount span {
+  color: var(--color-text-muted, #6b7280);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.entry-payment-allocation-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-width: 0;
+}
+
+.entry-payment-add-row {
+  margin-top: 12px;
+}
+
+@media (max-width: 760px) {
+  .entry-payment-allocation-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .entry-supplier-control {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .entry-payment-allocation-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
