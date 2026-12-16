@@ -1960,7 +1960,7 @@ function createInventoryEntryDraft(
       sourcePartyId,
       Number(paymentAmountScaled),
       paymentCurrencyCode,
-      null,
+      paymentMoneyLocationId,
       paymentAccountId,
       paymentExchangeRateNum,
       paymentExchangeRateDen,
