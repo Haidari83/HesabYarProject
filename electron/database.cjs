@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 
 /* =========================================
@@ -3030,9 +3030,51 @@ function migrateVersion8To9(database) {
 }
 
 
+
+/* =========================================
+   مهاجرت نسخه 9 به 10؛ قیمت‌گذاری با تاریخ اثرگذاری
+========================================= */
+function migrateVersion9To10(database) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    database.exec(`
+      ALTER TABLE product_prices ADD COLUMN effective_at TEXT;
+      ALTER TABLE product_prices ADD COLUMN is_void INTEGER NOT NULL DEFAULT 0
+        CHECK (is_void IN (0, 1));
+      UPDATE product_prices
+      SET effective_at = created_at
+      WHERE effective_at IS NULL OR trim(effective_at) = '';
+      DROP INDEX IF EXISTS ux_product_prices_current;
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_product_prices_effective
+        ON product_prices(product_id, product_unit_id, currency_code, price_type, effective_at)
+        WHERE is_current = 1;
+      CREATE INDEX IF NOT EXISTS idx_product_prices_effective_lookup
+        ON product_prices(product_id, product_unit_id, price_type, currency_code, effective_at DESC);
+      DROP TRIGGER IF EXISTS trg_product_prices_immutable_fields;
+      CREATE TRIGGER trg_product_prices_immutable_fields
+      BEFORE UPDATE OF
+        id, product_id, product_unit_id, currency_code, price_type,
+        unit_price_scaled, effective_at, is_void, created_at,
+        created_by_user_id, note
+      ON product_prices
+      BEGIN
+        SELECT RAISE(ABORT, 'Price history is immutable; create a new price record instead.');
+      END;
+    `);
+    database.exec('PRAGMA user_version = 10');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
+
 /* =========================================
    اتصال به پایگاه داده یا ایجاد آن
 ========================================= */
+
+
 
 function openDatabase(databasePath) {
 
@@ -3102,6 +3144,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 8) {
         migrateVersion8To9(database);
         appliedVersion = 9;
+      } else if (appliedVersion === 9) {
+        migrateVersion9To10(database);
+        appliedVersion = 10;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`

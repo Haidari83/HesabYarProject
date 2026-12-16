@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import inventoryService from '../../electron/services/inventoryService.cjs';
 import productService from '../../electron/services/productService.cjs';
+import salesService from '../../electron/services/salesService.cjs';
 
 import databaseModule from '../../electron/database.cjs'
 import authService from '../../electron/services/authService.cjs'
@@ -23,7 +24,8 @@ const {
   getInventoryStockList,
 } = inventoryService;
 
-const { createProduct } = productService;
+const { createProduct, getProducts, saveProductPrices } = productService;
+const { getSalesFormOptions } = salesService;
 
 
 const adminInput = {
@@ -61,7 +63,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(9)
+    expect(SCHEMA_VERSION).toBe(10)
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
@@ -81,6 +83,58 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()?.name).toBe('inventory_document_payments')
     expect(usersTable?.name).toBe('users')
   })
+
+  it('قیمت فروش را از تاریخ و ساعت اثرگذاری انتخاب می‌کند و قیمت قبلی را حفظ می‌کند', () => {
+    const admin = createInitialAdmin(database, adminInput).user;
+    const category = createCategory(database, admin, {
+      name: 'کالای زمان‌دار',
+      description: 'آزمون تاریخ اثرگذاری قیمت',
+    });
+    const unit = database.prepare(`
+      SELECT id FROM units WHERE code = 'KG' AND is_active = 1
+    `).get();
+    expect(unit).toBeDefined();
+
+    const product = createProduct(database, admin, {
+      name: 'محصول با قیمت زمان‌دار',
+      categoryId: category.id,
+      baseUnitId: unit.id,
+      unitOptions: [],
+      prices: [],
+    });
+
+    saveProductPrices(database, admin, product.id, {
+      effectiveAt: '2026-01-01T00:00:00.000Z',
+      prices: [{
+        unitId: unit.id, currencyCode: 'AFN', priceType: 'sale', unitPrice: '10',
+      }],
+      removePrices: [],
+    });
+    saveProductPrices(database, admin, product.id, {
+      effectiveAt: '2026-01-10T00:00:00.000Z',
+      prices: [{
+        unitId: unit.id, currencyCode: 'AFN', priceType: 'sale', unitPrice: '20',
+      }],
+      removePrices: [],
+    });
+
+    const priceAt = (asOf) => {
+      const options = getSalesFormOptions(database, admin, asOf);
+      const selectedProduct = options.products.find((item) => item.id === product.id);
+      const baseUnit = selectedProduct.productUnits.find((item) => item.isBaseUnit);
+      return baseUnit.salePrices.find((price) => price.currencyCode === 'AFN')?.unitPrice;
+    };
+
+    expect(priceAt('2026-01-09T23:59:59.000Z')).toBe(10);
+    expect(priceAt('2026-01-10T00:00:00.000Z')).toBe(20);
+
+    const savedProduct = getProducts(database, admin).find((item) => item.id === product.id);
+    expect(savedProduct.priceHistory).toHaveLength(2);
+    expect(savedProduct.priceHistory.map((price) => price.effectiveAt)).toEqual([
+      '2026-01-10T00:00:00.000Z',
+      '2026-01-01T00:00:00.000Z',
+    ]);
+  });
 
   it('مدیر اولیه را ایجاد می‌کند و ورود با گذرواژه را می‌پذیرد', async () => {
     const setup = createInitialAdmin(database, adminInput)

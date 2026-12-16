@@ -478,29 +478,15 @@ function insertProductUnit(
 }
 
 
-// ثبت قیمت جدید و ایجاد سابقه قیمت
-function insertProductPrice(
-  database,
-  actor,
-  productId,
-  productUnitId,
-  price,
-  createdAt
-) {
+// ثبت یک رویداد قیمت با تاریخ شروع اعتبار مستقل از زمان ثبت
+function insertProductPrice(database, actor, productId, productUnitId, price, createdAt) {
   database.prepare(`
     INSERT INTO product_prices (
-      id,
-      product_id,
-      product_unit_id,
-      currency_code,
-      price_type,
-      unit_price_scaled,
-      is_current,
-      created_at,
-      created_by_user_id,
-      note
+      id, product_id, product_unit_id, currency_code, price_type,
+      unit_price_scaled, is_current, effective_at, is_void,
+      created_at, created_by_user_id, note
     )
-    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, NULL)
   `).run(
     crypto.randomUUID(),
     productId,
@@ -508,6 +494,8 @@ function insertProductPrice(
     price.currencyCode,
     price.priceType,
     price.unitPriceScaled,
+    price.effectiveAt || createdAt,
+    price.isVoid ? 1 : 0,
     createdAt,
     actor.id
   );
@@ -683,25 +671,40 @@ function selectProducts(database, productId = null) {
     ORDER BY pu.is_base_unit DESC, u.name COLLATE NOCASE ASC
   `).all(...productIds);
 
-  // دریافت قیمت‌های جاری
-  const priceRows = database.prepare(`
+  // دریافت تمام رویدادهای معتبر قیمت برای انتخاب بر اساس زمان اثرگذاری
+  const priceHistoryRows = database.prepare(`
     SELECT
-      pp.id,
-      pp.product_id,
-      pp.product_unit_id,
-      pu.unit_id,
-      pp.currency_code,
-      pp.price_type,
-      pp.unit_price_scaled,
-      pp.created_at
+      pp.id, pp.product_id, pp.product_unit_id, pu.unit_id,
+      pp.currency_code, pp.price_type, pp.unit_price_scaled,
+      pp.effective_at, pp.is_void, pp.created_at
     FROM product_prices pp
-    JOIN product_units pu
-      ON pu.id = pp.product_unit_id
-    WHERE pp.is_current = 1
-      AND pu.is_active = 1
+    JOIN product_units pu ON pu.id = pp.product_unit_id
+    WHERE pp.is_current = 1 AND pu.is_active = 1
       AND pp.product_id IN (${placeholders})
-    ORDER BY pp.created_at DESC
+    ORDER BY pp.effective_at DESC, pp.created_at DESC
   `).all(...productIds);
+
+  const priceAsOf = new Date().toISOString();
+  const priceRows = database.prepare(`
+    WITH ranked_prices AS (
+      SELECT
+        pp.id, pp.product_id, pp.product_unit_id, pu.unit_id,
+        pp.currency_code, pp.price_type, pp.unit_price_scaled,
+        pp.effective_at, pp.created_at, pp.is_void,
+        ROW_NUMBER() OVER (
+          PARTITION BY pp.product_id, pp.product_unit_id, pp.currency_code, pp.price_type
+          ORDER BY pp.effective_at DESC, pp.created_at DESC, pp.id DESC
+        ) AS effective_rank
+      FROM product_prices pp
+      JOIN product_units pu ON pu.id = pp.product_unit_id
+      WHERE pp.is_current = 1 AND pu.is_active = 1
+        AND pp.product_id IN (${placeholders})
+        AND pp.effective_at <= ?
+    )
+    SELECT * FROM ranked_prices
+    WHERE effective_rank = 1 AND is_void = 0
+    ORDER BY effective_at DESC
+  `).all(...productIds, priceAsOf);
 
   const productMap = new Map();
 
@@ -733,6 +736,7 @@ function selectProducts(database, productId = null) {
 
       units: [],
       prices: [],
+      priceHistory: [],
     });
   }
 
@@ -781,13 +785,28 @@ function selectProducts(database, productId = null) {
     });
   }
 
+  for (const row of priceHistoryRows) {
+    const product = productMap.get(row.product_id);
+    if (!product) continue;
+    const scaled = Number(row.unit_price_scaled);
+    product.priceHistory.push({
+      id: row.id,
+      productUnitId: row.product_unit_id,
+      unitId: row.unit_id,
+      currencyCode: row.currency_code,
+      priceType: row.price_type,
+      unitPriceScaled: scaled,
+      unitPrice: formatScaledPrice(scaled),
+      effectiveAt: row.effective_at,
+      isVoid: Boolean(row.is_void),
+      createdAt: row.created_at,
+    });
+  }
+
   for (const row of priceRows) {
     const product = productMap.get(row.product_id);
-
     if (!product) continue;
-
     const scaled = Number(row.unit_price_scaled);
-
     product.prices.push({
       id: row.id,
       productUnitId: row.product_unit_id,
@@ -796,6 +815,7 @@ function selectProducts(database, productId = null) {
       priceType: row.price_type,
       unitPriceScaled: scaled,
       unitPrice: formatScaledPrice(scaled),
+      effectiveAt: row.effective_at,
       createdAt: row.created_at,
     });
   }
@@ -1139,110 +1159,87 @@ function deactivateProductUnit(
 }
 
 
-// همگام‌سازی قیمت‌های جاری با قیمت‌های جدید محصول
-function syncProductPrices(
-  database,
-  actor,
-  productId,
-  prices,
-  updatedAt
-) {
-  const activeUnitRows = database.prepare(`
-    SELECT
-      id,
-      unit_id
-    FROM product_units
-    WHERE product_id = ?
-      AND is_active = 1
-  `).all(productId);
-
-  const activeProductUnitByUnitId = new Map(
-    activeUnitRows.map((row) => [
-      row.unit_id,
-      row.id,
-    ])
-  );
-
+// همگام‌سازی قیمت‌های مؤثر در زمان ویرایش؛ برنامه‌های آینده حفظ می‌شوند
+function syncProductPrices(database, actor, productId, prices, updatedAt) {
+  const activeUnits = database.prepare(`
+    SELECT id, unit_id FROM product_units
+    WHERE product_id = ? AND is_active = 1
+  `).all();
+  const productUnitByUnitId = new Map(activeUnits.map((row) => [row.unit_id, row.id]));
   const desiredByKey = new Map();
-
   for (const price of prices) {
-    desiredByKey.set(
-      `${price.unitId}|${price.currencyCode}|${price.priceType}`,
-      price
-    );
+    desiredByKey.set(`${price.unitId}|${price.currencyCode}|${price.priceType}`, price);
   }
 
   const currentPrices = database.prepare(`
-    SELECT
-      pp.id,
-      pp.product_unit_id,
-      pu.unit_id,
-      pp.currency_code,
-      pp.price_type,
-      pp.unit_price_scaled
-    FROM product_prices pp
-    JOIN product_units pu
-      ON pu.id = pp.product_unit_id
-    WHERE pp.product_id = ?
-      AND pp.is_current = 1
-  `).all(productId);
+    WITH ranked AS (
+      SELECT
+        pp.id, pp.product_unit_id, pu.unit_id, pp.currency_code,
+        pp.price_type, pp.unit_price_scaled, pp.is_void,
+        ROW_NUMBER() OVER (
+          PARTITION BY pp.product_unit_id, pp.currency_code, pp.price_type
+          ORDER BY pp.effective_at DESC, pp.created_at DESC, pp.id DESC
+        ) AS position
+      FROM product_prices pp
+      JOIN product_units pu ON pu.id = pp.product_unit_id AND pu.is_active = 1
+      WHERE pp.product_id = ? AND pp.is_current = 1 AND pp.effective_at <= ?
+    )
+    SELECT * FROM ranked WHERE position = 1 AND is_void = 0
+  `).all(productId, updatedAt);
+  const currentByKey = new Map(currentPrices.map((row) => [
+    `${row.unit_id}|${row.currency_code}|${row.price_type}`,
+    row,
+  ]));
 
-  const currentByKey = new Map();
+  const findExact = database.prepare(`
+    SELECT id FROM product_prices
+    WHERE product_id = ? AND product_unit_id = ?
+      AND currency_code = ? AND price_type = ?
+      AND effective_at = ? AND is_current = 1
+  `);
+  const archiveExact = database.prepare(`
+    UPDATE product_prices SET is_current = 0
+    WHERE id = ? AND is_current = 1
+  `);
 
-  for (const row of currentPrices) {
-    const key = `${row.unit_id}|${row.currency_code}|${row.price_type}`;
-    currentByKey.set(key, row);
-  }
-
-  // قیمت‌هایی که حذف شده یا تغییر کرده‌اند، تاریخی می‌شوند
-  for (const [key, current] of currentByKey) {
-    const desired = desiredByKey.get(key);
-    const activeProductUnitId =
-      activeProductUnitByUnitId.get(current.unit_id);
-
-    const sameDefinition =
-      desired &&
-      activeProductUnitId === current.product_unit_id &&
-      Number(current.unit_price_scaled) === desired.unitPriceScaled;
-
-    if (!sameDefinition) {
-      database.prepare(`
-        UPDATE product_prices
-        SET is_current = 0
-        WHERE id = ?
-          AND is_current = 1
-      `).run(current.id);
-    }
-  }
-
-  // ثبت قیمت جدید فقط در صورت نیاز
   for (const [key, desired] of desiredByKey) {
-    const productUnitId =
-      activeProductUnitByUnitId.get(desired.unitId);
-
-    if (!productUnitId) {
-      throw new Error(
-        'برای یکی از قیمت‌ها، واحد فعال محصول پیدا نشد.'
-      );
-    }
-
+    const productUnitId = productUnitByUnitId.get(desired.unitId);
+    if (!productUnitId) throw new Error('برای یکی از قیمت‌ها، واحد فعال محصول پیدا نشد.');
     const current = currentByKey.get(key);
-
-    const samePrice =
+    if (
       current &&
       current.product_unit_id === productUnitId &&
-      Number(current.unit_price_scaled) === desired.unitPriceScaled;
+      Number(current.unit_price_scaled) === desired.unitPriceScaled
+    ) continue;
 
-    if (samePrice) {
-      continue;
-    }
-
+    const exact = findExact.get(
+      productId, productUnitId, desired.currencyCode, desired.priceType, updatedAt
+    );
+    if (exact) archiveExact.run(exact.id);
     insertProductPrice(
-      database,
-      actor,
-      productId,
-      productUnitId,
-      desired,
+      database, actor, productId, productUnitId,
+      { ...desired, effectiveAt: updatedAt, isVoid: false },
+      updatedAt
+    );
+  }
+
+  for (const [key, current] of currentByKey) {
+    if (desiredByKey.has(key)) continue;
+    const productUnitId = productUnitByUnitId.get(current.unit_id);
+    if (!productUnitId) continue;
+    const exact = findExact.get(
+      productId, productUnitId, current.currency_code, current.price_type, updatedAt
+    );
+    if (exact) archiveExact.run(exact.id);
+    insertProductPrice(
+      database, actor, productId, productUnitId,
+      {
+        currencyCode: current.currency_code,
+        priceType: current.price_type,
+        unitPriceScaled: 0,
+        effectiveAt: updatedAt,
+        isVoid: true,
+      },
       updatedAt
     );
   }
@@ -1411,19 +1408,29 @@ function updateProduct(
       ),
     ]);
 
-    // دریافت قیمت‌های جاری پیش از غیرفعال‌سازی نسخه‌های قدیمی واحد
+    // دریافت قیمت مؤثر اکنون؛ رویدادهای برنامه‌ریزی‌شده آینده دست‌نخورده می‌مانند
     const currentPrices = database.prepare(`
-    SELECT
-      pu.unit_id AS unitId,
-      pp.currency_code AS currencyCode,
-      pp.price_type AS priceType,
-      pp.unit_price_scaled AS unitPriceScaled
-    FROM product_prices pp
-    JOIN product_units pu
-      ON pu.id = pp.product_unit_id
-    WHERE pp.product_id = ?
-      AND pp.is_current = 1
-  `).all(productId);
+      WITH ranked_prices AS (
+        SELECT
+          pu.unit_id AS unitId,
+          pp.currency_code AS currencyCode,
+          pp.price_type AS priceType,
+          pp.unit_price_scaled AS unitPriceScaled,
+          pp.is_void,
+          ROW_NUMBER() OVER (
+            PARTITION BY pp.product_unit_id, pp.currency_code, pp.price_type
+            ORDER BY pp.effective_at DESC, pp.created_at DESC, pp.id DESC
+          ) AS effective_rank
+        FROM product_prices pp
+        JOIN product_units pu
+          ON pu.id = pp.product_unit_id AND pu.is_active = 1
+        WHERE pp.product_id = ? AND pp.is_current = 1
+          AND pp.effective_at <= ?
+      )
+      SELECT unitId, currencyCode, priceType, unitPriceScaled
+      FROM ranked_prices
+      WHERE effective_rank = 1 AND is_void = 0
+    `).all(productId, updatedAt);
 
     // حفظ قیمت واحدهایی که در تعریف جدید محصول باقی می‌مانند
     validated.prices = currentPrices
@@ -1596,8 +1603,18 @@ function saveProductPrices(
     throw new Error('تعداد قیمت‌های ارسالی بیش از حد مجاز است.');
   }
 
-  // زمان مشترک ثبت تغییرات
+  // زمان ثبت و زمان شروع اعتبار دو مفهوم مستقل‌اند
   const createdAt = new Date().toISOString();
+  const rawEffectiveAt = input.effectiveAt ?? createdAt;
+  const parsedEffectiveAt = new Date(rawEffectiveAt);
+  if (
+    typeof rawEffectiveAt !== 'string' ||
+    !rawEffectiveAt.trim() ||
+    !Number.isFinite(parsedEffectiveAt.getTime())
+  ) {
+    throw new Error('تاریخ و ساعت شروع اعتبار قیمت معتبر نیست.');
+  }
+  const effectiveAt = parsedEffectiveAt.toISOString();
 
   // آغاز تراکنش برای حفظ یکپارچگی اطلاعات
   database.exec('BEGIN IMMEDIATE');
@@ -1780,65 +1797,56 @@ function saveProductPrices(
       };
     });
 
-    // جست‌وجوی قیمت جاری یک واحد، ارز و نوع مشخص
-    const findCurrentPrice = database.prepare(`
-      SELECT
-        id,
-        unit_price_scaled
+    // قیمت مؤثر در زمان انتخاب‌شده؛ سوابق قبلی و برنامه‌های بعدی حفظ می‌شوند
+    const findPriceAt = database.prepare(`
+      SELECT id, unit_price_scaled, is_void, effective_at
       FROM product_prices
-      WHERE product_id = ?
-        AND product_unit_id = ?
-        AND currency_code = ?
-        AND price_type = ?
-        AND is_current = 1
+      WHERE product_id = ? AND product_unit_id = ?
+        AND currency_code = ? AND price_type = ?
+        AND is_current = 1 AND effective_at <= ?
+      ORDER BY effective_at DESC, created_at DESC, id DESC
+      LIMIT 1
     `);
-
-    // تبدیل قیمت جاری به سابقه تاریخی
-    const archiveCurrentPrice = database.prepare(`
-      UPDATE product_prices
-      SET is_current = 0
-      WHERE id = ?
-        AND is_current = 1
+    const findExactPrice = database.prepare(`
+      SELECT id FROM product_prices
+      WHERE product_id = ? AND product_unit_id = ?
+        AND currency_code = ? AND price_type = ?
+        AND effective_at = ? AND is_current = 1
+      LIMIT 1
+    `);
+    const archiveExactPrice = database.prepare(`
+      UPDATE product_prices SET is_current = 0
+      WHERE id = ? AND is_current = 1
     `);
 
     const changedPrices = [];
     const removedPrices = [];
 
-    // ثبت یا تغییر قیمت‌ها
     for (const price of preparedPrices) {
-      const current = findCurrentPrice.get(
-        productId,
-        price.productUnitId,
-        price.currencyCode,
-        price.priceType
+      const current = findPriceAt.get(
+        productId, price.productUnitId, price.currencyCode, price.priceType, effectiveAt
       );
+      const previousPriceScaled =
+        current && !current.is_void ? Number(current.unit_price_scaled) : null;
 
-      const previousPriceScaled = current
-        ? Number(current.unit_price_scaled)
-        : null;
-
-      // اگر قیمت تغییر نکرده باشد، سابقه تکراری ایجاد نمی‌شود
       if (
+        current && !current.is_void &&
         previousPriceScaled === price.unitPriceScaled
-      ) {
-        continue;
-      }
+      ) continue;
 
-      // تبدیل قیمت قبلی به سابقه تاریخی
-      if (current) {
-        archiveCurrentPrice.run(current.id);
-      }
+      const exact = findExactPrice.get(
+        productId, price.productUnitId, price.currencyCode, price.priceType, effectiveAt
+      );
+      if (exact) archiveExactPrice.run(exact.id);
 
-      // ثبت قیمت جدید به‌عنوان قیمت جاری
       insertProductPrice(
-        database,
-        actor,
-        productId,
-        price.productUnitId,
+        database, actor, productId, price.productUnitId,
         {
           currencyCode: price.currencyCode,
           priceType: price.priceType,
           unitPriceScaled: price.unitPriceScaled,
+          effectiveAt,
+          isVoid: false,
         },
         createdAt
       );
@@ -1847,34 +1855,42 @@ function saveProductPrices(
         unitId: price.unitId,
         currencyCode: price.currencyCode,
         priceType: price.priceType,
+        effectiveAt,
         previousPriceScaled,
         newPriceScaled: price.unitPriceScaled,
       });
     }
 
-    // خارج کردن قیمت‌های انتخاب‌شده از وضعیت جاری
+    // خالی‌گذاشتن قیمت، از زمان انتخاب‌شده یک رویداد توقف قیمت ایجاد می‌کند.
     for (const item of preparedRemovals) {
-      const current = findCurrentPrice.get(
-        productId,
-        item.productUnitId,
-        item.currencyCode,
-        item.priceType
+      const current = findPriceAt.get(
+        productId, item.productUnitId, item.currencyCode, item.priceType, effectiveAt
       );
+      if (!current || current.is_void) continue;
 
-      // اگر قیمت جاری وجود نداشته باشد، کاری انجام نمی‌شود
-      if (!current) {
-        continue;
-      }
+      const exact = findExactPrice.get(
+        productId, item.productUnitId, item.currencyCode, item.priceType, effectiveAt
+      );
+      if (exact) archiveExactPrice.run(exact.id);
 
-      archiveCurrentPrice.run(current.id);
+      insertProductPrice(
+        database, actor, productId, item.productUnitId,
+        {
+          currencyCode: item.currencyCode,
+          priceType: item.priceType,
+          unitPriceScaled: 0,
+          effectiveAt,
+          isVoid: true,
+        },
+        createdAt
+      );
 
       removedPrices.push({
         unitId: item.unitId,
         currencyCode: item.currencyCode,
         priceType: item.priceType,
-        previousPriceScaled: Number(
-          current.unit_price_scaled
-        ),
+        effectiveAt,
+        previousPriceScaled: Number(current.unit_price_scaled),
       });
     }
 
@@ -1893,6 +1909,7 @@ function saveProductPrices(
           name: product.name,
           changedPrices,
           removedPrices,
+          effectiveAt,
         },
         createdAt
       );
