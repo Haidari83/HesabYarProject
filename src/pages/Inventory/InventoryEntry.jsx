@@ -326,6 +326,7 @@ function InventoryEntry() {
     { id: 1, sourceId: '', sourceType: '', currencyCode: '', amount: '' },
   ]);
   const [isSupplierCreateOpen, setIsSupplierCreateOpen] = useState(false);
+  const [paymentSummary, setPaymentSummary] = useState(null);
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
@@ -1055,6 +1056,80 @@ function InventoryEntry() {
       && amount > 0
       && currencies.some((currency) => currency.code === cost.currencyCode);
   });
+
+  // محاسبه زنده مجموع پرداخت و بدهی خرید بر مبنای ارز پایه
+  useEffect(() => {
+    if (entryType !== 'purchase' || !allItemsComplete || !allAdditionalCostsComplete) {
+      setPaymentSummary(null);
+      return undefined;
+    }
+
+    const getSummary = window.hesabyar?.inventory?.getEntryPaymentSummary;
+    if (typeof getSummary !== 'function') {
+      setPaymentSummary(null);
+      return undefined;
+    }
+
+    let isCurrent = true;
+    const summaryInput = {
+      documentDate,
+      sourcePartyId: sourcePartyId || null,
+      hasOutstandingBalance,
+      items: items.map(({ quantity, unitPrice, currencyCode }) => ({
+        quantity,
+        unitPrice,
+        currencyCode,
+      })),
+      additionalCosts: additionalCosts.map(({ description, amount, currencyCode }) => ({
+        description,
+        amount,
+        currencyCode,
+      })),
+      paymentAllocations: paymentAllocations.map((allocation, index) => {
+        const source = paymentSources.find((item) => item.id === allocation.sourceId);
+        const autoAmount = !hasOutstandingBalance
+          && index === paymentAllocations.length - 1
+          && source?.sourceType === 'money_location';
+        return {
+          sourceId: allocation.sourceId,
+          sourceType: allocation.sourceType,
+          currencyCode: source?.sourceType === 'money_location'
+            ? source.currencyCode
+            : allocation.currencyCode,
+          amount: autoAmount ? undefined : allocation.amount,
+          autoAmount,
+        };
+      }),
+    };
+
+    Promise.resolve()
+      .then(() => getSummary(summaryInput))
+      .then((result) => {
+        if (isCurrent) setPaymentSummary(result || null);
+      })
+      .catch(() => {
+        if (isCurrent) setPaymentSummary(null);
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [
+    entryType,
+    documentDate,
+    sourcePartyId,
+    hasOutstandingBalance,
+    items,
+    additionalCosts,
+    paymentAllocations,
+    paymentSources,
+    allItemsComplete,
+    allAdditionalCostsComplete,
+  ]);
+
+  const baseCurrency = currencies.find(
+    (currency) => currency.code === formOptions?.baseCurrencyCode
+  );
 
   // بررسی تکمیل اطلاعات لازم برای ذخیره پیش‌نویس
   const paymentAllocationsComplete = paymentAllocations.length > 0 && paymentAllocations.every((allocation, index) => {
@@ -2570,6 +2645,36 @@ function InventoryEntry() {
 
               </div>
 
+            )}
+
+            {entryType === 'purchase' && (
+              <>
+                <div className="entry-summary-item">
+                  <span>مجموع پرداخت‌شده به {baseCurrency?.name || formOptions.baseCurrencyCode}</span>
+                  <strong>
+                    {paymentSummary
+                      ? formatCurrency(paymentSummary.totalPaidBaseScaled / 1_000_000, baseCurrency)
+                      : '—'}
+                  </strong>
+                </div>
+
+                <div className="entry-summary-item">
+                  <span>بدهی باقی‌مانده به {baseCurrency?.name || formOptions.baseCurrencyCode}</span>
+                  <strong>
+                    {paymentSummary
+                      ? formatCurrency(paymentSummary.outstandingBaseScaled / 1_000_000, baseCurrency)
+                      : '—'}
+                  </strong>
+                </div>
+
+                {paymentSummary?.overpaidBaseScaled > 0 && (
+                  <p className="entry-summary-note entry-summary-payment-warning">
+                    مبلغ پرداخت‌های واردشده از کل مبلغ خرید بیشتر است:
+                    {' '}
+                    {formatCurrency(paymentSummary.overpaidBaseScaled / 1_000_000, baseCurrency)}
+                  </p>
+                )}
+              </>
             )}
 
           </div>
