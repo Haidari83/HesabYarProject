@@ -993,6 +993,10 @@ function InventoryEntry() {
         Number.isFinite(effectivePaymentAmount) &&
         effectivePaymentAmount >= 0 &&
         (
+          totalsByCurrency.length === 1 &&
+          effectivePaymentAmount <= totalsByCurrency[0].total
+        ) &&
+        (
           effectivePaymentAmount === 0 ||
           (
             totalsByCurrency.length === 1 &&
@@ -1041,7 +1045,9 @@ function InventoryEntry() {
 
       sourcePartyName,
       sourcePartyId: entryType === 'purchase' ? sourcePartyId || null : null,
-      paymentAmount: entryType === 'purchase' ? String(effectivePaymentAmount) : '0',
+      paymentAmount: entryType === 'purchase'
+        ? String(Number(effectivePaymentAmount.toFixed(6)))
+        : '0',
       moneyLocationId: entryType === 'purchase' ? moneyLocationId || null : null,
 
       sourceInvoiceNumber,
@@ -1739,12 +1745,13 @@ function InventoryEntry() {
                 <FormField className="ui-field" label="مبنای ورود مبلغ">
                   <select
                     value={paymentMode}
+                    disabled={totalsByCurrency.length !== 1}
                     onChange={(event) => {
                       const nextMode = event.target.value;
                       setPaymentMode(nextMode);
                       setPaymentAmount(
                         nextMode === 'remaining' && totalsByCurrency.length === 1
-                          ? String(totalsByCurrency[0].total)
+                          ? String(Number(totalsByCurrency[0].total.toFixed(6)))
                           : '0'
                       );
                     }}
@@ -2408,7 +2415,7 @@ function InventoryEntry() {
 
             sourcePartyName,
             sourcePartyId,
-            paymentAmount,
+            paymentAmount: String(Number(effectivePaymentAmount.toFixed(6))),
             moneyLocationId,
 
             sourceInvoiceNumber,
