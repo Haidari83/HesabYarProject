@@ -60,13 +60,21 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(7)
+    expect(SCHEMA_VERSION).toBe(8)
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
       'payment_currency_code',
       'money_location_id',
+      'payment_account_id',
+      'payment_exchange_rate_num',
+      'payment_exchange_rate_den',
+      'payment_base_amount_scaled',
+      'has_outstanding_balance',
     ]))
+    expect(database.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_document_charges'"
+    ).get()?.name).toBe('inventory_document_charges')
     expect(usersTable?.name).toBe('users')
   })
 
@@ -246,8 +254,13 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
         documentType: 'purchase',
         documentDate: '2026-11-28',
         sourcePartyId: 'system-party-public-supplier',
+        hasOutstandingBalance: true,
         paymentAmount: '100',
-        moneyLocationId: mainCash.id,
+        paymentCurrencyCode: 'AFN',
+        paymentAccountId: 'account-1101',
+        additionalCosts: [
+          { description: 'کرایه حمل', amount: '25', currencyCode: 'AFN' },
+        ],
         items: [
           {
             productId: product.id,
@@ -286,7 +299,8 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     `).get().code;
     const purchaseLines = database.prepare(`
       SELECT account.code AS accountCode, line.side, line.amount_scaled AS amountScaled,
-        line.party_id AS partyId, line.money_location_id AS moneyLocationId
+        line.currency_code AS currencyCode, line.party_id AS partyId,
+        line.account_id AS accountId
       FROM journal_lines AS line
       JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
       JOIN chart_of_accounts AS account ON account.id = line.account_id
@@ -300,10 +314,27 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     expect(payableNetCredit).toBe(462_500_000);
     expect(payableLines.every((line) => line.partyId === 'system-party-public-supplier')).toBe(true);
     expect(purchaseLines).toContainEqual(expect.objectContaining({
+      accountCode: '1101',
       side: 'credit',
       amountScaled: 100_000_000,
-      moneyLocationId: mainCash.id,
+      currencyCode: 'AFN',
+      accountId: 'account-1101',
     }));
+
+    // هزینه حمل باید جدا از بدهی تأمین‌کننده ثبت و به ارزش FIFO موجودی افزوده شود.
+    expect(purchaseLines).toContainEqual(expect.objectContaining({
+      accountCode: '2105',
+      side: 'credit',
+      amountScaled: 25_000_000,
+    }));
+    expect(purchaseLines).toContainEqual(expect.objectContaining({
+      accountCode: '1105',
+      side: 'debit',
+      amountScaled: 587_500_000,
+    }));
+    expect(database.prepare(
+      'SELECT COUNT(*) AS total FROM inventory_document_charges WHERE document_id = ?'
+    ).get(draft.id).total).toBe(1);
 
 
     // دریافت دوباره موجودی پس از ثبت نهایی
@@ -320,7 +351,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       name: 'آرد آزمایشی',
       stock: 12.5,
       stockScaled: 12_500_000,
-      purchasePrice: 45,
+      purchasePrice: 47,
       purchasePriceCurrencyCode: 'AFN',
     });
 
