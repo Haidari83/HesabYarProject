@@ -366,9 +366,10 @@ contextBridge.exposeInMainWorld('hesabyar', {
   sales: {
 
     // دریافت کالاها، قیمت‌های فروش، موجودی و ارزها
-    getFormOptions: () =>
+    getFormOptions: (priceAsOf) =>
       ipcRenderer.invoke(
-        'sales:form-options'
+        'sales:form-options',
+        priceAsOf
       ),
     // ثبت پیش‌نویس فاکتور فروش
     createDraft: (input) =>
