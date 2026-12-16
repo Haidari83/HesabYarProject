@@ -126,7 +126,10 @@ function createTestProduct(name = 'کالای آزمون') {
 }
 
 describe('موتور حسابداری یکپارچه', () => {
-  it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات تا نسخه ۴ مهاجرت می‌دهد', () => {
+  it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات تا نسخه ۵ مهاجرت می‌دهد', () => {
+    // ستون جدید را حذف می‌کنیم تا مهاجرت نسخه ۴ به ۵ نیز اجرا شود.
+    database.exec('ALTER TABLE journal_entries DROP COLUMN loan_due_date');
+
     // پایگاه داده آماده‌شده را از نظر ساختار داده به شکل یک نصب نسخه ۲ شبیه‌سازی می‌کنیم.
     database.prepare(`
       DELETE FROM account_mappings
@@ -163,7 +166,8 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(4);
+    expect(version).toBe(5);
+    expect(database.prepare('PRAGMA table_info(journal_entries)').all().some((column) => column.name === 'loan_due_date')).toBe(true);
     expect(database.prepare("SELECT role_name FROM party_roles WHERE role_code = 'loan_lender'").get()?.role_name).toBe('قرض‌دهنده');
     expect(database.prepare("SELECT role_name FROM party_roles WHERE role_code = 'loan_borrower'").get()?.role_name).toBe('قرض‌گیرنده');
     expect(database.prepare('SELECT id FROM chart_of_accounts WHERE code = ?').get('1109')?.id).toBe('account-1109');
@@ -236,6 +240,7 @@ describe('موتور حسابداری یکپارچه', () => {
 
     expect(() => createFinancialVoucher(database, admin, {
       transactionType: 'loan_received',
+      dueDate: '2027-01-14',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
       partyId: 'loan-wrong-role',
@@ -245,6 +250,7 @@ describe('موتور حسابداری یکپارچه', () => {
 
     expect(() => createFinancialVoucher(database, admin, {
       transactionType: 'loan_received',
+      dueDate: '2027-01-14',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
       partyId: 'system-party-public-customer',
@@ -261,7 +267,7 @@ describe('موتور حسابداری یکپارچه', () => {
     });
     createFinancialVoucher(database, admin, {
       transactionType: 'loan_received',
-      loanTerm: 'short',
+      dueDate: '2027-01-14',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
       partyId: 'loan-lender',
@@ -270,7 +276,8 @@ describe('موتور حسابداری یکپارچه', () => {
     });
     createFinancialVoucher(database, admin, {
       transactionType: 'loan_repayment_made',
-      loanTerm: 'short',
+      loanDueDate: '2027-01-14',
+      loanAccountCode: '2106',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
       partyId: 'loan-lender',
@@ -279,7 +286,7 @@ describe('موتور حسابداری یکپارچه', () => {
     });
     createFinancialVoucher(database, admin, {
       transactionType: 'loan_given',
-      loanTerm: 'short',
+      dueDate: '2027-01-14',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
       partyId: 'loan-borrower',
@@ -288,7 +295,8 @@ describe('موتور حسابداری یکپارچه', () => {
     });
     createFinancialVoucher(database, admin, {
       transactionType: 'loan_repayment_received',
-      loanTerm: 'short',
+      loanDueDate: '2027-01-14',
+      loanAccountCode: '1109',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
       partyId: 'loan-borrower',
@@ -309,6 +317,22 @@ describe('موتور حسابداری یکپارچه', () => {
     expect(dashboard.position.cash).toBe(1050);
     expect(dashboard.position.borrowedLoans).toBe(200);
     expect(dashboard.position.lentLoans).toBe(150);
+    expect(dashboard.outstandingLoans).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        direction: 'borrowed',
+        accountCode: '2106',
+        partyId: 'loan-lender',
+        loanDueDate: '2027-01-14',
+        balance: 200,
+      }),
+      expect.objectContaining({
+        direction: 'lent',
+        accountCode: '1109',
+        partyId: 'loan-borrower',
+        loanDueDate: '2027-01-14',
+        balance: 150,
+      }),
+    ]));
     expect(dashboard.performance.revenue).toBe(0);
     expect(dashboard.performance.expenses).toBe(0);
     expect(dashboard.balanceSheet.difference).toBe(0);
