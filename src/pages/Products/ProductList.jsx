@@ -222,54 +222,6 @@ function ProductUnitSalePrices({ product, unit, currencies }) {
 }
 
 function ProductList({ currentUser }) {
-  product,
-  priceType,
-  currencies,
-}) {
-  // فقط قیمت‌هایی که برای واحد پایه محصول ثبت شده‌اند
-  const prices = product.prices.filter(
-    (price) =>
-      price.unitId === product.baseUnitId &&
-      price.priceType === priceType
-  );
-
-  if (prices.length === 0) {
-    return <span className="product-price-empty">ثبت نشده</span>;
-  }
-
-  return (
-    <div className="product-price-list">
-      {prices.map((price) => {
-        const currency = currencies.find(
-          (item) => item.code === price.currencyCode
-        );
-
-        return (
-          <div
-            className="product-price-item"
-            key={`${price.currencyCode}-${price.priceType}`}
-          >
-            <span className="product-price-currency">
-              {price.currencyCode}
-            </span>
-
-            <strong>
-              {formatNumber(price.unitPrice, {
-                maximumFractionDigits: 2,
-              })}
-            </strong>
-
-            {currency?.symbol && (
-              <small>{currency.symbol}</small>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function ProductList({ currentUser }) {
   // مجوز مشاهده محصولات
   const canViewProducts =
     currentUser?.role === 'admin' ||
