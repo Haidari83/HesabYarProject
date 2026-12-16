@@ -364,6 +364,61 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     `).get(product.id);
     expect(fifoCostLayer.unit_cost_scaled).toBe(47_000_000);
 
+    // وقتی گزینه «مانده دارد» خاموش است، مبلغ پرداخت از کاربر گرفته نمی‌شود
+    // و کل بدهی همین خرید به‌همراه هزینه بارگیری خودکار تسویه می‌شود.
+    const fullSettlementDraft = createInventoryEntryDraft(database, admin, {
+      documentType: 'purchase',
+      documentDate: '2026-11-28',
+      sourcePartyId: 'system-party-public-supplier',
+      hasOutstandingBalance: false,
+      paymentCurrencyCode: 'AFN',
+      paymentAccountId: 'account-1101',
+      additionalCosts: [
+        { description: 'بارگیری', amount: '5', currencyCode: 'AFN' },
+      ],
+      items: [{
+        productId: product.id,
+        productUnitId: baseProductUnit.productUnitId,
+        quantity: '1',
+        unitPrice: '10',
+        currencyCode: 'AFN',
+      }],
+    });
+
+    const fullPaymentDocument = database.prepare(`
+      SELECT payment_amount_scaled AS paymentAmountScaled,
+        has_outstanding_balance AS hasOutstandingBalance
+      FROM inventory_documents WHERE id = ?
+    `).get(fullSettlementDraft.id);
+    expect(fullPaymentDocument).toMatchObject({
+      paymentAmountScaled: 15_000_000,
+      hasOutstandingBalance: 0,
+    });
+
+    postInventoryDocument(database, admin, fullSettlementDraft.id);
+    const fullPaymentLines = database.prepare(`
+      SELECT account.code AS accountCode, line.side,
+        line.amount_scaled AS amountScaled, line.currency_code AS currencyCode
+      FROM journal_lines AS line
+      JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+      JOIN chart_of_accounts AS account ON account.id = line.account_id
+      WHERE entry.source_type = 'inventory_document' AND entry.source_id = ?
+    `).all(fullSettlementDraft.id);
+
+    expect(fullPaymentLines).toContainEqual(expect.objectContaining({
+      accountCode: '1101',
+      side: 'credit',
+      amountScaled: 15_000_000,
+      currencyCode: 'AFN',
+    }));
+
+    for (const accountCode of ['2101', '2105']) {
+      const accountBalance = fullPaymentLines
+        .filter((line) => line.accountCode === accountCode)
+        .reduce((sum, line) => sum + (line.side === 'credit' ? line.amountScaled : -line.amountScaled), 0);
+      expect(accountBalance).toBe(0);
+    }
+
   });
 
 })
