@@ -151,6 +151,7 @@ describe('قیمت فروش در فهرست محصولات', () => {
         ],
         removePrices: [],
         targetProfitMarginBasisPoints: 0,
+        targetProfitMarginIsCustom: false,
       });
     });
 
@@ -168,6 +169,7 @@ describe('قیمت فروش خودکار بر اساس بهای تمام‌شد�
       ...product,
       baseCurrencyCode: 'AFN',
       targetProfitMarginBasisPoints: 1500,
+      targetProfitMarginIsCustom: true,
       unitCosts: [{
         currencyCode: 'AFN',
         unitCostScaled: 200_000_000,
@@ -190,6 +192,7 @@ describe('قیمت فروش خودکار بر اساس بهای تمام‌شد�
     const updatedProduct = {
       ...productWithCost,
       targetProfitMarginBasisPoints: 1500,
+      targetProfitMarginIsCustom: true,
     };
     const savePrices = vi.fn().mockResolvedValue(updatedProduct);
     Object.defineProperty(window, 'hesabyar', {
@@ -229,14 +232,14 @@ describe('قیمت فروش خودکار بر اساس بهای تمام‌شد�
     // بهای خرید از سند ورود مستقل از بهای تمام‌شده و قیمت فروش محاسبه‌شده نمایش داده می‌شود.
     expect(screen.getByText('۱۸۰')).toBeInTheDocument();
     expect(screen.getByText('۲۰۰')).toBeInTheDocument();
-    expect(screen.getByText('۲۳۰')).toBeInTheDocument();
-    expect(screen.getByText('۲٬۷۶۰')).toBeInTheDocument();
-    expect(screen.getByText('۱۵٪')).toBeInTheDocument();
+    expect(screen.getAllByText('۲۳۰')).toHaveLength(3);
+    expect(screen.getAllByText('۲٬۷۶۰')).toHaveLength(3);
+    expect(screen.getByText(/اختصاصی: ۱۵٪/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'قیمت‌گذاری' }));
     expect(await screen.findByRole('textbox', { name: 'درصد سود هدف' }))
       .toHaveValue('۱۵');
-    expect(screen.getByText(/قیمت فروش پیشنهادی با سود هدف/)).toBeInTheDocument();
+    expect(screen.getByText(/قیمت پیشنهادی مشتری عادی/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'ذخیره قیمت‌ها' }));
     await waitFor(() => {
@@ -244,6 +247,7 @@ describe('قیمت فروش خودکار بر اساس بهای تمام‌شد�
         prices: [],
         removePrices: [],
         targetProfitMarginBasisPoints: 1500,
+        targetProfitMarginIsCustom: true,
       }));
     });
   });

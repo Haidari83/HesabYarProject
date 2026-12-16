@@ -20,6 +20,8 @@ import categoryService from '../../electron/services/categoryService.cjs';
 import productService from '../../electron/services/productService.cjs';
 import inventoryService from '../../electron/services/inventoryService.cjs';
 import salesService from '../../electron/services/salesService.cjs';
+import partyService from '../../electron/services/partyService.cjs';
+import pricingRulesService from '../../electron/services/productPricingRulesService.cjs';
 
 
 const { openDatabase } = databaseModule;
@@ -29,6 +31,8 @@ const { createInitialAdmin } = authService;
 const { createCategory } = categoryService;
 
 const { createProduct } = productService;
+const { createParty } = partyService;
+const { saveCategoryPricingRules } = pricingRulesService;
 
 const {
   createInventoryEntryDraft,
@@ -1664,4 +1668,130 @@ describe('سرویس فروش حساب‌یار', () => {
 
     }
   );
+
+  it(
+    'قیمت سه گروه را از قواعد دسته‌بندی می‌سازد و گروه پرونده مشتری را در سند فروش ثبت می‌کند',
+    () => {
+      const admin = createInitialAdmin(database, adminInput).user;
+      const category = createCategory(database, admin, {
+        name: 'کالاهای گروهی آزمون',
+        description: 'آزمون گروه‌های قیمت‌گذاری',
+      });
+      const baseUnit = database.prepare(`
+        SELECT id FROM units WHERE code = 'KG' AND is_active = 1 LIMIT 1
+      `).get();
+      const product = createProduct(database, admin, {
+        name: 'کالای سه‌نرخی آزمون',
+        categoryId: category.id,
+        baseUnitId: baseUnit.id,
+        unitOptions: [],
+        prices: [{
+          unitId: baseUnit.id,
+          currencyCode: 'AFN',
+          priceType: 'purchase',
+          unitPrice: '40',
+        }],
+      });
+      const productBaseUnit = product.units.find((unit) => unit.isBaseUnit);
+
+      const entryDraft = createInventoryEntryDraft(database, admin, {
+        documentType: 'purchase',
+        documentDate: '2026-11-28',
+        hasOutstandingBalance: true,
+        paymentAmount: '0',
+        paymentCurrencyCode: 'AFN',
+        paymentAccountId: 'account-1101',
+        items: [{
+          productId: product.id,
+          productUnitId: productBaseUnit.productUnitId,
+          quantity: '5',
+          unitPrice: '40',
+          currencyCode: 'AFN',
+        }],
+      });
+      postInventoryDocument(database, admin, entryDraft.id);
+
+      saveCategoryPricingRules(database, admin, {
+        categoryId: category.id,
+        customerGroup: 'retail',
+        rules: [{
+          minimumCost: '0',
+          adjustmentType: 'percentage',
+          adjustmentValue: '20',
+        }],
+      });
+      saveCategoryPricingRules(database, admin, {
+        categoryId: category.id,
+        customerGroup: 'wholesale',
+        rules: [{
+          minimumCost: '0',
+          adjustmentType: 'percentage',
+          adjustmentValue: '10',
+        }],
+      });
+      saveCategoryPricingRules(database, admin, {
+        categoryId: category.id,
+        customerGroup: 'partner',
+        rules: [{
+          minimumCost: '0',
+          adjustmentType: 'fixed',
+          adjustmentValue: '2',
+        }],
+      });
+
+      const customer = createParty(database, admin, {
+        name: 'مشتری عمده آزمون',
+        partyType: 'person',
+        pricingGroup: 'wholesale',
+        roles: ['customer'],
+        contacts: [],
+      });
+
+      const formOptions = getSalesFormOptions(database, admin);
+      const salesProduct = formOptions.products.find((item) => item.id === product.id);
+      const salesBaseUnit = salesProduct.productUnits.find((unit) => unit.isBaseUnit);
+
+      const findAfnPrice = (group) => salesBaseUnit.salePricesByGroup[group]
+        .find((price) => price.currencyCode === 'AFN');
+
+      expect(findAfnPrice('retail').unitPrice).toBe(48);
+      expect(findAfnPrice('wholesale').unitPrice).toBe(44);
+      expect(findAfnPrice('partner').unitPrice).toBe(42);
+      expect(formOptions.customers).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: customer.id,
+            name: 'مشتری عمده آزمون',
+            pricingGroup: 'wholesale',
+          }),
+        ])
+      );
+
+      const salesDraft = createSalesDraft(database, admin, {
+        documentDate: '2026-12-16',
+        customerPartyId: customer.id,
+        customerPricingGroup: 'retail',
+        items: [{
+          productId: product.id,
+          productUnitId: productBaseUnit.productUnitId,
+          quantity: '1',
+          unitPrice: '44',
+          currencyCode: 'AFN',
+        }],
+      });
+
+      const document = database.prepare(`
+        SELECT party_id, customer_pricing_group, source_party_name
+        FROM inventory_documents
+        WHERE id = ?
+      `).get(salesDraft.id);
+
+      expect(document).toEqual({
+        party_id: customer.id,
+        customer_pricing_group: 'wholesale',
+        source_party_name: 'مشتری عمده آزمون',
+      });
+    }
+  );
+
 });

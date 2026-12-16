@@ -325,12 +325,14 @@ function ProductPricesModal({
     }
     const effectiveAt = effectiveDate.toISOString();
 
-    const parsedMargin = parseProfitMarginToBasisPoints(profitMarginValue);
+    const parsedMargin = profitMarginCustomEnabled
+      ? parseProfitMarginToBasisPoints(profitMarginValue)
+      : 0;
     if (parsedMargin === null) {
       setFormError('درصد سود اختصاصی باید عددی بین صفر تا ۱۰۰۰ و حداکثر دو رقم اعشار باشد.');
       return;
     }
-    const targetProfitMarginBasisPoints = profitMarginCustomEnabled ? parsedMargin : 0;
+    const targetProfitMarginBasisPoints = parsedMargin;
 
     const prices = [];
     const removePrices = [];
@@ -442,7 +444,7 @@ function ProductPricesModal({
             <div className="product-prices-guidance">
               <strong>قاعده قیمت‌گذاری</strong>
               <p>
-                قیمت فروش پایه با افزودن درصد سود هدف به بهای تمام‌شده محاسبه می‌شود.
+                قیمت خودکار از سود اختصاصی محصول یا قواعد دسته‌بندی و گروه مشتری محاسبه می‌شود.
                 قیمت واحدهای دیگر بر اساس نسبت تبدیل از قیمت پایه به دست می‌آید.
                 اگر برای یک واحد نرخ تجاری متفاوتی داری، قیمت مستقل همان واحد را وارد کن.
               </p>
