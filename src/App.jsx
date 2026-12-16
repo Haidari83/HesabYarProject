@@ -18,6 +18,7 @@ import SalesEntry from './pages/Sales/SalesEntry';
 import PartyList from './pages/Parties/PartyList';
 import UserManagement from './pages/Users/UserManagement';
 import FinanceDashboard from './pages/Finance/FinanceDashboard';
+import PricingRulesPage from './pages/Settings/PricingRulesPage';
 
 import {
   navigationItems,
@@ -154,6 +155,8 @@ function ApplicationShell({
               <PartyList currentUser={currentUser} />
             ) : activePageId === 'users' ? (
               <UserManagement />
+            ) : activePageId === 'pricing-rules' ? (
+              <PricingRulesPage />
             ) : activePageId?.startsWith('finance-') ? (
               <FinanceDashboard
                 currentUser={currentUser}

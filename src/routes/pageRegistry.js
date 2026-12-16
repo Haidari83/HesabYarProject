@@ -210,7 +210,12 @@ export const navigationItems = [
         label: 'مدیریت کاربران',
         description: 'ایجاد و مدیریت حساب‌های کاربری و دسترسی‌ها.',
         adminOnly: true,
-
+      },
+      {
+        id: 'pricing-rules',
+        label: 'قواعد سود و قیمت‌گذاری',
+        description: 'تعریف افزایش قیمت بر اساس دسته‌بندی و گروه مشتری.',
+        adminOnly: true,
       }
     ]
   }

@@ -1066,3 +1066,37 @@
   font-weight: 600;
 }
 
+
+
+/* قیمت هر گروه مشتری در فهرست محصولات */
+.product-sale-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 170px;
+}
+.product-sale-group {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  align-items: start;
+  gap: 7px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--product-border);
+}
+.product-sale-group:last-child { padding-bottom: 0; border-bottom: 0; }
+.product-sale-group>span {
+  padding-top: 3px;
+  color: var(--product-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.product-sale-group .product-price-list { gap: 3px; }
+.product-sale-group .product-price-item { gap: 5px; font-size: 10px; }
+.product-profit-margin-value {
+  display: inline-block;
+  max-width: 140px;
+  color: var(--product-muted);
+  font-size: 11px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}

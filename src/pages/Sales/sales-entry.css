@@ -796,3 +796,23 @@
   }
 
 }
+
+/* انتخاب پرونده مشتری و گروه قیمت */
+.sales-entry__field select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--sales-entry-text);
+  font: inherit;
+  font-size: 13px;
+}
+.sales-entry__field select:disabled {
+  background: #f8fafc;
+  color: var(--sales-entry-muted);
+  cursor: not-allowed;
+}

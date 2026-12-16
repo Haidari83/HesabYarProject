@@ -264,3 +264,18 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+.product-profit-custom-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs-compact);
+  cursor: pointer;
+}
+.product-profit-custom-toggle input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-accent);
+}

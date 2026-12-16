@@ -88,8 +88,38 @@ function formatScaledProductPrice(value) {
 }
 
 // قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از واحد پایه محاسبه می‌شود.
-// قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از بهای تمام‌شده و سود هدف به دست می‌آید.
-function getProductUnitPrices(product, unit, priceType) {
+// قیمت خودکار واحد پایه بر اساس سود اختصاصی یا بالاترین آستانه دسته‌بندی.
+function getAutomaticProductSalePriceScaled(product, baseCost, customerGroup) {
+  const cost = BigInt(baseCost.unitCostScaled);
+  const usesCustomMargin = Boolean(product.targetProfitMarginIsCustom)
+    || Number(product.targetProfitMarginBasisPoints ?? 0) > 0;
+  let saleScaled;
+
+  if (usesCustomMargin) {
+    const margin = BigInt(product.targetProfitMarginBasisPoints ?? 0);
+    saleScaled = (cost * (10_000n + margin) + 5_000n) / 10_000n;
+  } else {
+    const rule = (product.categoryPricingRules || [])
+      .filter((item) =>
+        item.customerGroup === customerGroup &&
+        BigInt(item.minimumCostScaled) <= cost
+      )
+      .sort((first, second) =>
+        Number(BigInt(second.minimumCostScaled) - BigInt(first.minimumCostScaled))
+      )[0];
+
+    if (!rule) return cost;
+    const adjustment = BigInt(rule.adjustmentValue);
+    saleScaled = rule.adjustmentType === 'percentage'
+      ? (cost * (10_000n + adjustment) + 5_000n) / 10_000n
+      : cost + adjustment;
+  }
+
+  return saleScaled <= BigInt(Number.MAX_SAFE_INTEGER) ? saleScaled : null;
+}
+
+// قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از قواعد دسته‌بندی و گروه مشتری ساخته می‌شود.
+function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail') {
   if (!unit?.unitId) return [];
 
   const pricesByCurrency = new Map(
@@ -128,15 +158,8 @@ function getProductUnitPrices(product, unit, priceType) {
   );
 
   if (!hasManualBasePrice && baseCost) {
-    const marginBasisPoints = Number(
-      product.targetProfitMarginBasisPoints ?? 0
-    );
-    const costScaled = BigInt(baseCost.unitCostScaled);
-    const saleScaled = (
-      costScaled * (10_000n + BigInt(marginBasisPoints)) + 5_000n
-    ) / 10_000n;
-
-    if (saleScaled <= BigInt(Number.MAX_SAFE_INTEGER)) {
+    const saleScaled = getAutomaticProductSalePriceScaled(product, baseCost, customerGroup);
+    if (saleScaled !== null) {
       basePrices.push({
         unitId: product.baseUnitId,
         currencyCode: baseCurrencyCode,
@@ -145,6 +168,7 @@ function getProductUnitPrices(product, unit, priceType) {
         unitPrice: formatScaledProductPrice(saleScaled),
         isDerived: true,
         isCostBased: true,
+        pricingGroup: customerGroup,
       });
     }
   }
@@ -233,14 +257,14 @@ function ProductCostSummary({ product, currencies }) {
 // نمایش درصد سود هدف محصول.
 function ProductProfitMargin({ product }) {
   const basisPoints = Number(product.targetProfitMarginBasisPoints ?? 0);
-  return (
-    <span className="product-profit-margin-value">
-      {formatNumber(basisPoints / 100, {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 2,
-      })}٪
-    </span>
-  );
+  if (product.targetProfitMarginIsCustom || basisPoints > 0) {
+    return <span className="product-profit-margin-value">
+      اختصاصی: {formatNumber(basisPoints / 100, { maximumFractionDigits: 2 })}٪
+    </span>;
+  }
+  return <span className="product-profit-margin-value">
+    {product.categoryPricingRules?.length ? 'قواعد دسته‌بندی' : 'بدون قاعده سود'}
+  </span>;
 }
 
 // نمایش قیمت‌های ثبت‌شده یا محاسبه‌شده برای یک واحد
@@ -249,12 +273,9 @@ function ProductPriceSummary({
   unit,
   priceType,
   currencies,
+  customerGroup = 'retail',
 }) {
-  const prices = getProductUnitPrices(
-    product,
-    unit,
-    priceType
-  );
+  const prices = getProductUnitPrices(product, unit, priceType, customerGroup);
 
   if (prices.length === 0) {
     return <span className="product-price-empty">ثبت نشده</span>;
@@ -300,7 +321,31 @@ function ProductPriceSummary({
   );
 }
 
-// نمایش قیمت فروش هر یک از واحدهای فرعی محصول
+const PRODUCT_CUSTOMER_GROUPS = [
+  { code: 'retail', label: 'عادی و تکی' },
+  { code: 'wholesale', label: 'عمده' },
+  { code: 'partner', label: 'همکار' },
+];
+
+function ProductGroupedSalePrices({ product, unit, currencies }) {
+  return (
+    <div className="product-sale-group-list">
+      {PRODUCT_CUSTOMER_GROUPS.map((group) => (
+        <div className="product-sale-group" key={group.code}>
+          <span>{group.label}</span>
+          <ProductPriceSummary
+            product={product}
+            unit={unit}
+            priceType="sale"
+            currencies={currencies}
+            customerGroup={group.code}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ProductUnitSalePrices({ product, unit, currencies }) {
   return (
     <div className="product-sale-unit-price">
@@ -308,13 +353,7 @@ function ProductUnitSalePrices({ product, unit, currencies }) {
         <strong>{unit.unitName}</strong>
         {unit.unitSymbol && <small>{unit.unitSymbol}</small>}
       </div>
-
-      <ProductPriceSummary
-        product={product}
-        unit={unit}
-        priceType="sale"
-        currencies={currencies}
-      />
+      <ProductGroupedSalePrices product={product} unit={unit} currencies={currencies} />
     </div>
   );
 }
@@ -938,8 +977,8 @@ function ProductList({ currentUser }) {
                   <th>قیمت خرید پایه</th>
                   <th>بهای تمام‌شده پایه</th>
                   <th>سود هدف</th>
-                  <th>قیمت فروش پایه</th>
-                  <th>قیمت فروش واحدهای دیگر</th>
+                  <th>قیمت فروش واحد پایه (سه گروه)</th>
+                  <th>قیمت فروش واحدهای دیگر (سه گروه)</th>
                   <th>وضعیت</th>
                   <th>عملیات</th>
                 </tr>
@@ -1024,12 +1063,7 @@ function ProductList({ currentUser }) {
                       </td>
 
                       <td className="product-price-cell">
-                        <ProductPriceSummary
-                          product={product}
-                          unit={baseUnit}
-                          priceType="sale"
-                          currencies={currencies}
-                        />
+                        <ProductGroupedSalePrices product={product} unit={baseUnit} currencies={currencies} />
                       </td>
 
                       <td className="product-price-cell product-other-unit-price-cell">

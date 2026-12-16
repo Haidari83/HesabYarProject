@@ -214,6 +214,10 @@ function ProductPricesModal({
       { maximumFractionDigits: 2 }
     )
   );
+  const [profitMarginCustomEnabled, setProfitMarginCustomEnabled] = useState(
+    () => Boolean(product?.targetProfitMarginIsCustom)
+      || Number(product?.targetProfitMarginBasisPoints ?? 0) > 0
+  );
 
   const baseCurrencyCode = product?.baseCurrencyCode || 'AFN';
   const baseCurrencyCost = (product?.unitCosts || []).find(
@@ -257,17 +261,22 @@ function ProductPricesModal({
   function getAutomaticBasePriceScaled() {
     if (!baseCurrencyCost) return null;
 
-    const marginBasisPoints = parseProfitMarginToBasisPoints(
-      profitMarginValue
-    );
-    if (marginBasisPoints === null) return null;
-
     const costScaled = BigInt(baseCurrencyCost.unitCostScaled);
-    const saleScaled = (
-      costScaled * (10_000n + BigInt(marginBasisPoints)) + 5_000n
-    ) / 10_000n;
-
-    return saleScaled <= MAX_SAFE_SCALED ? saleScaled : null;
+    if (profitMarginCustomEnabled) {
+      const margin = parseProfitMarginToBasisPoints(profitMarginValue);
+      if (margin === null) return null;
+      const sale = (costScaled * (10_000n + BigInt(margin)) + 5_000n) / 10_000n;
+      return sale <= MAX_SAFE_SCALED ? sale : null;
+    }
+    const rule = (product?.categoryPricingRules || [])
+      .filter((item) => item.customerGroup === 'retail' && BigInt(item.minimumCostScaled) <= costScaled)
+      .sort((first, second) => Number(BigInt(second.minimumCostScaled) - BigInt(first.minimumCostScaled)))[0];
+    if (!rule) return costScaled;
+    const adjustment = BigInt(rule.adjustmentValue);
+    const sale = rule.adjustmentType === 'percentage'
+      ? (costScaled * (10_000n + adjustment) + 5_000n) / 10_000n
+      : costScaled + adjustment;
+    return sale <= MAX_SAFE_SCALED ? sale : null;
   }
 
   function getDerivedValue(currencyCode, unit) {
@@ -316,13 +325,12 @@ function ProductPricesModal({
     }
     const effectiveAt = effectiveDate.toISOString();
 
-    const targetProfitMarginBasisPoints = parseProfitMarginToBasisPoints(
-      profitMarginValue
-    );
-    if (targetProfitMarginBasisPoints === null) {
-      setFormError('درصد سود هدف باید عددی بین صفر تا ۱۰۰۰ و حداکثر دو رقم اعشار باشد.');
+    const parsedMargin = parseProfitMarginToBasisPoints(profitMarginValue);
+    if (parsedMargin === null) {
+      setFormError('درصد سود اختصاصی باید عددی بین صفر تا ۱۰۰۰ و حداکثر دو رقم اعشار باشد.');
       return;
     }
+    const targetProfitMarginBasisPoints = profitMarginCustomEnabled ? parsedMargin : 0;
 
     const prices = [];
     const removePrices = [];
@@ -374,6 +382,7 @@ function ProductPricesModal({
         prices,
         removePrices,
         targetProfitMarginBasisPoints,
+        targetProfitMarginIsCustom: profitMarginCustomEnabled,
       });
 
       if (!updatedProduct?.id) {
@@ -443,6 +452,18 @@ function ProductPricesModal({
             </div>
 
             <section className="product-profit-settings">
+              <label className="product-profit-custom-toggle">
+                <input
+                  type="checkbox"
+                  checked={profitMarginCustomEnabled}
+                  disabled={isSaving}
+                  onChange={(event) => {
+                    setProfitMarginCustomEnabled(event.target.checked);
+                    setFormError('');
+                  }}
+                />
+                <span>برای این کالا سود اختصاصی تعیین می‌کنم</span>
+              </label>
               <label className="product-prices-field">
                 <span className="product-prices-field-label">
                   درصد سود هدف
@@ -457,13 +478,15 @@ function ProductPricesModal({
                       setFormError('');
                     }}
                     aria-label="درصد سود هدف"
-                    disabled={isSaving}
+                    disabled={isSaving || !profitMarginCustomEnabled}
                     autoComplete="off"
                   />
                   <small>٪</small>
                 </span>
                 <small className="product-prices-hint">
-                  این درصد به بهای تمام‌شده افزوده می‌شود. در صورت ثبت قیمت فروش دستی، قیمت دستی اولویت دارد.
+                  {profitMarginCustomEnabled
+                    ? 'این درصد برای همه گروه‌ها به بهای تمام‌شده افزوده می‌شود؛ قیمت مستقل ثبت‌شده اولویت دارد.'
+                    : 'سود اختصاصی خاموش است؛ قیمت خودکار از قواعد دسته‌بندی و گروه مشتری محاسبه می‌شود.'}
                 </small>
               </label>
 
@@ -479,7 +502,7 @@ function ProductPricesModal({
                 )}
                 {baseCurrencyCost && (
                   <>
-                    <span>قیمت فروش پیشنهادی با سود هدف</span>
+                    <span>قیمت پیشنهادی مشتری عادی</span>
                     <strong>
                       {getAutomaticBasePriceScaled() === null
                         ? 'قابل محاسبه نیست'
