@@ -435,12 +435,29 @@ function getInventoryEntryFormOptions(
     `).get(actor.id)
   );
 
-  const moneyLocations = canCreateFinancialTransaction
+  const paymentAccounts = canCreateFinancialTransaction
     ? database.prepare(`
-        SELECT id, name, currency_code AS currencyCode
-        FROM money_locations
-        WHERE is_active = 1
-        ORDER BY name COLLATE NOCASE ASC
+        SELECT
+          account.id,
+          account.code,
+          account.name,
+          COALESCE(SUM(
+            CASE WHEN line.side = 'debit' THEN line.base_amount_scaled
+              ELSE -line.base_amount_scaled END
+          ), 0) AS balanceBaseScaled
+        FROM chart_of_accounts AS account
+        LEFT JOIN journal_lines AS line ON line.account_id = account.id
+        LEFT JOIN journal_entries AS entry
+          ON entry.id = line.journal_entry_id AND entry.status = 'posted'
+        WHERE account.account_type = 'asset'
+          AND account.is_postable = 1
+          AND account.is_active = 1
+          AND account.id <> (
+            SELECT account_id FROM account_mappings
+            WHERE mapping_key = 'inventory' LIMIT 1
+          )
+        GROUP BY account.id
+        ORDER BY account.code ASC
       `).all()
     : [];
 
@@ -457,7 +474,7 @@ function getInventoryEntryFormOptions(
 
     suppliers,
 
-    moneyLocations,
+    paymentAccounts,
 
   };
 
@@ -1209,91 +1226,211 @@ function createInventoryEntryDraft(
     );
 
 
-    // اعتبارسنجی مبلغ پرداخت هنگام ثبت خرید
+    // اعتبارسنجی روش تسویه خرید؛ محل پرداخت از حساب‌های دارایی انتخاب می‌شود.
     let paymentAmountScaled = 0n;
+    let paymentBaseAmountScaled = 0n;
     let paymentCurrencyCode = null;
-    let moneyLocationId = null;
+    let paymentAccountId = null;
+    let paymentExchangeRateNum = null;
+    let paymentExchangeRateDen = null;
+    let hasOutstandingBalance = false;
 
     if (input.documentType === 'purchase') {
-      paymentAmountScaled = parseInventoryDecimal(
-        input.paymentAmount ?? '0',
-        'مبلغ پرداخت‌شده',
-        6,
-        true
+      assertPermission(database, actor, 'finance.transactions.create');
+
+      hasOutstandingBalance = input.hasOutstandingBalance === true;
+      paymentCurrencyCode = String(
+        input.paymentCurrencyCode || baseCurrencyCode
+      ).trim().toUpperCase();
+
+      if (!findCurrency.get(paymentCurrencyCode)) {
+        throw new Error('ارز پرداخت فعال یا معتبر نیست.');
+      }
+
+      paymentAccountId = getOptionalInventoryText(
+        input.paymentAccountId,
+        'حساب دارایی محل پرداخت',
+        100
       );
 
-      if (paymentAmountScaled > 0n) {
-        assertPermission(database, actor, 'finance.transactions.create');
+      if (!paymentAccountId) {
+        throw new Error('در هر حالت، حساب دارایی محل پرداخت را انتخاب کن.');
+      }
 
-        const documentCurrencies = [...new Set(
-          validatedItems.map((item) => item.currencyCode)
-        )];
+      const paymentAccount = database.prepare(`
+        SELECT id, code, name
+        FROM chart_of_accounts
+        WHERE id = ?
+          AND account_type = 'asset'
+          AND is_postable = 1
+          AND is_active = 1
+          AND id <> (
+            SELECT account_id FROM account_mappings
+            WHERE mapping_key = 'inventory' LIMIT 1
+          )
+        LIMIT 1
+      `).get(paymentAccountId);
 
-        if (documentCurrencies.length !== 1) {
-          throw new Error('برای ثبت پرداخت یکجا، تمام ردیف‌های خرید باید یک ارز داشته باشند.');
-        }
+      if (!paymentAccount) {
+        throw new Error('حساب پرداخت باید یک حساب دارایی فعال و قابل ثبت باشد.');
+      }
 
-        paymentCurrencyCode = documentCurrencies[0];
-        moneyLocationId = getOptionalInventoryText(
-          input.moneyLocationId,
-          'محل پرداخت',
-          100
+      const marketRate = getInventoryExchangeRate(
+        database,
+        paymentCurrencyCode,
+        baseCurrencyCode,
+        documentDate
+      );
+
+      if (
+        !Number.isSafeInteger(marketRate.rateNum) ||
+        !Number.isSafeInteger(marketRate.rateDen) ||
+        marketRate.rateNum <= 0 ||
+        marketRate.rateDen <= 0
+      ) {
+        throw new Error('نرخ ارز پرداخت برای تاریخ سند معتبر نیست.');
+      }
+
+      // ارزش خرید به ارز مبنا از همان فرمولی محاسبه می‌شود که هنگام ساخت لایه FIFO به‌کار می‌رود.
+      const goodsBaseTotal = validatedItems.reduce((sum, item) => {
+        const unitCostNumerator =
+          BigInt(item.unitPriceScaled)
+          * BigInt(item.exchangeRateNum)
+          * BigInt(item.conversionDen);
+        const unitCostDenominator =
+          BigInt(item.exchangeRateDen)
+          * BigInt(item.conversionNum);
+        const goodsUnitCost = (
+          unitCostNumerator + unitCostDenominator / 2n
+        ) / unitCostDenominator;
+        const lineBaseCost = (
+          BigInt(item.baseQuantityScaled) * goodsUnitCost
+          + 500_000n
+        ) / 1_000_000n;
+        return sum + lineBaseCost;
+      }, 0n);
+
+      if (goodsBaseTotal <= 0n || goodsBaseTotal > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error('جمع ارزش خرید برای محاسبه پرداخت معتبر نیست.');
+      }
+
+      if (hasOutstandingBalance) {
+        paymentAmountScaled = parseInventoryDecimal(
+          input.paymentAmount,
+          'مبلغ پرداخت‌شده',
+          6,
+          true
         );
+        paymentBaseAmountScaled = paymentAmountScaled > 0n
+          ? (
+              paymentAmountScaled * BigInt(marketRate.rateNum)
+              + BigInt(marketRate.rateDen) / 2n
+            ) / BigInt(marketRate.rateDen)
+          : 0n;
 
-        if (!moneyLocationId) {
-          throw new Error('برای ثبت مبلغ پرداخت‌شده، صندوق یا حساب بانکی را انتخاب کن.');
+        if (paymentBaseAmountScaled > goodsBaseTotal) {
+          throw new Error('مبلغ پرداخت‌شده از ارزش کل فاکتور خرید بیشتر است.');
         }
+      } else {
+        // بدون مانده: کل مبلغ فاکتور خودکار و با نرخ تاریخ سند به ارز پرداخت تبدیل می‌شود.
+        paymentAmountScaled = (
+          goodsBaseTotal * BigInt(marketRate.rateDen)
+          + BigInt(marketRate.rateNum) / 2n
+        ) / BigInt(marketRate.rateNum);
+        paymentBaseAmountScaled = goodsBaseTotal;
+      }
 
-        const location = database.prepare(`
-          SELECT id, currency_code
-          FROM money_locations
-          WHERE id = ? AND is_active = 1
-          LIMIT 1
-        `).get(moneyLocationId);
+      if (
+        paymentAmountScaled > BigInt(Number.MAX_SAFE_INTEGER) ||
+        paymentBaseAmountScaled > BigInt(Number.MAX_SAFE_INTEGER)
+      ) {
+        throw new Error('مبلغ پرداخت از محدوده مجاز حسابداری بیشتر است.');
+      }
 
-        if (!location) {
-          throw new Error('صندوق یا حساب بانکی انتخاب‌شده فعال نیست.');
-        }
+      // نرخ مؤثر با مبلغ گرد‌شده دقیقاً به معادل ثبت‌شده در ارز مبنا می‌رسد.
+      if (paymentAmountScaled > 0n && paymentBaseAmountScaled > 0n) {
+        paymentExchangeRateNum = Number(paymentBaseAmountScaled);
+        paymentExchangeRateDen = Number(paymentAmountScaled);
+      }
 
-        if (location.currency_code !== paymentCurrencyCode) {
-          throw new Error('ارز صندوق یا بانک باید با ارز فاکتور خرید یکسان باشد.');
-        }
-
-        const invoiceTotal = validatedItems.reduce((sum, item) => {
-          const quantity = BigInt(item.quantityScaled);
-          const unitPrice = BigInt(item.unitPriceScaled);
-          return sum + ((quantity * unitPrice + 500_000n) / 1_000_000n);
-        }, 0n);
-
-        const supplierPartyId = sourcePartyId || 'system-party-public-supplier';
-        const supplierAdvance = database.prepare(`
+      // کنترل مانده حساب دارایی در همان ارزی که قرار است از آن پرداخت شود.
+      if (paymentAmountScaled > 0n) {
+        const accountBalance = database.prepare(`
           SELECT COALESCE(SUM(
             CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END
           ), 0) AS balanceScaled
           FROM journal_lines AS line
-          JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
-          JOIN chart_of_accounts AS account ON account.id = line.account_id
-          JOIN account_mappings AS mapping ON mapping.account_id = account.id
-          WHERE mapping.mapping_key = 'supplier_advances'
-            AND line.party_id = ?
-            AND line.currency_code = ?
-            AND entry.status = 'posted'
-            AND date(entry.entry_date) <= date(?)
-        `).get(supplierPartyId, paymentCurrencyCode, documentDate);
-        const existingAdvance = BigInt(supplierAdvance?.balanceScaled || 0);
-        const allocatedAdvance = existingAdvance > invoiceTotal
-          ? invoiceTotal
-          : existingAdvance > 0n ? existingAdvance : 0n;
-        const remainingPayable = invoiceTotal - allocatedAdvance;
+          JOIN journal_entries AS entry
+            ON entry.id = line.journal_entry_id AND entry.status = 'posted'
+          WHERE line.account_id = ? AND line.currency_code = ?
+        `).get(paymentAccountId, paymentCurrencyCode);
 
-        if (paymentAmountScaled > remainingPayable) {
-          throw new Error('مبلغ پرداخت‌شده نمی‌تواند از مانده بدهی پس از کسر پیش‌پرداخت قبلی بیشتر باشد.');
-        }
-
-        if (paymentAmountScaled > BigInt(Number.MAX_SAFE_INTEGER)) {
-          throw new Error('مبلغ پرداخت‌شده از محدوده مجاز بیشتر است.');
+        const availableBalance = BigInt(accountBalance?.balanceScaled || 0);
+        if (paymentAmountScaled > availableBalance) {
+          throw new Error(
+            `موجودی حساب «${paymentAccount.name}» در ارز ${paymentCurrencyCode} کافی نیست.`
+          );
         }
       }
+    }
+
+    // اعتبارسنجی و ثبت هزینه‌های جانبی خرید؛ نرخ تبدیل هر هزینه در زمان ورود ثابت می‌ماند.
+    const rawAdditionalCosts = input.additionalCosts ?? [];
+    if (!Array.isArray(rawAdditionalCosts) || rawAdditionalCosts.length > 100) {
+      throw new Error('فهرست هزینه‌های جانبی معتبر نیست؛ حداکثر ۱۰۰ ردیف مجاز است.');
+    }
+
+    const validatedAdditionalCosts = [];
+    if (input.documentType === 'purchase') {
+      for (let index = 0; index < rawAdditionalCosts.length; index += 1) {
+        const cost = rawAdditionalCosts[index];
+        if (!cost || typeof cost !== 'object' || Array.isArray(cost)) {
+          throw new Error(`اطلاعات هزینه جانبی ردیف ${index + 1} معتبر نیست.`);
+        }
+
+        const description = getOptionalInventoryText(
+          cost.description,
+          `شرح هزینه جانبی ردیف ${index + 1}`,
+          200
+        );
+        const rawAmount = String(cost.amount ?? '').trim();
+        if (!description && !rawAmount) continue;
+        if (!description || !rawAmount) {
+          throw new Error(`شرح و مبلغ هزینه جانبی ردیف ${index + 1} را کامل کن.`);
+        }
+
+        const amountScaled = parseInventoryDecimal(
+          cost.amount,
+          `مبلغ هزینه جانبی ردیف ${index + 1}`,
+          6
+        );
+        const currencyCode = String(
+          cost.currencyCode || baseCurrencyCode
+        ).trim().toUpperCase();
+
+        if (!findCurrency.get(currencyCode)) {
+          throw new Error(`ارز هزینه جانبی ردیف ${index + 1} فعال یا معتبر نیست.`);
+        }
+
+        const exchangeRate = getInventoryExchangeRate(
+          database,
+          currencyCode,
+          baseCurrencyCode,
+          documentDate
+        );
+
+        validatedAdditionalCosts.push({
+          id: crypto.randomUUID(),
+          lineNumber: validatedAdditionalCosts.length + 1,
+          description,
+          amountScaled: Number(amountScaled),
+          currencyCode,
+          exchangeRateNum: exchangeRate.rateNum,
+          exchangeRateDen: exchangeRate.rateDen,
+        });
+      }
+    } else if (rawAdditionalCosts.length > 0) {
+      throw new Error('هزینه‌های جانبی فقط برای سند خرید قابل ثبت هستند.');
     }
 
     // تولید شناسه و شماره یکتای سند
@@ -1324,6 +1461,11 @@ function createInventoryEntryDraft(
         payment_amount_scaled,
         payment_currency_code,
         money_location_id,
+        payment_account_id,
+        payment_exchange_rate_num,
+        payment_exchange_rate_den,
+        payment_base_amount_scaled,
+        has_outstanding_balance,
 
         created_at,
         created_by_user_id
@@ -1333,7 +1475,7 @@ function createInventoryEntryDraft(
       VALUES (
         ?, ?, ?, ?, 'draft',
         ?, ?, ?, ?, ?,
-        ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?
       )
     `).run(
@@ -1354,7 +1496,12 @@ function createInventoryEntryDraft(
       sourcePartyId,
       Number(paymentAmountScaled),
       paymentCurrencyCode,
-      moneyLocationId,
+      null,
+      paymentAccountId,
+      paymentExchangeRateNum,
+      paymentExchangeRateDen,
+      Number(paymentBaseAmountScaled),
+      hasOutstandingBalance ? 1 : 0,
 
       createdAt,
       actor.id
@@ -1458,6 +1605,29 @@ function createInventoryEntryDraft(
     }
 
 
+    // ثبت هزینه‌های جانبی در جدول مستقل؛ فقط پیش‌نویس قابل ویرایش است.
+    const insertAdditionalCost = database.prepare(`
+      INSERT INTO inventory_document_charges (
+        id, document_id, line_number, description, amount_scaled,
+        currency_code, exchange_rate_num, exchange_rate_den,
+        created_at, created_by_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const cost of validatedAdditionalCosts) {
+      insertAdditionalCost.run(
+        cost.id,
+        documentId,
+        cost.lineNumber,
+        cost.description,
+        cost.amountScaled,
+        cost.currencyCode,
+        cost.exchangeRateNum,
+        cost.exchangeRateDen,
+        createdAt,
+        actor.id
+      );
+    }
+
     // ثبت فعالیت کاربر در تاریخچه سیستم
     writeInventoryAudit(
       database,
@@ -1548,7 +1718,12 @@ function postInventoryDocument(
         source_party_name,
         payment_amount_scaled,
         payment_currency_code,
-        money_location_id
+        money_location_id,
+        payment_account_id,
+        payment_exchange_rate_num,
+        payment_exchange_rate_den,
+        payment_base_amount_scaled,
+        has_outstanding_balance
       FROM inventory_documents
       WHERE id = ?
       LIMIT 1
@@ -1926,6 +2101,9 @@ function postInventoryDocument(
         documentType: document.document_type,
         documentDate,
         itemCount: validatedItems.length,
+        additionalCostCount: database.prepare(
+          'SELECT COUNT(*) AS total FROM inventory_document_charges WHERE document_id = ?'
+        ).get(normalizedDocumentId).total,
       },
       postedAt
     );
