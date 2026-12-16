@@ -364,4 +364,78 @@ describe('موتور حسابداری یکپارچه', () => {
     expect(fxLoss.balanceBase).toBe(200);
     expect(supplierPayable.balance).toBe(0);
   });
+
+  it('پرداخت خرید را با ارز مستقل و از حساب دارایی انتخاب‌شده ثبت می‌کند', () => {
+    addExchangeRate('usd-afn-inventory-payment', '2026-12-10', 70);
+
+    const { product, productUnitId } = createTestProduct('کالای خرید با پرداخت دلاری');
+    const usdCash = createMoneyLocation(database, admin, {
+      name: 'صندوق دالری پرداخت خرید',
+      locationType: 'cash',
+      currencyCode: 'USD',
+    });
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-12-10',
+      moneyLocationId: usdCash.id,
+      amount: '100',
+      memo: 'تأمین وجه دلاری برای پرداخت خرید',
+    });
+
+    const paymentAccountId = database.prepare(
+      'SELECT account_id AS accountId FROM money_locations WHERE id = ?'
+    ).get(usdCash.id).accountId;
+
+    const purchase = createInventoryEntryDraft(database, admin, {
+      documentType: 'purchase',
+      documentDate: '2026-12-10',
+      sourcePartyId: 'system-party-public-supplier',
+      hasOutstandingBalance: true,
+      paymentAmount: '50',
+      paymentCurrencyCode: 'USD',
+      paymentAccountId,
+      items: [{
+        productId: product.id,
+        productUnitId,
+        quantity: '10',
+        unitPrice: '500',
+        currencyCode: 'AFN',
+      }],
+    });
+    postInventoryDocument(database, admin, purchase.id);
+
+    const document = database.prepare(`
+      SELECT payment_currency_code AS paymentCurrencyCode,
+        payment_amount_scaled AS paymentAmountScaled,
+        payment_base_amount_scaled AS paymentBaseAmountScaled
+      FROM inventory_documents WHERE id = ?
+    `).get(purchase.id);
+    expect(document).toMatchObject({
+      paymentCurrencyCode: 'USD',
+      paymentAmountScaled: 50_000_000,
+      paymentBaseAmountScaled: 3_500_000_000,
+    });
+
+    const journalLines = database.prepare(`
+      SELECT account.code AS accountCode, line.account_id AS accountId,
+        line.side, line.amount_scaled AS amountScaled,
+        line.currency_code AS currencyCode
+      FROM journal_lines AS line
+      JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+      JOIN chart_of_accounts AS account ON account.id = line.account_id
+      WHERE entry.source_type = 'inventory_document' AND entry.source_id = ?
+    `).all(purchase.id);
+
+    expect(journalLines).toContainEqual(expect.objectContaining({
+      accountId: paymentAccountId,
+      side: 'credit',
+      amountScaled: 50_000_000,
+      currencyCode: 'USD',
+    }));
+
+    const payableNetCredit = journalLines
+      .filter((line) => line.accountCode === '2101' && line.currencyCode === 'AFN')
+      .reduce((sum, line) => sum + (line.side === 'credit' ? line.amountScaled : -line.amountScaled), 0);
+    expect(payableNetCredit).toBe(1_500_000_000);
+  });
 });
