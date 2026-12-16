@@ -159,6 +159,29 @@ function resolveSalesUnitConversion(row) {
 }
 
 
+
+// محاسبه قیمت واحد با حفظ دقت شش‌رقمی و گردکردن نیم‌به‌بالا
+function calculateConvertedSalePriceScaled(
+  basePriceScaled,
+  conversionNum,
+  conversionDen
+) {
+  const numerator =
+    BigInt(basePriceScaled) * BigInt(conversionNum);
+  const denominator = BigInt(conversionDen);
+  const rounded = (
+    numerator + denominator / 2n
+  ) / denominator;
+
+  if (rounded > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(
+      'قیمت محاسبه‌شده واحد کالا از محدوده مجاز بیشتر است.'
+    );
+  }
+
+  return Number(rounded);
+}
+
 // دریافت اطلاعات لازم برای فرم ثبت فروش
 function getSalesFormOptions(database, actor) {
 
@@ -492,6 +515,51 @@ function getSalesFormOptions(database, actor) {
 
   }
 
+
+  // قیمت واحد پایه مرجع محاسبه قیمت سایر واحدها است.
+  // اگر قیمت مستقلی برای واحدی ثبت شده باشد، همان قیمت حفظ می‌شود.
+  for (const product of productsById.values()) {
+    const baseUnit = product.productUnits.find(
+      (unit) => unit.isBaseUnit
+    );
+
+    if (!baseUnit || baseUnit.salePrices.length === 0) {
+      continue;
+    }
+
+    for (const productUnit of product.productUnits) {
+      if (productUnit.isBaseUnit) continue;
+
+      const existingCurrencies = new Set(
+        productUnit.salePrices.map(
+          (price) => price.currencyCode
+        )
+      );
+
+      for (const basePrice of baseUnit.salePrices) {
+        if (existingCurrencies.has(basePrice.currencyCode)) {
+          continue;
+        }
+
+        const unitPriceScaled = calculateConvertedSalePriceScaled(
+          basePrice.unitPriceScaled,
+          productUnit.conversionNum,
+          productUnit.conversionDen
+        );
+
+        productUnit.salePrices.push({
+          ...basePrice,
+          unitPriceScaled,
+          unitPrice: unitPriceScaled / Number(VALUE_SCALE),
+          isDerived: true,
+        });
+      }
+
+      productUnit.salePrices.sort((first, second) =>
+        first.currencyCode.localeCompare(second.currencyCode)
+      );
+    }
+  }
 
   // تحویل اطلاعات مرتب‌شده به رابط کاربری
   return {
