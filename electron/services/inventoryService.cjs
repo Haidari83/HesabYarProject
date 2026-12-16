@@ -803,24 +803,115 @@ function getInventoryEntryPaymentSummary(database, actor, input) {
     throw new Error('برای محاسبه خلاصه، ردیف‌های کالای سند کامل نیستند.');
   }
 
+  const findProductUnit = database.prepare(`
+    SELECT
+      p.id AS product_id,
+      p.base_quantity_decimal_places,
+      p.base_unit_id,
+      base_unit.dimension_code AS base_unit_dimension_code,
+      base_unit.reference_factor_num AS base_reference_factor_num,
+      base_unit.reference_factor_den AS base_reference_factor_den,
+      pu.id AS product_unit_id,
+      pu.unit_id,
+      pu.is_base_unit,
+      pu.conversion_num,
+      pu.conversion_den,
+      pu.input_decimal_places,
+      u.name AS unit_name,
+      u.symbol AS unit_symbol,
+      u.unit_kind,
+      u.dimension_code,
+      u.reference_factor_num,
+      u.reference_factor_den
+    FROM products AS p
+    JOIN units AS base_unit
+      ON base_unit.id = p.base_unit_id AND base_unit.is_active = 1
+    JOIN product_units AS pu
+      ON pu.product_id = p.id AND pu.is_active = 1
+    JOIN units AS u
+      ON u.id = pu.unit_id AND u.is_active = 1
+    WHERE p.is_active = 1
+      AND p.id = ?
+      AND pu.id = ?
+    LIMIT 1
+  `);
+
   const goodsTotalsByCurrency = new Map();
   for (let index = 0; index < input.items.length; index += 1) {
     const item = input.items[index];
-    const currencyCode = String(item?.currencyCode || '').trim().toUpperCase();
+    const productUnit = findProductUnit.get(item?.productId, item?.productUnitId);
+    if (!productUnit) {
+      throw new Error(`کالا یا واحد انتخاب‌شده در ردیف ${index + 1} معتبر یا فعال نیست.`);
+    }
+
+    const inputDecimalPlaces = Number(productUnit.input_decimal_places);
+    const baseDecimalPlaces = Number(productUnit.base_quantity_decimal_places);
+    const quantityScaled = parseInventoryDecimal(
+      item.quantity,
+      `مقدار ردیف ${index + 1}`,
+      inputDecimalPlaces
+    );
+    const unitPriceScaled = parseInventoryDecimal(
+      item.unitPrice,
+      `قیمت ردیف ${index + 1}`,
+      6,
+      true
+    );
+
+    const conversion = resolveProductUnitConversion(productUnit);
+    const conversionNum = conversion.conversionNum;
+    const conversionDen = conversion.conversionDen;
+    if (
+      !Number.isSafeInteger(conversionNum) || !Number.isSafeInteger(conversionDen)
+      || conversionNum <= 0 || conversionDen <= 0
+    ) {
+      throw new Error(`نسبت تبدیل واحد در ردیف ${index + 1} معتبر نیست.`);
+    }
+
+    const baseQuantityNumerator = quantityScaled * BigInt(conversionNum);
+    const conversionDenominator = BigInt(conversionDen);
+    if (baseQuantityNumerator % conversionDenominator !== 0n) {
+      throw new Error(`مقدار ردیف ${index + 1} با نسبت تبدیل واحد قابل ذخیره نیست.`);
+    }
+    const baseQuantityScaled = baseQuantityNumerator / conversionDenominator;
+    const basePrecisionUnit = 10n ** BigInt(6 - baseDecimalPlaces);
+    if (
+      baseQuantityScaled <= 0n
+      || baseQuantityScaled > BigInt(Number.MAX_SAFE_INTEGER)
+      || baseQuantityScaled % basePrecisionUnit !== 0n
+    ) {
+      throw new Error(`مقدار پایه ردیف ${index + 1} خارج از دقت یا محدوده مجاز است.`);
+    }
+
+    const currencyCode = String(item.currencyCode || '').trim().toUpperCase();
     if (!findCurrency.get(currencyCode)) {
       throw new Error(`ارز ردیف کالای ${index + 1} فعال یا معتبر نیست.`);
     }
+    const rate = getInventoryExchangeRate(database, currencyCode, baseCurrencyCode, documentDate);
+    if (
+      !Number.isSafeInteger(rate.rateNum) || !Number.isSafeInteger(rate.rateDen)
+      || rate.rateNum <= 0 || rate.rateDen <= 0
+    ) {
+      throw new Error(`نرخ تبدیل ارز ردیف ${index + 1} معتبر نیست.`);
+    }
 
-    const quantityScaled = parseInventoryDecimal(item.quantity, `مقدار ردیف ${index + 1}`, 6);
-    const unitPriceScaled = parseInventoryDecimal(item.unitPrice, `قیمت ردیف ${index + 1}`, 6, true);
     const nativeAmount = roundRatio(quantityScaled * unitPriceScaled, 1_000_000n);
-    const baseAmount = toBase(nativeAmount, currencyCode);
+    const unitCostNumerator = unitPriceScaled
+      * BigInt(rate.rateNum)
+      * BigInt(conversionDen);
+    const unitCostDenominator = BigInt(rate.rateDen) * BigInt(conversionNum);
+    const goodsUnitCost = roundRatio(unitCostNumerator, unitCostDenominator);
+    const lineBaseCost = roundRatio(
+      baseQuantityScaled * goodsUnitCost,
+      1_000_000n
+    );
+
     const current = goodsTotalsByCurrency.get(currencyCode) || {
       nativeAmount: 0n,
       baseAmount: 0n,
     };
     current.nativeAmount += nativeAmount;
-    current.baseAmount += baseAmount;
+    current.baseAmount += lineBaseCost;
     goodsTotalsByCurrency.set(currencyCode, current);
   }
 
