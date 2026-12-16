@@ -167,13 +167,21 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(7);
+    expect(version).toBe(8);
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all();
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
       'payment_currency_code',
       'money_location_id',
+      'payment_account_id',
+      'payment_exchange_rate_num',
+      'payment_exchange_rate_den',
+      'payment_base_amount_scaled',
+      'has_outstanding_balance',
     ]));
+    expect(database.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_document_charges'"
+    ).get()?.name).toBe('inventory_document_charges');
     const journalColumns = database.prepare('PRAGMA table_info(journal_entries)').all();
     expect(journalColumns.some((column) => column.name === 'loan_due_date')).toBe(true);
     expect(journalColumns.some((column) => column.name === 'loan_id')).toBe(true);
