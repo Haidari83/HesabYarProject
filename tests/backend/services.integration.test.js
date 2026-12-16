@@ -60,13 +60,21 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(3)
+    expect(SCHEMA_VERSION).toBe(4)
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
       'payment_currency_code',
       'money_location_id',
+      'payment_account_id',
+      'payment_exchange_rate_num',
+      'payment_exchange_rate_den',
+      'payment_base_amount_scaled',
+      'has_outstanding_balance',
     ]))
+    expect(database.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_document_charges'"
+    ).get()?.name).toBe('inventory_document_charges')
     expect(usersTable?.name).toBe('users')
   })
 
@@ -246,8 +254,13 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
         documentType: 'purchase',
         documentDate: '2026-11-28',
         sourcePartyId: 'system-party-public-supplier',
+        hasOutstandingBalance: true,
         paymentAmount: '100',
-        moneyLocationId: mainCash.id,
+        paymentCurrencyCode: 'AFN',
+        paymentAccountId: 'account-1101',
+        additionalCosts: [
+          { description: 'کرایه حمل', amount: '25', currencyCode: 'AFN' },
+        ],
         items: [
           {
             productId: product.id,
@@ -286,7 +299,8 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     `).get().code;
     const purchaseLines = database.prepare(`
       SELECT account.code AS accountCode, line.side, line.amount_scaled AS amountScaled,
-        line.party_id AS partyId, line.money_location_id AS moneyLocationId
+        line.currency_code AS currencyCode, line.party_id AS partyId,
+        line.account_id AS accountId
       FROM journal_lines AS line
       JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
       JOIN chart_of_accounts AS account ON account.id = line.account_id
@@ -300,10 +314,27 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     expect(payableNetCredit).toBe(462_500_000);
     expect(payableLines.every((line) => line.partyId === 'system-party-public-supplier')).toBe(true);
     expect(purchaseLines).toContainEqual(expect.objectContaining({
+      accountCode: '1101',
       side: 'credit',
       amountScaled: 100_000_000,
-      moneyLocationId: mainCash.id,
+      currencyCode: 'AFN',
+      accountId: 'account-1101',
     }));
+
+    // هزینه حمل باید جدا از بدهی تأمین‌کننده ثبت و به ارزش FIFO موجودی افزوده شود.
+    expect(purchaseLines).toContainEqual(expect.objectContaining({
+      accountCode: '2105',
+      side: 'credit',
+      amountScaled: 25_000_000,
+    }));
+    expect(purchaseLines).toContainEqual(expect.objectContaining({
+      accountCode: '1105',
+      side: 'debit',
+      amountScaled: 587_500_000,
+    }));
+    expect(database.prepare(
+      'SELECT COUNT(*) AS total FROM inventory_document_charges WHERE document_id = ?'
+    ).get(draft.id).total).toBe(1);
 
 
     // دریافت دوباره موجودی پس از ثبت نهایی
@@ -323,6 +354,70 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       purchasePrice: 45,
       purchasePriceCurrencyCode: 'AFN',
     });
+
+    const fifoCostLayer = database.prepare(`
+      SELECT unit_cost_scaled
+      FROM inventory_cost_layers
+      WHERE product_id = ?
+      ORDER BY received_at DESC
+      LIMIT 1
+    `).get(product.id);
+    expect(fifoCostLayer.unit_cost_scaled).toBe(47_000_000);
+
+    // وقتی گزینه «مانده دارد» خاموش است، مبلغ پرداخت از کاربر گرفته نمی‌شود
+    // و کل بدهی همین خرید به‌همراه هزینه بارگیری خودکار تسویه می‌شود.
+    const fullSettlementDraft = createInventoryEntryDraft(database, admin, {
+      documentType: 'purchase',
+      documentDate: '2026-11-28',
+      sourcePartyId: 'system-party-public-supplier',
+      hasOutstandingBalance: false,
+      paymentCurrencyCode: 'AFN',
+      paymentAccountId: 'account-1101',
+      additionalCosts: [
+        { description: 'بارگیری', amount: '5', currencyCode: 'AFN' },
+      ],
+      items: [{
+        productId: product.id,
+        productUnitId: baseProductUnit.productUnitId,
+        quantity: '1',
+        unitPrice: '10',
+        currencyCode: 'AFN',
+      }],
+    });
+
+    const fullPaymentDocument = database.prepare(`
+      SELECT payment_amount_scaled AS paymentAmountScaled,
+        has_outstanding_balance AS hasOutstandingBalance
+      FROM inventory_documents WHERE id = ?
+    `).get(fullSettlementDraft.id);
+    expect(fullPaymentDocument).toMatchObject({
+      paymentAmountScaled: 15_000_000,
+      hasOutstandingBalance: 0,
+    });
+
+    postInventoryDocument(database, admin, fullSettlementDraft.id);
+    const fullPaymentLines = database.prepare(`
+      SELECT account.code AS accountCode, line.side,
+        line.amount_scaled AS amountScaled, line.currency_code AS currencyCode
+      FROM journal_lines AS line
+      JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+      JOIN chart_of_accounts AS account ON account.id = line.account_id
+      WHERE entry.source_type = 'inventory_document' AND entry.source_id = ?
+    `).all(fullSettlementDraft.id);
+
+    expect(fullPaymentLines).toContainEqual(expect.objectContaining({
+      accountCode: '1101',
+      side: 'credit',
+      amountScaled: 15_000_000,
+      currencyCode: 'AFN',
+    }));
+
+    for (const accountCode of ['2101', '2105']) {
+      const accountBalance = fullPaymentLines
+        .filter((line) => line.accountCode === accountCode)
+        .reduce((sum, line) => sum + (line.side === 'credit' ? line.amountScaled : -line.amountScaled), 0);
+      expect(accountBalance).toBe(0);
+    }
 
   });
 

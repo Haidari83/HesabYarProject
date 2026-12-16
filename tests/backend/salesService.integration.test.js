@@ -186,6 +186,10 @@ describe('سرویس فروش حساب‌یار', () => {
         {
           documentType: 'purchase',
           documentDate: '2026-11-28',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
 
           items: [
             {
@@ -396,6 +400,10 @@ describe('سرویس فروش حساب‌یار', () => {
         {
           documentType: 'purchase',
           documentDate: '2026-11-28',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
 
           items: [
             {
@@ -690,6 +698,10 @@ describe('سرویس فروش حساب‌یار', () => {
         {
           documentType: 'purchase',
           documentDate: '2026-11-26',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
 
           items: [
             {
@@ -718,6 +730,10 @@ describe('سرویس فروش حساب‌یار', () => {
         {
           documentType: 'purchase',
           documentDate: '2026-11-27',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
 
           items: [
             {
@@ -1014,6 +1030,10 @@ describe('سرویس فروش حساب‌یار', () => {
         {
           documentType: 'purchase',
           documentDate: '2026-11-27',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
 
           items: [
             {
@@ -1178,6 +1198,10 @@ describe('سرویس فروش حساب‌یار', () => {
         {
           documentType: 'purchase',
           documentDate: '2026-11-26',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
 
           items: [
             {

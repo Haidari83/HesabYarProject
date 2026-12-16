@@ -912,3 +912,70 @@
   font-weight: 600;
   line-height: 1.9;
 }
+
+
+/* هزینه‌های جانبی و پرداخت مستقل خرید */
+.entry-additional-cost-list {
+  display: grid;
+  gap: 12px;
+}
+
+.entry-additional-cost-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(130px, 1fr) minmax(150px, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: 9px;
+  background: var(--color-surface, #fff);
+}
+
+.entry-payment-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.entry-balance-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin: 4px 0 12px;
+  color: var(--color-text, #1f2937);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.entry-balance-toggle input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--color-primary, #2563eb);
+}
+
+.entry-payment-amount {
+  max-width: 460px;
+}
+
+.entry-additional-costs .entry-section-header {
+  align-items: center;
+}
+
+@media (max-width: 760px) {
+  .entry-additional-cost-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .entry-payment-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .entry-additional-cost-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
