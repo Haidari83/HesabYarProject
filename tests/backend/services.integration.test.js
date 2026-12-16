@@ -18,6 +18,7 @@ const { createCategory, createCategories, getCategories } = categoryService
 
 const {
   createInventoryEntryDraft,
+  getInventoryEntryPaymentSummary,
   postInventoryDocument,
   getInventoryStockList,
 } = inventoryService;
@@ -422,6 +423,85 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       expect(accountBalance).toBe(0);
     }
 
+  });
+
+
+  it('مجموع پرداخت‌شده و بدهی خرید را با هزینه جانبی و پرداخت خودکار محاسبه می‌کند', () => {
+    const admin = createInitialAdmin(database, adminInput).user;
+    const category = createCategory(database, admin, {
+      name: 'دسته خلاصه پرداخت',
+      description: 'آزمون محاسبه مانده سند',
+    });
+    const unit = database.prepare(
+      "SELECT id FROM units WHERE code = 'KG' AND is_active = 1 LIMIT 1"
+    ).get();
+    const product = createProduct(database, admin, {
+      name: 'کالای خلاصه پرداخت',
+      categoryId: category.id,
+      baseUnitId: unit.id,
+      unitOptions: [],
+      prices: [{ unitId: unit.id, currencyCode: 'AFN', priceType: 'purchase', unitPrice: '10' }],
+    });
+    const baseProductUnit = product.units.find((item) => item.isBaseUnit);
+    const cash = database.prepare(
+      "SELECT id FROM money_locations WHERE id = 'money-location-main-afn' AND is_active = 1"
+    ).get();
+
+    const partialSummary = getInventoryEntryPaymentSummary(database, admin, {
+      documentDate: '2026-11-28',
+      sourcePartyId: 'system-party-public-supplier',
+      hasOutstandingBalance: true,
+      items: [{
+        productId: product.id,
+        productUnitId: baseProductUnit.productUnitId,
+        quantity: '10',
+        unitPrice: '10',
+        currencyCode: 'AFN',
+      }],
+      additionalCosts: [{ description: 'کرایه حمل', amount: '10', currencyCode: 'AFN' }],
+      paymentAllocations: [{
+        sourceId: cash.id,
+        sourceType: 'money_location',
+        currencyCode: 'AFN',
+        amount: '20',
+        autoAmount: false,
+      }],
+    });
+
+    expect(partialSummary).toMatchObject({
+      baseCurrencyCode: 'AFN',
+      totalPayableBaseScaled: 110_000_000,
+      totalPaidBaseScaled: 20_000_000,
+      outstandingBaseScaled: 90_000_000,
+      overpaidBaseScaled: 0,
+    });
+
+    const automaticSummary = getInventoryEntryPaymentSummary(database, admin, {
+      documentDate: '2026-11-28',
+      sourcePartyId: 'system-party-public-supplier',
+      hasOutstandingBalance: false,
+      items: [{
+        productId: product.id,
+        productUnitId: baseProductUnit.productUnitId,
+        quantity: '10',
+        unitPrice: '10',
+        currencyCode: 'AFN',
+      }],
+      additionalCosts: [{ description: 'کرایه حمل', amount: '10', currencyCode: 'AFN' }],
+      paymentAllocations: [{
+        sourceId: cash.id,
+        sourceType: 'money_location',
+        currencyCode: 'AFN',
+        autoAmount: true,
+      }],
+    });
+
+    expect(automaticSummary).toMatchObject({
+      totalPayableBaseScaled: 110_000_000,
+      totalPaidBaseScaled: 110_000_000,
+      outstandingBaseScaled: 0,
+      overpaidBaseScaled: 0,
+    });
   });
 
 })
