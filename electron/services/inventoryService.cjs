@@ -1291,8 +1291,12 @@ function createInventoryEntryDraft(
         throw new Error('نرخ ارز پرداخت برای تاریخ سند معتبر نیست.');
       }
 
-      // ارزش خرید به ارز مبنا از همان فرمولی محاسبه می‌شود که هنگام ساخت لایه FIFO به‌کار می‌رود.
-      const goodsBaseTotal = validatedItems.reduce((sum, item) => {
+      // محاسبه ارزش خرید و مانده پس از تخصیص پیش‌پرداخت‌های قبلی، به تفکیک ارز فاکتور.
+      const goodsTotalsByCurrency = new Map();
+      for (const item of validatedItems) {
+        const currencyCode = item.currencyCode;
+        const quantity = BigInt(item.quantityScaled);
+        const nativeAmount = (quantity * BigInt(item.unitPriceScaled) + 500_000n) / 1_000_000n;
         const unitCostNumerator =
           BigInt(item.unitPriceScaled)
           * BigInt(item.exchangeRateNum)
@@ -1307,11 +1311,69 @@ function createInventoryEntryDraft(
           BigInt(item.baseQuantityScaled) * goodsUnitCost
           + 500_000n
         ) / 1_000_000n;
-        return sum + lineBaseCost;
-      }, 0n);
+
+        const current = goodsTotalsByCurrency.get(currencyCode) || {
+          nativeAmount: 0n,
+          baseAmount: 0n,
+        };
+        current.nativeAmount += nativeAmount;
+        current.baseAmount += lineBaseCost;
+        goodsTotalsByCurrency.set(currencyCode, current);
+      }
+
+      const goodsBaseTotal = [...goodsTotalsByCurrency.values()]
+        .reduce((sum, totals) => sum + totals.baseAmount, 0n);
 
       if (goodsBaseTotal <= 0n || goodsBaseTotal > BigInt(Number.MAX_SAFE_INTEGER)) {
         throw new Error('جمع ارزش خرید برای محاسبه پرداخت معتبر نیست.');
+      }
+
+      const supplierPartyId = sourcePartyId || 'system-party-public-supplier';
+      const advanceAccount = database.prepare(`
+        SELECT account_id AS accountId
+        FROM account_mappings
+        WHERE mapping_key = 'supplier_advances'
+        LIMIT 1
+      `).get();
+
+      let remainingGoodsPayableBase = 0n;
+      for (const [currencyCode, totals] of goodsTotalsByCurrency) {
+        let allocatedAdvanceBase = 0n;
+
+        if (advanceAccount && totals.nativeAmount > 0n) {
+          const advance = database.prepare(`
+            SELECT
+              COALESCE(SUM(CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END), 0) AS nativeScaled,
+              COALESCE(SUM(CASE WHEN line.side = 'debit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END), 0) AS baseScaled
+            FROM journal_lines AS line
+            JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+            WHERE line.account_id = ?
+              AND line.party_id = ?
+              AND line.currency_code = ?
+              AND entry.status = 'posted'
+              AND date(entry.entry_date) <= date(?)
+          `).get(advanceAccount.accountId, supplierPartyId, currencyCode, documentDate);
+
+          const advanceNative = BigInt(advance?.nativeScaled || 0);
+          const advanceBase = BigInt(advance?.baseScaled || 0);
+          const allocatedNative = advanceNative < totals.nativeAmount
+            ? (advanceNative > 0n ? advanceNative : 0n)
+            : totals.nativeAmount;
+
+          if (allocatedNative > 0n && advanceNative > 0n) {
+            allocatedAdvanceBase = allocatedNative === totals.nativeAmount
+              ? totals.baseAmount
+              : (
+                  totals.baseAmount * allocatedNative
+                  + totals.nativeAmount / 2n
+                ) / totals.nativeAmount;
+            if (allocatedAdvanceBase > advanceBase && advanceBase > 0n) {
+              allocatedAdvanceBase = advanceBase;
+            }
+          }
+        }
+
+        remainingGoodsPayableBase += totals.baseAmount - allocatedAdvanceBase;
       }
 
       if (hasOutstandingBalance) {
@@ -1328,16 +1390,18 @@ function createInventoryEntryDraft(
             ) / BigInt(marketRate.rateDen)
           : 0n;
 
-        if (paymentBaseAmountScaled > goodsBaseTotal) {
-          throw new Error('مبلغ پرداخت‌شده از ارزش کل فاکتور خرید بیشتر است.');
+        if (paymentBaseAmountScaled > remainingGoodsPayableBase) {
+          throw new Error('مبلغ پرداخت‌شده از مانده بدهی پس از کسر پیش‌پرداخت قبلی بیشتر است.');
         }
       } else {
-        // بدون مانده: کل مبلغ فاکتور خودکار و با نرخ تاریخ سند به ارز پرداخت تبدیل می‌شود.
-        paymentAmountScaled = (
-          goodsBaseTotal * BigInt(marketRate.rateDen)
-          + BigInt(marketRate.rateNum) / 2n
-        ) / BigInt(marketRate.rateNum);
-        paymentBaseAmountScaled = goodsBaseTotal;
+        // بدون مانده: مانده واقعی پس از کسر پیش‌پرداخت‌های قبلی خودکار پرداخت می‌شود.
+        paymentAmountScaled = remainingGoodsPayableBase > 0n
+          ? (
+              remainingGoodsPayableBase * BigInt(marketRate.rateDen)
+              + BigInt(marketRate.rateNum) / 2n
+            ) / BigInt(marketRate.rateNum)
+          : 0n;
+        paymentBaseAmountScaled = remainingGoodsPayableBase;
       }
 
       if (
