@@ -438,4 +438,52 @@ describe('موتور حسابداری یکپارچه', () => {
       .reduce((sum, line) => sum + (line.side === 'credit' ? line.amountScaled : -line.amountScaled), 0);
     expect(payableNetCredit).toBe(1_500_000_000);
   });
+  it('خرید را از صندوق و بانک به‌صورت دو پرداخت مستقل تسویه می‌کند', () => {
+    const { product, productUnitId } = createTestProduct('کالای پرداخت دوگانه');
+    const cash = getMoneyLocations(database, admin)[0];
+    const bank = createMoneyLocation(database, admin, {
+      name: 'بانک آزمون پرداخت ترکیبی',
+      locationType: 'bank',
+      currencyCode: 'AFN',
+      bankName: 'بانک آزمون',
+    });
+    for (const [location, memo] of [[cash, 'وجه صندوق'], [bank, 'وجه بانک']]) {
+      createFinancialVoucher(database, admin, {
+        transactionType: 'owner_contribution',
+        entryDate: '2026-12-14',
+        moneyLocationId: location.id,
+        amount: '100',
+        memo,
+      });
+    }
+
+    const purchase = createInventoryEntryDraft(database, admin, {
+      documentType: 'purchase',
+      documentDate: '2026-12-14',
+      hasOutstandingBalance: false,
+      paymentAllocations: [
+        { sourceId: cash.id, sourceType: 'money_location', currencyCode: 'AFN', amount: '30' },
+        { sourceId: bank.id, sourceType: 'money_location', currencyCode: 'AFN', autoAmount: true },
+      ],
+      items: [{ productId: product.id, productUnitId, quantity: '10', unitPrice: '10', currencyCode: 'AFN' }],
+    });
+    postInventoryDocument(database, admin, purchase.id);
+
+    const credits = database.prepare(`
+      SELECT line.money_location_id AS locationId, line.amount_scaled AS amountScaled
+      FROM journal_lines AS line
+      JOIN journal_entries AS entry ON entry.id = line.journal_entry_id
+      WHERE entry.source_type = 'inventory_document'
+        AND entry.source_id = ? AND line.side = 'credit'
+        AND line.money_location_id IS NOT NULL
+    `).all(purchase.id);
+    expect(credits).toEqual(expect.arrayContaining([
+      { locationId: cash.id, amountScaled: 30_000_000 },
+      { locationId: bank.id, amountScaled: 70_000_000 },
+    ]));
+    expect(database.prepare(
+      'SELECT COUNT(*) AS count FROM inventory_document_payments WHERE document_id = ?'
+    ).get(purchase.id).count).toBe(2);
+  });
+
 });
