@@ -426,12 +426,23 @@ function getInventoryEntryFormOptions(
   `).all();
 
   // صندوق‌ها و حساب‌های بانکی فعال برای پرداخت خرید
-  const moneyLocations = database.prepare(`
-    SELECT id, name, currency_code AS currencyCode
-    FROM money_locations
-    WHERE is_active = 1
-    ORDER BY name COLLATE NOCASE ASC
-  `).all();
+  const canCreateFinancialTransaction = actor.role === 'admin' || Boolean(
+    database.prepare(`
+      SELECT 1
+      FROM user_permissions
+      WHERE user_id = ? AND permission_key = 'finance.transactions.create'
+      LIMIT 1
+    `).get(actor.id)
+  );
+
+  const moneyLocations = canCreateFinancialTransaction
+    ? database.prepare(`
+        SELECT id, name, currency_code AS currencyCode
+        FROM money_locations
+        WHERE is_active = 1
+        ORDER BY name COLLATE NOCASE ASC
+      `).all()
+    : [];
 
   // تحویل اطلاعات آماده‌شده به رابط کاربری
   return {
@@ -1212,6 +1223,8 @@ function createInventoryEntryDraft(
       );
 
       if (paymentAmountScaled > 0n) {
+        assertPermission(database, actor, 'finance.transactions.create');
+
         const documentCurrencies = [...new Set(
           validatedItems.map((item) => item.currencyCode)
         )];
@@ -1523,6 +1536,10 @@ function postInventoryDocument(
 
     if (!document) {
       throw new Error('سند موردنظر پیدا نشد.');
+    }
+
+    if (BigInt(document.payment_amount_scaled || 0) > 0n) {
+      assertPermission(database, actor, 'finance.transactions.create');
     }
 
 
