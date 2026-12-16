@@ -321,6 +321,7 @@ function InventoryEntry() {
   const [sourcePartyName, setSourcePartyName] = useState('');
   const [sourcePartyId, setSourcePartyId] = useState('');
   const [paymentAmount, setPaymentAmount] = useState('0');
+  const [paymentMode, setPaymentMode] = useState('paid');
   const [moneyLocationId, setMoneyLocationId] = useState('');
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
@@ -958,6 +959,13 @@ function InventoryEntry() {
 
   }, [allItemsComplete, items, currencies]);
 
+  // مقدار واقعی پرداخت بر اساس حالت ورود: مبلغ پرداخت یا مبلغ مانده
+  const effectivePaymentAmount = entryType === 'purchase' && paymentMode === 'remaining'
+    ? totalsByCurrency.length === 1
+      ? totalsByCurrency[0].total - (Number(paymentAmount) || 0)
+      : 0
+    : Number(paymentAmount) || 0;
+
 
   // بررسی تکمیل اطلاعات لازم برای ذخیره پیش‌نویس
   const canSaveDraft = Boolean(
@@ -982,10 +990,10 @@ function InventoryEntry() {
     (
       entryType !== 'purchase' ||
       (
-        Number.isFinite(Number(paymentAmount)) &&
-        Number(paymentAmount) >= 0 &&
+        Number.isFinite(effectivePaymentAmount) &&
+        effectivePaymentAmount >= 0 &&
         (
-          Number(paymentAmount) === 0 ||
+          effectivePaymentAmount === 0 ||
           (
             totalsByCurrency.length === 1 &&
             Boolean(moneyLocationId) &&
@@ -1033,7 +1041,7 @@ function InventoryEntry() {
 
       sourcePartyName,
       sourcePartyId: entryType === 'purchase' ? sourcePartyId || null : null,
-      paymentAmount: entryType === 'purchase' ? paymentAmount : '0',
+      paymentAmount: entryType === 'purchase' ? String(effectivePaymentAmount) : '0',
       moneyLocationId: entryType === 'purchase' ? moneyLocationId || null : null,
 
       sourceInvoiceNumber,
@@ -1262,6 +1270,7 @@ function InventoryEntry() {
     setSourcePartyName('');
     setSourcePartyId('');
     setPaymentAmount('0');
+    setPaymentMode('paid');
     setMoneyLocationId('');
 
     setSourceInvoiceNumber('');
@@ -1727,7 +1736,19 @@ function InventoryEntry() {
             <div className="entry-payment-panel">
               <h3>پرداخت خرید</h3>
               <div className="entry-form-grid">
-                <FormField className="ui-field" label="مبلغ پرداخت‌شده">
+                <FormField className="ui-field" label="مبنای ورود مبلغ">
+                  <select
+                    value={paymentMode}
+                    onChange={(event) => setPaymentMode(event.target.value)}
+                  >
+                    <option value="paid">مبلغ پرداخت‌شده</option>
+                    <option value="remaining">مبلغ مانده</option>
+                  </select>
+                </FormField>
+                <FormField
+                  className="ui-field"
+                  label={paymentMode === 'remaining' ? 'مبلغ مانده' : 'مبلغ پرداخت‌شده'}
+                >
                   <input
                     type="number"
                     min="0"
@@ -1741,7 +1762,7 @@ function InventoryEntry() {
                   <select
                     value={moneyLocationId}
                     onChange={(event) => setMoneyLocationId(event.target.value)}
-                    disabled={Number(paymentAmount) <= 0 || totalsByCurrency.length !== 1}
+                    disabled={effectivePaymentAmount <= 0 || totalsByCurrency.length !== 1}
                   >
                     <option value="">انتخاب صندوق یا بانک</option>
                     {moneyLocations
@@ -1763,10 +1784,10 @@ function InventoryEntry() {
                   : '—'}
                 {' | '}
                 مانده پرداختنی: {totalsByCurrency.length === 1
-                  ? formatCurrency(Math.max(0, totalsByCurrency[0].total - Math.max(0, Number(paymentAmount) || 0)), totalsByCurrency[0].currency)
+                  ? formatCurrency(Math.max(0, effectivePaymentAmount >= 0 ? totalsByCurrency[0].total - effectivePaymentAmount : totalsByCurrency[0].total), totalsByCurrency[0].currency)
                   : 'برای پرداخت، ارز تمام ردیف‌ها باید یکسان باشد.'}
               </p>
-              {Number(paymentAmount) > 0 && totalsByCurrency.length !== 1 && (
+              {effectivePaymentAmount > 0 && totalsByCurrency.length !== 1 && (
                 <p className="entry-summary-note">
                   پرداخت یکجا زمانی فعال است که همه ردیف‌های خرید یک ارز داشته باشند.
                 </p>
