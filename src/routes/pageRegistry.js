@@ -14,19 +14,13 @@ export const navigationItems = [
     requiredPermission: 'dashboard.view',
   },
 
-  // امور مالی و حسابداری یکپارچه
+  // مدیریت مالی به‌صورت مستقیم در منوی اصلی
   {
-    id: 'finance',
-    label: 'امور مالی',
+    id: 'finance-overview',
+    label: 'مدیریت مالی',
     icon: 'accounts',
-    children: [
-      {
-        id: 'finance-overview',
-        label: 'مدیریت مالی',
-        description: 'داشبورد یکپارچه دارایی، بدهی، صندوق‌ها، عملکرد و عملیات مالی.',
-        requiredPermission: 'finance.overview.view',
-      },
-    ],
+    description: 'داشبورد یکپارچه دارایی، بدهی، صندوق‌ها، عملکرد و عملیات مالی.',
+    requiredPermission: 'finance.overview.view',
   },
 
   // محصولات و انبار

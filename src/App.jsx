@@ -51,6 +51,7 @@ function ApplicationShell({
   const [activePageId, setActivePageId] = useState(
     () => getFirstAccessiblePageId(currentUser)
   );
+  const [navigationHistory, setNavigationHistory] = useState([]);
 
 
   // دریافت اطلاعات صفحه انتخاب‌شده
@@ -72,6 +73,38 @@ function ApplicationShell({
     activePageId
   );
 
+  useEffect(() => {
+    function handleBackspace(event) {
+      if (
+        event.key !== 'Backspace' ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.defaultPrevented
+      ) return;
+
+      const target = event.target;
+      const isEditing = target instanceof HTMLElement && (
+        target.isContentEditable ||
+        target.matches('input, textarea, select') ||
+        Boolean(target.closest('[contenteditable="true"]'))
+      );
+      if (isEditing) return;
+
+      event.preventDefault();
+      if (!navigationHistory.length) return;
+
+      const previousPageId = navigationHistory[navigationHistory.length - 1];
+      if (!canAccessPage(currentUser, previousPageId)) return;
+
+      setNavigationHistory((previous) => previous.slice(0, -1));
+      setActivePageId(previousPageId);
+    }
+
+    document.addEventListener('keydown', handleBackspace);
+    return () => document.removeEventListener('keydown', handleBackspace);
+  }, [navigationHistory, currentUser]);
+
 
   /* =========================
      مدیریت تغییر صفحات
@@ -91,6 +124,10 @@ function ApplicationShell({
       return;
     }
 
+
+    if (pageId !== activePageId && activePageId) {
+      setNavigationHistory((previous) => [...previous, activePageId].slice(-50));
+    }
 
     setActivePageId(pageId);
 

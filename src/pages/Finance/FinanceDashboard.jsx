@@ -134,9 +134,20 @@ function getEmptyVoucher(type, defaultLocationId = '') {
     partyId: '',
     amount: '',
     memo: '',
-    loanTerm: 'short',
+    dueDate: '',
+    loanDueDate: '',
+    loanAccountCode: '',
     confirmExcessAdvance: false,
   };
+}
+
+function getLoanOptionKey(loan) {
+  return [
+    loan.accountCode,
+    loan.partyId,
+    loan.currencyCode,
+    loan.loanDueDate || 'legacy',
+  ].join('::');
 }
 
 function getPartyBalance(data, partyId, accountCode, currencyCode) {
@@ -233,6 +244,9 @@ function FinanceDashboard({ currentUser }) {
   const invalidCustomRange = isCustomRange && customFromDate > customToDate;
   const typeOptions = getOperationTypeOptions(quickAction);
   const typeNeedsCategory = ['income', 'expense'].includes(voucher.transactionType);
+  const isLoanOrigination = ['loan_received', 'loan_given'].includes(voucher.transactionType);
+  const isLoanRepayment = ['loan_repayment_received', 'loan_repayment_made'].includes(voucher.transactionType);
+  const loanRepaymentDirection = voucher.transactionType === 'loan_repayment_made' ? 'borrowed' : 'lent';
   const requiredPartyRole = PARTY_ROLES[voucher.transactionType] || '';
   const typeNeedsParty = Boolean(requiredPartyRole) || [
     'loan_received',
@@ -256,6 +270,20 @@ function FinanceDashboard({ currentUser }) {
     }
     return source;
   }, [options, requiredPartyRole]);
+
+  const loanRepaymentChoices = useMemo(() => {
+    if (!isLoanRepayment || !voucher.partyId || !selectedLocation) return [];
+    return (dashboard?.outstandingLoans || []).filter((loan) =>
+      loan.direction === loanRepaymentDirection &&
+      loan.partyId === voucher.partyId &&
+      loan.currencyCode === selectedLocation.currencyCode
+    );
+  }, [dashboard, isLoanRepayment, loanRepaymentDirection, voucher.partyId, selectedLocation]);
+
+  const selectedLoanChoice = loanRepaymentChoices.find((loan) =>
+    loan.accountCode === voucher.loanAccountCode &&
+    (loan.loanDueDate || null) === (voucher.loanDueDate || null)
+  );
 
   const categoryChoices = voucher.transactionType === 'income' ? incomeAccounts : expenseAccounts;
 
@@ -357,6 +385,26 @@ function FinanceDashboard({ currentUser }) {
     setError('');
   }
 
+  function openLoanSettlement(loan) {
+    const isBorrowed = loan.direction === 'borrowed';
+    const transactionType = isBorrowed ? 'loan_repayment_made' : 'loan_repayment_received';
+    const action = isBorrowed ? 'pay' : 'receive';
+    const matchingLocation = activeLocations.find(
+      (location) => location.currencyCode === loan.currencyCode
+    );
+
+    setVoucher({
+      ...getEmptyVoucher(transactionType, matchingLocation?.id || ''),
+      partyId: loan.partyId,
+      amount: String(loan.balance),
+      loanDueDate: loan.loanDueDate || '',
+      loanAccountCode: loan.accountCode,
+      memo: isBorrowed ? 'بازپرداخت قرض دریافتی' : 'دریافت بازپرداخت قرض داده‌شده',
+    });
+    setQuickAction(action);
+    setError('');
+  }
+
   function changeTransactionType(nextType) {
     setVoucher((previous) => ({
       ...previous,
@@ -364,6 +412,9 @@ function FinanceDashboard({ currentUser }) {
       partyId: '',
       categoryAccountId: '',
       destinationMoneyLocationId: '',
+      dueDate: '',
+      loanDueDate: '',
+      loanAccountCode: '',
       confirmExcessAdvance: false,
     }));
     setRequiresExcessConfirmation(false);
@@ -598,6 +649,40 @@ function FinanceDashboard({ currentUser }) {
     );
   }
 
+  function renderLoanRows(direction) {
+    const rows = (dashboard?.outstandingLoans || []).filter(
+      (loan) => loan.direction === direction
+    );
+    if (!rows.length) return <EmptyState title="قرض باز و قابل تسویه‌ای برای نمایش وجود ندارد." />;
+
+    return (
+      <div className="finance-unified__table-wrap">
+        <table className="finance-unified__table">
+          <thead><tr>
+            <th>{direction === 'borrowed' ? 'قرض‌دهنده' : 'قرض‌گیرنده'}</th>
+            <th>تاریخ سررسید</th><th>ارز</th><th>مانده قابل تسویه</th><th>ارزش مبنا</th><th>عملیات</th>
+          </tr></thead>
+          <tbody>
+            {rows.map((loan) => (
+              <tr key={getLoanOptionKey(loan)}>
+                <td>{loan.partyName}</td>
+                <td>{loan.loanDueDate ? formatDate(loan.loanDueDate) : 'سررسید ثبت نشده (قرض قدیمی)'}</td>
+                <td>{loan.currencyCode}</td>
+                <td>{formatMoney(loan.balance, loan.currencyCode)}</td>
+                <td>{formatMoney(loan.balanceBase, baseCurrency)}</td>
+                <td>{canCreateTransactions ? (
+                  <Button size="small" variant="secondary" onClick={() => openLoanSettlement(loan)}>
+                    {direction === 'borrowed' ? 'پرداخت / تسویه' : 'دریافت / تسویه'}
+                  </Button>
+                ) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
   function renderDetail() {
     if (ledger) {
       const rows = ledger.data.transactions || [];
@@ -689,8 +774,8 @@ function FinanceDashboard({ currentUser }) {
         {detailView === 'payables' && renderPartyRows(['2101'])}
         {detailView === 'customerAdvances' && renderPartyRows(['2102'])}
         {detailView === 'supplierAdvances' && renderPartyRows(['1106'])}
-        {detailView === 'borrowedLoans' && renderPartyRows(['2106', '2201'])}
-        {detailView === 'lentLoans' && renderPartyRows(['1109', '1203'])}
+        {detailView === 'borrowedLoans' && renderLoanRows('borrowed')}
+        {detailView === 'lentLoans' && renderLoanRows('lent')}
 
         {detailView === 'accounts' && (
           <>
@@ -1232,7 +1317,7 @@ function FinanceDashboard({ currentUser }) {
           closeDisabled={isSaving}
         />
         <form onSubmit={saveVoucher}>
-          <ModalShell.Body className="finance-unified__form">
+          <ModalShell.Body scrollable className="finance-unified__form">
             {quickAction !== 'income' && quickAction !== 'expense' && (
               <FormField
                 label={
@@ -1271,7 +1356,13 @@ function FinanceDashboard({ currentUser }) {
                 <div className="finance-unified__party-field">
                   <select required value={voucher.partyId} onChange={(event) => {
                     setRequiresExcessConfirmation(false);
-                    setVoucher((previous) => ({ ...previous, partyId: event.target.value, confirmExcessAdvance: false }));
+                    setVoucher((previous) => ({
+                      ...previous,
+                      partyId: event.target.value,
+                      loanDueDate: '',
+                      loanAccountCode: '',
+                      confirmExcessAdvance: false,
+                    }));
                   }}>
                     <option value="">انتخاب طرف‌حساب</option>
                     {partyChoices.map((party) => <option key={party.id} value={party.id}>{party.name}</option>)}
@@ -1293,12 +1384,60 @@ function FinanceDashboard({ currentUser }) {
               </FormField>
             )}
 
-            {['loan_received', 'loan_given', 'loan_repayment_received', 'loan_repayment_made'].includes(voucher.transactionType) && (
-              <FormField label="مدت قرض" required>
-                <select value={voucher.loanTerm} onChange={(event) => setVoucher((previous) => ({ ...previous, loanTerm: event.target.value }))}>
-                  <option value="short">کوتاه‌مدت</option>
-                  <option value="long">بلندمدت</option>
+            {isLoanOrigination && (
+              <FormField label="تاریخ سررسید قرض" required>
+                <PersianDatePicker
+                  value={voucher.dueDate ? toPersianDate(voucher.dueDate) : null}
+                  minDate={toPersianDate(voucher.entryDate)}
+                  onChange={(value) => {
+                    const dueDate = value ? toGregorianDate(value) : '';
+                    setVoucher((previous) => ({ ...previous, dueDate }));
+                    setError(dueDate && dueDate < voucher.entryDate
+                      ? 'تاریخ سررسید نمی‌تواند پیش از تاریخ دریافت یا پرداخت قرض باشد.'
+                      : '');
+                  }}
+                  format="DD MMMM YYYY"
+                  calendarPosition="bottom-right"
+                  editable={false}
+                  inputClass="finance-unified__date-input"
+                />
+                <span className="finance-unified__muted">تاریخ سررسید برای یادآوری و اعلان‌های آتی ذخیره می‌شود.</span>
+              </FormField>
+            )}
+
+            {isLoanRepayment && (
+              <FormField label="قرض موردنظر برای تسویه" required>
+                <select
+                  required
+                  value={selectedLoanChoice ? getLoanOptionKey(selectedLoanChoice) : ''}
+                  disabled={!voucher.partyId || !selectedLocation || loanRepaymentChoices.length === 0}
+                  onChange={(event) => {
+                    const selectedLoan = loanRepaymentChoices.find(
+                      (loan) => getLoanOptionKey(loan) === event.target.value
+                    );
+                    setVoucher((previous) => ({
+                      ...previous,
+                      loanDueDate: selectedLoan?.loanDueDate || '',
+                      loanAccountCode: selectedLoan?.accountCode || '',
+                      amount: selectedLoan ? String(selectedLoan.balance) : '',
+                    }));
+                  }}
+                >
+                  <option value="">انتخاب قرض باز</option>
+                  {loanRepaymentChoices.map((loan) => (
+                    <option key={getLoanOptionKey(loan)} value={getLoanOptionKey(loan)}>
+                      {loan.loanDueDate ? formatDate(loan.loanDueDate) : 'قرض قدیمی بدون سررسید'}
+                      {' · '}{formatMoney(loan.balance, loan.currencyCode)}
+                    </option>
+                  ))}
                 </select>
+                {!voucher.partyId
+                  ? <span className="finance-unified__muted">ابتدا طرف‌حساب را انتخاب کن.</span>
+                  : !selectedLocation
+                    ? <span className="finance-unified__muted">ابتدا صندوق یا حساب بانکی را انتخاب کن.</span>
+                    : loanRepaymentChoices.length === 0
+                      ? <span className="finance-unified__range-error">برای این شخص و ارز، قرض بازی برای تسویه وجود ندارد.</span>
+                      : null}
               </FormField>
             )}
 
@@ -1314,10 +1453,14 @@ function FinanceDashboard({ currentUser }) {
             <FormField label={voucher.transactionType === 'transfer' ? 'صندوق یا حساب بانکی مبدأ' : 'صندوق یا حساب بانکی'} required>
               <select required value={voucher.moneyLocationId} onChange={(event) => {
                   setRequiresExcessConfirmation(false);
+                  const nextLocation = activeLocations.find((location) => location.id === event.target.value);
                   setVoucher((previous) => ({
                     ...previous,
                     moneyLocationId: event.target.value,
                     destinationMoneyLocationId: '',
+                    ...(selectedLocation?.currencyCode !== nextLocation?.currencyCode
+                      ? { loanDueDate: '', loanAccountCode: '' }
+                      : {}),
                     confirmExcessAdvance: false,
                   }));
                 }}>
@@ -1399,6 +1542,8 @@ function FinanceDashboard({ currentUser }) {
               disabled={
                 !activeLocations.length ||
                 (voucher.transactionType === 'transfer' && !selectedDestinationLocation) ||
+                (isLoanOrigination && !voucher.dueDate) ||
+                (isLoanRepayment && !selectedLoanChoice) ||
                 ((excessAmount > 0 || requiresExcessConfirmation) && !voucher.confirmExcessAdvance)
               }
             >
