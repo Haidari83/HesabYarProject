@@ -11,6 +11,7 @@ import {
 } from 'vitest';
 
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -266,7 +267,7 @@ describe('فهرست طرف‌حساب‌ها', () => {
 
 
       const roleSelect = screen.getByRole('button', {
-        name: 'نقش طرف‌حساب‌ها',
+        name: 'نقش طرف‌حساب',
       });
 
 
@@ -368,6 +369,11 @@ describe('فهرست طرف‌حساب‌ها', () => {
           activeIntersectionObserver.target
         ).not.toBeNull();
 
+      });
+
+      // IntersectionObserver باید به‌طور صریح فعال شود؛ صرف observe کردن، رویداد را تولید نمی‌کند.
+      await act(async () => {
+        activeIntersectionObserver.trigger();
       });
 
       // رکورد بیست‌ویکم باید به انتهای فهرست اضافه شود.
