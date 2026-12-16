@@ -351,9 +351,18 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       name: 'آرد آزمایشی',
       stock: 12.5,
       stockScaled: 12_500_000,
-      purchasePrice: 47,
+      purchasePrice: 45,
       purchasePriceCurrencyCode: 'AFN',
     });
+
+    const fifoCostLayer = database.prepare(`
+      SELECT unit_cost_scaled
+      FROM inventory_cost_layers
+      WHERE product_id = ?
+      ORDER BY received_at DESC
+      LIMIT 1
+    `).get(product.id);
+    expect(fifoCostLayer.unit_cost_scaled).toBe(47_000_000);
 
   });
 
