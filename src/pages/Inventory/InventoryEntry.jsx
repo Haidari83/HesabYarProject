@@ -1518,17 +1518,6 @@ function InventoryEntry() {
 
           <div className="entry-form-grid">
 
-            <FormField
-              className="ui-field"
-              label="شماره سند"
-            >
-              <input
-                type="text"
-                value="خودکار هنگام ذخیره"
-                disabled
-              />
-            </FormField>
-
             <div className="entry-field">
 
               <span>
@@ -2110,12 +2099,6 @@ function InventoryEntry() {
                                     currencyCode: event.target.value,
                                   })
                                 }
-                                onKeyDown={(event) => {
-                                  if (event.key === 'Tab' && !event.shiftKey && index === items.length - 1) {
-                                    event.preventDefault();
-                                    addItemRow();
-                                  }
-                                }}
                                 disabled={!selectedUnit}
                                 aria-label="ارز قیمت واحد"
                               >
@@ -2154,7 +2137,15 @@ function InventoryEntry() {
 
 
                             {/* حذف ردیف */}
-                            <td data-label="عملیات">
+                            <td
+                              data-label="عملیات"
+                              onKeyDown={(event) => {
+                                if (event.key === 'Tab' && !event.shiftKey && index === items.length - 1 && event.target.tagName === 'BUTTON') {
+                                  event.preventDefault();
+                                  addItemRow();
+                                }
+                              }}
+                            >
 
                               <Button
                                 type="button"
