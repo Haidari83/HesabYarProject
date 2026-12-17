@@ -680,6 +680,31 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
     // مشاهده کالا و قیمت برای کاربری که مجوز دریافت وجه ندارد همچنان ممکن است.
   }
 
+  // نرخ تبدیل ارزهای فعال و صندوق‌ها به ارز مبنای تاریخ فاکتور
+  const documentDateForRates = priceAsOf.slice(0, 10);
+  const exchangeRatesToBase = {};
+  for (const currency of currencies) {
+    try {
+      exchangeRatesToBase[currency.code] = getSalesExchangeRate(
+        database, currency.code, baseCurrencyCode, documentDateForRates
+      );
+    } catch {
+      // فقط ارزهایی که واقعاً در فاکتور استفاده شوند به نرخ معتبر نیاز دارند.
+    }
+  }
+  moneyLocations = moneyLocations.map((location) => {
+    try {
+      return {
+        ...location,
+        exchangeRateToBase: getSalesExchangeRate(
+          database, location.currencyCode, baseCurrencyCode, documentDateForRates
+        ),
+      };
+    } catch {
+      return { ...location, exchangeRateToBase: null };
+    }
+  });
+
   // تحویل اطلاعات مرتب‌شده به رابط کاربری
   return {
     baseCurrencyCode,
@@ -687,6 +712,7 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
     customers,
     products: Array.from(productsById.values()),
     moneyLocations,
+    exchangeRatesToBase,
     canReceivePayments,
   };
 
