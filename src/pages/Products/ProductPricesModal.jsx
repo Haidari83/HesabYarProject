@@ -432,7 +432,12 @@ function ProductPricesModal({
                               updatePrice(currency.code, unit.unitId, normalizePriceInput(event.target.value));
                             }}
                             onBlur={(event) => {
-                              updatePrice(currency.code, unit.unitId, formatPriceInput(event.target.value));
+                              const key = `${currency.code}|${unit.unitId}`;
+                              setPriceValues((previous) => ({
+                                ...previous,
+                                [key]: formatPriceInput(event.target.value),
+                              }));
+                              setFormError('');
                             }}
                             placeholder={
                               unit.isBaseUnit
