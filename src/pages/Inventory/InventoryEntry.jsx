@@ -35,6 +35,7 @@ import {
   getTodayGregorianDate as getLocalDate,
   toPersianDate as getPersianDateValue,
   toGregorianDate as convertToGregorianDate,
+  formatPersianDate,
 } from '../../utils/dateUtils';
 
 // استخراج کامپوننت واقعی از خروجی کتابخانه تقویم
@@ -1849,7 +1850,7 @@ function InventoryEntry() {
                           disabled={Boolean(savedDraft)}
                         >
                           <strong>{sale.documentNumber}</strong>
-                          <span>{sale.partyName} — {sale.documentDate}</span>
+                          <span>{sale.partyName} — {toPersianDigits(formatPersianDate(sale.documentDate))}</span>
                         </button>
                       )) : <small>فاکتور قابل برگشتی با این عبارت پیدا نشد.</small>}
                     </div>
@@ -1857,7 +1858,7 @@ function InventoryEntry() {
                   {selectedSalesReturnInvoice && (
                     <div className="entry-return-selected-invoice">
                       <strong>{selectedSalesReturnInvoice.documentNumber}</strong>
-                      <span>{selectedSalesReturnInvoice.partyName} — {selectedSalesReturnInvoice.documentDate}</span>
+                      <span>{selectedSalesReturnInvoice.partyName} — {toPersianDigits(formatPersianDate(selectedSalesReturnInvoice.documentDate))}</span>
                       {!savedDraft && <Button type="button" variant="secondary" onClick={() => {
                         handleSourceSaleChange('');
                         setSalesReturnInvoiceSearch('');

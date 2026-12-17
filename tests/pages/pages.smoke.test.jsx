@@ -292,7 +292,7 @@ describe('آزمون اولیه بارگذاری صفحات حساب‌یار', 
     // پس از انتخاب فاکتور، فهرست بسته و اطلاعات فاکتور انتخاب‌شده نمایش داده می‌شود.
     await user.click(screen.getByRole('button', { name: /INV-1405-002/ }))
     expect(screen.queryByRole('button', { name: /INV-1405-002/ })).not.toBeInTheDocument()
-    expect(screen.getByText('مشتری آزمایشی دوم — 1405-09-26')).toBeInTheDocument()
+    expect(screen.getByText('مشتری آزمایشی دوم — ۲۶ قوس ۱۴۰۵')).toBeInTheDocument()
   })
 
   it('فهرست اسناد انبار را با فیلترهای اولیه درخواست می‌کند', async () => {
