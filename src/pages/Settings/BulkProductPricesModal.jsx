@@ -222,6 +222,7 @@ function BulkProductPricesModal({
                                   [`${product.id}|${currency.code}`]: formatPrice(event.target.value),
                                 }))}
                                 placeholder="قیمت فروش واحد پایه"
+                                aria-label={`قیمت فروش واحد پایه ${product.name} (${currency.code})`}
                                 disabled={saving || result?.success}
                               />
                               <small>{currency.symbol || currency.code}</small>
