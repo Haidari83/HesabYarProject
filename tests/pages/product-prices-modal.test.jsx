@@ -237,7 +237,7 @@ describe('قیمت فروش خودکار بر اساس بهای تمام‌شد�
     await user.click(screen.getByRole('button', { name: 'قیمت‌گذاری' }));
     expect(await screen.findByRole('textbox', { name: 'درصد سود هدف' }))
       .toHaveValue('۱۵');
-    expect(screen.getByText(/قیمت فروش پیشنهادی با سود هدف/)).toBeInTheDocument();
+    expect(screen.getByText('قیمت فروش پیشنهادی خرده‌فروشی')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'ذخیره قیمت‌ها' }));
     await waitFor(() => {
