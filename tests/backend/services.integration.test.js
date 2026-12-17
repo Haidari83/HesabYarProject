@@ -122,7 +122,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     const migratedCategory = legacy.prepare('SELECT name FROM categories WHERE id = ?').get(category.id);
     const migratedAdmin = legacy.prepare('SELECT username FROM users WHERE id = ?').get(admin.id);
 
-    expect(version).toBe(14);
+    expect(version).toBe(15);
     expect(productColumns).toEqual(expect.arrayContaining([
       'target_profit_margin_basis_points',
       'has_custom_profit_margin',
@@ -421,7 +421,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     database.prepare(
       'UPDATE product_prices SET is_current = 0 WHERE id = ?'
     ).run(purchasePriceRecord.id);
-    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 4}`);
+    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 5}`);
     database.close();
     database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
 
