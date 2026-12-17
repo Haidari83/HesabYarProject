@@ -58,6 +58,7 @@ const {
 // سرویس مدیریت محصولات و واحدهای اختصاصی آن‌ها
 const {
   getProducts,
+  getProductsForPriceManagement,
   getProductFormOptions,
   createProduct,
   createProducts,
@@ -1096,6 +1097,12 @@ function registerIpcHandlers() {
 
     }
   );
+  // دریافت فهرست حداقلی کالاها برای مدیریت قیمت اختصاصی
+  ipcMain.handle('category-pricing:products', (event) => {
+    const actor = requireAuthenticatedSession(event);
+    return getProductsForPriceManagement(database, actor);
+  });
+
   // دریافت فهرست محصولات
   ipcMain.handle(
     'products:list',
