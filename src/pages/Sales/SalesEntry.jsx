@@ -1342,6 +1342,8 @@ function SalesEntry({
 
     savedDraft?.id &&
 
+    savedDraft.status === 'draft' &&
+
     canPostSales &&
 
     !isSaving &&
@@ -1497,8 +1499,8 @@ function SalesEntry({
       }
 
 
-      // آماده‌سازی فرم برای فروش بعدی
-      resetSalesForm();
+      // اطلاعات فرم حفظ می‌شود تا فاکتور ثبت‌شده قابل چاپ و اشتراک‌گذاری باشد.
+      setSavedDraft(result);
 
 
       showToast(
@@ -1608,7 +1610,7 @@ function SalesEntry({
 
     showToast(
       'success',
-      `پیش‌نویس ${previousDocumentNumber} حفظ شد؛ فرم فروش جدید آماده است.`
+      `${savedDraft.status === 'posted' ? 'فاکتور' : 'پیش‌نویس'} ${previousDocumentNumber} حفظ شد؛ فرم فروش جدید آماده است.`
     );
 
   }
@@ -1696,7 +1698,7 @@ function SalesEntry({
 
         <Alert
           variant="info"
-          title="پیش‌نویس فاکتور ذخیره شده است."
+          title={savedDraft.status === 'posted' ? 'فاکتور فروش ثبت نهایی شده است.' : 'پیش‌نویس فاکتور ذخیره شده است.'}
         >
           شماره فاکتور:
           {' '}
@@ -1706,11 +1708,13 @@ function SalesEntry({
 
           {' — '}
 
-          وضعیت فعلی: پیش‌نویس
+          وضعیت فعلی: {savedDraft.status === 'posted' ? 'ثبت نهایی‌شده' : 'پیش‌نویس'}
 
           {' — '}
 
-          برای ثبت نهایی، از دکمه مربوط به آن استفاده کن.
+          {savedDraft.status === 'posted'
+            ? 'فاکتور ثبت شده و آماده چاپ یا اشتراک‌گذاری است.'
+            : 'برای ثبت نهایی، از دکمه مربوط به آن استفاده کن.'}
 
         </Alert>
 
@@ -2551,7 +2555,9 @@ function SalesEntry({
                 ارسال / اشتراک‌گذاری
               </Button>
 
-              {canPostSales ? (
+              {savedDraft.status === 'posted' ? (
+                <Alert variant="success">فاکتور با موفقیت ثبت نهایی شده است.</Alert>
+              ) : canPostSales ? (
 
                 <Button
                   type="button"
