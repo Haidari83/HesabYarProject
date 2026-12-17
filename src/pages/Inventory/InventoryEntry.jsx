@@ -1189,6 +1189,7 @@ function InventoryEntry() {
       items: items.map((item) => ({
 
         productId: item.productId,
+        sourceSaleItemId: item.sourceSaleItemId || null,
 
         productUnitId: item.productUnitId,
 
