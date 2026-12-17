@@ -2949,6 +2949,57 @@ function postInventoryDocument(
       );
     }
 
+    // کنترل مجدد مقدار قابل برگشت در لحظه ثبت نهایی؛ پیش‌نویس‌های هم‌زمان نمی‌توانند
+    // باعث برگشت بیش از مقدار فاکتور اصلی شوند.
+    if (document.document_type === 'sales_return') {
+      const returnDetail = database.prepare(`
+        SELECT source_sale_document_id
+        FROM sales_return_details
+        WHERE return_document_id = ?
+        LIMIT 1
+      `).get(normalizedDocumentId);
+      if (!returnDetail) throw new Error('اطلاعات اتصال برگشت به فاکتور اصلی موجود نیست.');
+      const sourceSale = database.prepare(`
+        SELECT id FROM inventory_documents
+        WHERE id = ? AND document_type = 'sale' AND status = 'posted'
+        LIMIT 1
+      `).get(returnDetail.source_sale_document_id);
+      if (!sourceSale) throw new Error('فاکتور فروش اصلی دیگر در وضعیت ثبت نهایی نیست.');
+      for (const item of items) {
+        const link = database.prepare(`
+          SELECT source_sale_item_id, returned_base_quantity_scaled
+          FROM sales_return_item_links
+          WHERE return_item_id = ? AND return_document_id = ?
+          LIMIT 1
+        `).get(item.id, normalizedDocumentId);
+        if (!link) throw new Error('اتصال ردیف برگشت به ردیف فاکتور اصلی ناقص است.');
+        const sourceLine = database.prepare(`
+          SELECT base_quantity_scaled, product_id
+          FROM inventory_document_items
+          WHERE id = ? AND document_id = ?
+          LIMIT 1
+        `).get(link.source_sale_item_id, returnDetail.source_sale_document_id);
+        if (!sourceLine || sourceLine.product_id !== item.product_id) {
+          throw new Error('ردیف برگشت با ردیف فاکتور اصلی مطابقت ندارد.');
+        }
+        const alreadyReturned = database.prepare(`
+          SELECT COALESCE(SUM(link.returned_base_quantity_scaled), 0) AS quantity
+          FROM sales_return_item_links AS link
+          JOIN inventory_documents AS return_doc ON return_doc.id = link.return_document_id
+          WHERE link.source_sale_item_id = ?
+            AND return_doc.status = 'posted'
+            AND return_doc.id <> ?
+        `).get(link.source_sale_item_id, normalizedDocumentId);
+        if (
+          BigInt(alreadyReturned?.quantity || 0)
+          + BigInt(link.returned_base_quantity_scaled)
+          > BigInt(sourceLine.base_quantity_scaled)
+        ) {
+          throw new Error('مقدار برگشتی از مقدار باقی‌مانده فاکتور اصلی بیشتر شده است؛ پیش‌نویس را اصلاح کنید.');
+        }
+      }
+    }
+
 
     // زمان گردش بر اساس تاریخ سند تعیین می‌شود.
     // ساعت نیمه‌شب UTC صرفاً برای استانداردسازی مقدار تاریخ است.
