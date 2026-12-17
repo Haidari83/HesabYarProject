@@ -197,7 +197,7 @@ describe('موتور حسابداری یکپارچه', () => {
     expect(publicSupplier?.id).toBe('system-party-public-supplier');
   });
 
-  it('مهاجرت نسخه ۷ به ۸ را بدون تغییر اسناد ثبت‌شده و لغوشده انجام می‌دهد', () => {
+  it('مهاجرت نسخه ۷ تا آخرین نسخه را بدون تغییر اسناد ثبت‌شده و لغوشده انجام می‌دهد', () => {
     const now = new Date().toISOString();
     const insertLegacyDocument = database.prepare(`
       INSERT INTO inventory_documents (
@@ -256,7 +256,14 @@ describe('موتور حسابداری یکپارچه', () => {
       admin.id
     );
 
-    // شبیه‌سازی دیتابیس نسخه ۷؛ ستون‌های نسخه ۸ در نصب واقعی هنوز وجود ندارند.
+    // دادهٔ قدیمی نسخه ۷ پس از مهاجرت قبلی، مانده باز را فقط برای پیش‌نویس مشخص می‌کند.
+    database.prepare(`
+      UPDATE inventory_documents
+      SET has_outstanding_balance = 1
+      WHERE id = 'migration-v8-draft'
+    `).run();
+
+    // شبیه‌سازی دیتابیس نسخه ۷؛ مهاجرت‌های پس از آن باید اسناد ثبت‌شده را دست‌نخورده بگذارند.
     database.exec('PRAGMA user_version = 7');
     database.close();
     database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
