@@ -810,3 +810,23 @@
   font: inherit;
   font-size: 12px;
 }
+
+
+.sales-entry__customer-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sales-entry__customer-control select {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .sales-entry__customer-control {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
