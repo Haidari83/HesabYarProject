@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 
 import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
+import AfghanSolarDateTimePicker from '../../components/ui/AfghanSolarDateTimePicker';
 import { formatNumber } from '../../utils/numberFormat';
 
 import './bulk-product-prices-modal.css';
@@ -22,36 +23,13 @@ function formatPrice(value) {
   return fraction === undefined ? grouped : `${grouped}.${fraction}`;
 }
 
-function getKabulDateTimeInputValue(date = new Date()) {
-  const values = Object.fromEntries(
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kabul',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(date).map((part) => [part.type, part.value])
-  );
-  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
-}
-
-function parseKabulDateTime(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
-    return null;
-  }
-  const parsed = new Date(`${value}:00+04:30`);
-  return Number.isFinite(parsed.getTime()) ? parsed : null;
-}
-
 function BulkProductPricesModal({
   products,
   currencies,
   onClose,
   onSaved,
 }) {
-  const [effectiveAtValue, setEffectiveAtValue] = useState(() => getKabulDateTimeInputValue());
+  const [effectiveAtValue, setEffectiveAtValue] = useState(() => new Date().toISOString());
   const [values, setValues] = useState({});
   const [saving, setSaving] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: products.length });
@@ -81,8 +59,8 @@ function BulkProductPricesModal({
       return;
     }
 
-    const effectiveDate = parseKabulDateTime(effectiveAtValue);
-    if (!effectiveDate) {
+    const effectiveDate = new Date(effectiveAtValue);
+    if (!Number.isFinite(effectiveDate.getTime())) {
       setError('تاریخ و ساعت شروع اعتبار معتبر نیست.');
       return;
     }
@@ -172,15 +150,15 @@ function BulkProductPricesModal({
           {pendingProducts.length === 0 && products.length > 0 && <span className="bulk-prices-success">همه قیمت‌ها ثبت شدند.</span>}
         </div>
 
-        <label className="bulk-prices-effective">
-          <span>تاریخ و ساعت شروع اعتبار (به وقت کابل)</span>
-          <input
-            type="datetime-local"
+        <div className="bulk-prices-effective">
+          <AfghanSolarDateTimePicker
+            id="bulk-prices-effective-at"
+            label="تاریخ و ساعت شروع اعتبار"
             value={effectiveAtValue}
-            onChange={(event) => setEffectiveAtValue(event.target.value)}
+            onChange={setEffectiveAtValue}
             disabled={saving}
           />
-        </label>
+        </div>
 
         {currencies.length === 0 ? (
           <Alert variant="warning">هیچ ارز فعالی برای قیمت‌گذاری پیدا نشد. وضعیت ارزها را در تنظیمات ارز بررسی کن.</Alert>
@@ -216,7 +194,7 @@ function BulkProductPricesModal({
                                 inputMode="decimal"
                                 value={values[`${product.id}|${currency.code}`] ?? ''}
                                 onChange={(event) => updateValue(product.id, currency.code, event.target.value)}
-                                onFocus={(event) => updateValue(product.id, currency.code, normalizePrice(event.target.value))}
+                                onFocus={(event) => event.currentTarget.select()}
                                 onBlur={(event) => setValues((previous) => ({
                                   ...previous,
                                   [`${product.id}|${currency.code}`]: formatPrice(event.target.value),
