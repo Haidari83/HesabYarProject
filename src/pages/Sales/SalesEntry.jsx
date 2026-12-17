@@ -15,11 +15,11 @@ import Button from '../../components/ui/Button';
 import FormField from '../../components/ui/FormField';
 import EmptyState from '../../components/ui/EmptyState';
 import PartyCreateModal from '../Parties/PartyCreateModal';
+import ProductPicker from '../../components/ui/ProductPicker';
 
 import { formatNumber } from '../../utils/numberFormat';
 
 import {
-  normalizePersianText as normalizeSearch,
   toPersianDigits,
 } from '../../utils/persianText';
 
@@ -340,148 +340,6 @@ function SalesDatePickerActions({
 }
 
 
-// انتخاب‌گر کالا با جست‌وجوی نام و کد
-function SalesProductPicker({
-  value,
-  products,
-  onQueryChange,
-  onSelect,
-  disabled = false,
-}) {
-
-  const [isOpen, setIsOpen] = useState(false);
-
-
-  // فیلترکردن محصولات بر اساس عبارت جست‌وجو
-  const filteredProducts = useMemo(() => {
-
-    const query = normalizeSearch(value);
-
-    return products
-      .filter((product) => (
-
-        !query ||
-        normalizeSearch(product.name).includes(query) ||
-        normalizeSearch(product.code).includes(query)
-
-      ))
-      .slice(0, 10);
-
-  }, [products, value]);
-
-
-  return (
-
-    <div className="sales-entry__product-picker">
-
-      <input
-        type="search"
-        value={value}
-        disabled={disabled}
-        onChange={(event) => {
-
-          onQueryChange(event.target.value);
-
-          setIsOpen(true);
-
-        }}
-        onFocus={() => setIsOpen(true)}
-        onBlur={() => setIsOpen(false)}
-        placeholder="جست‌وجوی نام یا کد کالا..."
-        autoComplete="off"
-        aria-label="جست‌وجوی کالای فروش"
-        aria-expanded={isOpen}
-      />
-
-
-      {isOpen && !disabled && (
-
-        <div className="sales-entry__product-options">
-
-          {filteredProducts.length > 0 ? (
-
-            filteredProducts.map((product) => (
-
-              <button
-                type="button"
-                className="sales-entry__product-option"
-                key={product.id}
-                disabled={!product.canSell}
-                onMouseDown={(event) =>
-                  event.preventDefault()
-                }
-                onClick={() => {
-
-                  onSelect(product);
-
-                  setIsOpen(false);
-
-                }}
-              >
-
-                <span className="sales-entry__product-info">
-
-                  <strong>
-                    {product.name}
-                  </strong>
-
-                  <small>
-                    {product.code || 'بدون کد'}
-                  </small>
-
-                </span>
-
-
-                <span className="sales-entry__product-stock">
-
-                  {product.canSell ? (
-
-                    <>
-                      موجودی:
-                      {' '}
-                      {formatNumber(
-                        product.availableStock,
-                        {
-                          ...SALES_NUMBER_OPTIONS,
-                          maximumFractionDigits:
-                            product.baseQuantityDecimalPlaces,
-                        }
-                      )}
-                      {' '}
-                      {product.baseUnit.symbol}
-                    </>
-
-                  ) : (
-
-                    'موجودی ندارد'
-
-                  )}
-
-                </span>
-
-              </button>
-
-            ))
-
-          ) : (
-
-            <div className="sales-entry__product-no-result">
-              کالایی با این مشخصات پیدا نشد.
-            </div>
-
-          )}
-
-        </div>
-
-      )}
-
-    </div>
-
-  );
-
-}
-
-
 // اعلان شناور موفقیت یا خطا
 function SalesEntryToast({ toast }) {
 
@@ -520,17 +378,16 @@ function SalesEntry({
     getLocalDate
   );
 
-  const [customerName, setCustomerName] = useState('');
   const [customerPartyId, setCustomerPartyId] = useState('');
   const [customerPricingGroup, setCustomerPricingGroup] = useState('retail');
   const [isCustomerCreateOpen, setIsCustomerCreateOpen] = useState(false);
-  const [discountType, setDiscountType] = useState('percent');
+  const [discountType, setDiscountType] = useState('amount');
   const [discountPercent, setDiscountPercent] = useState('0');
   const [discountAmount, setDiscountAmount] = useState('0');
   const [paymentAmount, setPaymentAmount] = useState('0');
+  const [isCreditSale, setIsCreditSale] = useState(false);
   const [paymentMoneyLocationId, setPaymentMoneyLocationId] = useState('');
 
-  const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
   const [notes, setNotes] = useState('');
 
@@ -572,6 +429,7 @@ function SalesEntry({
   // وضعیت ثبت نهایی
   const [isPosting, setIsPosting] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
+  const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState(draftId);
   const [isLoadingDraft, setIsLoadingDraft] = useState(Boolean(draftId));
   const loadedDraftIdRef = useRef(null);
@@ -681,7 +539,7 @@ function SalesEntry({
 
 
         setFormOptions(result);
-        setPaymentMoneyLocationId((previous) => previous || result.moneyLocations?.[0]?.id || '');
+        setPaymentMoneyLocationId((previous) => previous || result.moneyLocations?.find((location) => /^(cash|cashbox| صندوق)$/i.test(String(location.locationType || '').trim()) || /صندوق/.test(location.name || ''))?.id || '');
         refreshAutoPricesFromOptions(result);
 
         setLoadError('');
@@ -735,15 +593,14 @@ function SalesEntry({
           throw new Error('فقط پیش‌نویس معتبر و ذخیره‌شده قابل ویرایش است.');
         }
         setDocumentDate(document.documentDate);
-        setCustomerName(document.customerName || '');
         setCustomerPartyId(document.customerPartyId || '');
         setCustomerPricingGroup(document.customerPricingGroup || 'retail');
-        setDiscountType(document.discountType || 'percent');
+        setDiscountType(document.discountType || 'amount');
         setDiscountPercent(String(document.discountPercent ?? 0));
         setDiscountAmount(String(document.discountAmount ?? 0));
         setPaymentAmount(String(document.paymentAmount ?? 0));
+        setIsCreditSale(Number(document.paymentAmount ?? 0) < Number(document.payableAmount ?? 0));
         setPaymentMoneyLocationId(document.paymentMoneyLocationId || '');
-        setSourceInvoiceNumber(document.sourceInvoiceNumber || '');
         setNotes(document.notes || '');
         setItems(document.items.map((item, index) => ({
           id: index + 1,
@@ -846,7 +703,6 @@ function SalesEntry({
   function handleCustomerPartyChange(nextPartyId) {
     setCustomerPartyId(nextPartyId);
     if (!nextPartyId) {
-      setCustomerName('');
       handlePricingGroupChange('retail');
       return;
     }
@@ -854,7 +710,6 @@ function SalesEntry({
       (party) => party.id === nextPartyId
     );
     if (!customer) return;
-    setCustomerName(customer.name);
     handlePricingGroupChange(customer.pricingGroup || 'retail');
   }
 
@@ -877,7 +732,6 @@ function SalesEntry({
         .sort((first, second) => first.name.localeCompare(second.name, 'fa')),
     }) : previous);
     setCustomerPartyId(customer.id);
-    setCustomerName(customer.name);
     handlePricingGroupChange(customer.pricingGroup);
     setIsCustomerCreateOpen(false);
     showToast('success', `مشتری «${customer.name}» به فاکتور افزوده شد.`);
@@ -976,6 +830,15 @@ function SalesEntry({
 
   // انتخاب محصول و تعیین واحد و قیمت اولیه
   function handleProductSelect(rowId, product) {
+
+    const duplicateItem = items.find(
+      (item) => item.id !== rowId && item.productId === product.id
+    );
+    if (duplicateItem) {
+      setItems((previous) => previous.filter((item) => item.id !== rowId));
+      showToast('info', 'این کالا قبلاً در فاکتور وجود دارد؛ همان ردیف را تکمیل کن.');
+      return;
+    }
 
     // انتخاب واحد پایه به‌صورت پیش‌فرض
     const baseUnit = product.productUnits.find(
@@ -1345,7 +1208,7 @@ function SalesEntry({
     ? discountPercent.trim() !== '' && Number.isFinite(discountRate) && discountRate >= 0 && discountRate <= 100
     : Number.isFinite(discountAmountValue) && discountAmountValue >= 0;
   const paymentValue = paymentAmount.trim() === '' ? 0 : Number(paymentAmount);
-  const paymentIsValid = Number.isFinite(paymentValue) && paymentValue >= 0;
+  const paymentIsValid = !isCreditSale || (Number.isFinite(paymentValue) && paymentValue >= 0);
 
   // خلاصه مبالغ و تخصیص نمایشی تخفیف ثابت به نسبت ارزش هر ارز در ارز مبنا.
   const financialSummaryBase = useMemo(() => {
@@ -1365,7 +1228,9 @@ function SalesEntry({
       (location) => location.id === paymentMoneyLocationId
     );
     let paidBase = 0;
-    if (paymentValue > 0) {
+    if (!isCreditSale) {
+      paidBase = payableBase;
+    } else if (paymentValue > 0) {
       if (!selectedLocation?.exchangeRateToBase?.rateNum || !selectedLocation?.exchangeRateToBase?.rateDen) return null;
       paidBase = paymentValue
         * selectedLocation.exchangeRateToBase.rateNum
@@ -1382,7 +1247,7 @@ function SalesEntry({
     };
   }, [
     discountIsValid, discountType, discountRate, discountAmountValue,
-    paymentIsValid, paymentValue, paymentMoneyLocationId, formOptions, totalsByCurrency,
+    paymentIsValid, paymentValue, paymentMoneyLocationId, isCreditSale, formOptions, totalsByCurrency,
   ]);
 
   const discountedTotalsByCurrency = useMemo(() => totalsByCurrency.map((total) => {
@@ -1448,7 +1313,7 @@ function SalesEntry({
 
     discountIsValid &&
     paymentIsValid &&
-    (paymentValue === 0 || Boolean(paymentMoneyLocationId)) &&
+    (!formOptions?.canReceivePayments || (isCreditSale ? paymentValue === 0 || Boolean(paymentMoneyLocationId) : Boolean(paymentMoneyLocationId))) &&
     isSalesFinanciallyValid &&
 
     stockIssues.size === 0
@@ -1479,17 +1344,22 @@ function SalesEntry({
 
       documentDate,
 
-      customerName,
       customerPartyId: customerPartyId || null,
       customerPricingGroup,
       discountType,
       discountPercent: discountPercent || '0',
       discountAmount: discountAmount || '0',
       documentId: editingDraftId || undefined,
-      paymentAmount: paymentAmount || '0',
+      paymentAmount: (() => {
+        if (isCreditSale) return paymentAmount || '0';
+        const location = (formOptions?.moneyLocations || []).find((item) => item.id === paymentMoneyLocationId);
+        const rate = location?.exchangeRateToBase;
+        if (!financialSummaryBase || !rate?.rateNum || !rate?.rateDen) return '0';
+        const currency = currencies.find((item) => item.code === location.currencyCode);
+        return (financialSummaryBase.payableBase * rate.rateDen / rate.rateNum).toFixed(currency?.minorUnitDigits ?? 2);
+      })(),
       paymentMoneyLocationId: paymentMoneyLocationId || null,
 
-      sourceInvoiceNumber,
 
       notes,
 
@@ -1653,7 +1523,12 @@ function SalesEntry({
   // چاپ نسخه قابل مشاهده فاکتور ذخیره‌شده
   function handlePrintDocument() {
     if (!savedDraft?.id) return;
-    window.print();
+    setIsPrintPreviewOpen(true);
+  }
+
+  function confirmPrintDocument() {
+    setIsPrintPreviewOpen(false);
+    window.setTimeout(() => window.print(), 80);
   }
 
   // ساخت PDF از نسخه ذخیره‌شده و اشتراک‌گذاری فایل همراه متن فاکتور.
@@ -1680,7 +1555,7 @@ function SalesEntry({
       const shareText = [
         `فاکتور فروش ${savedDraft.documentNumber}`,
         `تاریخ: ${documentDate}`,
-        `مشتری: ${customerName || 'مشتری عمومی'}`,
+        `طرف‌حساب: ${formOptions?.customers?.find((party) => party.id === customerPartyId)?.name || 'مشتری عمومی'}`,
         `تخفیف: ${discountType === 'percent' ? `${discountPercent}%` : `${discountAmount} ${formOptions?.baseCurrencyCode || ''}`}`,
         `پرداخت‌شده: ${paymentAmount} ${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''}`,
         ...discountedTotalsByCurrency.map((total) =>
@@ -1723,7 +1598,6 @@ function SalesEntry({
 
     setDocumentDate(getLocalDate());
 
-    setCustomerName('');
     setCustomerPartyId('');
     setCustomerPricingGroup('retail');
     setDiscountType('percent');
@@ -1732,7 +1606,6 @@ function SalesEntry({
     setPaymentAmount('0');
     setPaymentMoneyLocationId(formOptions?.moneyLocations?.[0]?.id || '');
 
-    setSourceInvoiceNumber('');
 
     setNotes('');
 
@@ -1892,7 +1765,7 @@ function SalesEntry({
           <h1>فاکتور فروش</h1>
           <strong>{savedDraft.documentNumber}</strong>
           <span>تاریخ: {toPersianDigits(toPersianDate(documentDate)?.format('DD MMMM YYYY') || documentDate)}</span>
-          <span>مشتری: {customerName || 'مشتری عمومی'}</span>
+          <span>طرف‌حساب: {formOptions?.customers?.find((party) => party.id === customerPartyId)?.name || 'مشتری عمومی'}</span>
         </header>
       )}
 
@@ -1960,22 +1833,6 @@ function SalesEntry({
               </div>
             </FormField>
 
-            <FormField
-              className="sales-entry__field"
-              label="نام مشتری"
-              hint="در صورت انتخاب پرونده، نام از همان پرونده دریافت می‌شود."
-            >
-              <input
-                type="text"
-                value={customerName}
-                maxLength={150}
-                onChange={(event) => {
-                  setCustomerName(event.target.value);
-                  if (customerPartyId) setCustomerPartyId('');
-                }}
-                placeholder="نام مشتری..."
-              />
-            </FormField>
 
             <FormField
               className="sales-entry__field"
@@ -1996,22 +1853,6 @@ function SalesEntry({
             </FormField>
 
 
-            {/* شماره فاکتور یا مرجع خارجی */}
-            <FormField
-              className="sales-entry__field"
-              label="شماره مرجع"
-              hint="در صورت وجود، شماره فاکتور مشتری یا مرجع خارجی را وارد کن."
-            >
-              <input
-                type="text"
-                value={sourceInvoiceNumber}
-                maxLength={100}
-                onChange={(event) =>
-                  setSourceInvoiceNumber(event.target.value)
-                }
-                placeholder="شماره مرجع مشتری..."
-              />
-            </FormField>
 
           </div>
 
@@ -2127,7 +1968,19 @@ function SalesEntry({
 
                     return (
 
-                      <tr key={item.id}>
+                      <tr
+                      key={item.id}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Tab' && !event.shiftKey &&
+                            event.target.closest('td') === event.currentTarget.lastElementChild) {
+                          event.preventDefault();
+                          addItemRow();
+                          window.setTimeout(() => {
+                            document.querySelector('.sales-entry__items-table tbody tr:last-child input[type="search"]')?.focus();
+                          }, 0);
+                        }
+                      }}
+                    >
 
                         {/* شماره ردیف */}
                         <td data-label="ردیف">
@@ -2143,18 +1996,17 @@ function SalesEntry({
                         {/* انتخاب کالا */}
                         <td data-label="کالا">
 
-                          <SalesProductPicker
+                          <ProductPicker
                             value={item.productSearch}
                             products={activeProducts}
-                            onQueryChange={(value) =>
-                              handleProductSearch(item.id, value)
-                            }
-                            onSelect={(selectedProduct) =>
-                              handleProductSelect(
-                                item.id,
-                                selectedProduct
-                              )
-                            }
+                            disabled={savedDraft}
+                            ariaLabel="جست‌وجوی کالای فروش"
+                            onQueryChange={(value) => handleProductSearch(item.id, value)}
+                            onSelect={(selectedProduct) => handleProductSelect(item.id, selectedProduct)}
+                            isOptionDisabled={(product) => !product.canSell}
+                            renderMeta={(product) => product.canSell
+                              ? <>موجودی: {formatNumber(product.availableStock, {...SALES_NUMBER_OPTIONS, maximumFractionDigits: product.baseQuantityDecimalPlaces})} {product.baseUnit.symbol}</>
+                              : 'موجودی ندارد'}
                           />
 
 
@@ -2565,22 +2417,27 @@ function SalesEntry({
                 />
               </FormField>
             )}
-            <FormField className="sales-entry__field" label={`مبلغ دریافت‌شده (${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''})`}>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={paymentAmount}
-                onChange={(event) => setPaymentAmount(event.target.value)}
-                disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length}
-                aria-invalid={!paymentIsValid}
-              />
+            <FormField className="sales-entry__field" label="نوع فروش">
+              <label className="sales-entry__credit-toggle">
+                <input type="checkbox" checked={isCreditSale} onChange={(event) => setIsCreditSale(event.target.checked)} />
+                فروش نسیه (دریافت بخشی از مبلغ)
+              </label>
             </FormField>
+            {isCreditSale ? (
+              <FormField className="sales-entry__field" label={`مبلغ دریافت‌شده (${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''})`}>
+                <input type="number" min="0" step="0.01" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length} aria-invalid={!paymentIsValid} />
+              </FormField>
+            ) : (
+              <div className="sales-entry__cash-default">
+                <span>وضعیت پرداخت</span>
+                <strong>نقدی — کل مبلغ فاکتور دریافت می‌شود</strong>
+              </div>
+            )}
             <FormField className="sales-entry__field" label="واریز به صندوق / بانک">
               <select
                 value={paymentMoneyLocationId}
                 onChange={(event) => setPaymentMoneyLocationId(event.target.value)}
-                disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length || Number(paymentAmount) <= 0}
+                disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length}
               >
                 <option value="">انتخاب صندوق یا بانک</option>
                 {(formOptions?.moneyLocations || []).map((location) => (
@@ -2591,7 +2448,7 @@ function SalesEntry({
               </select>
             </FormField>
           </div>
-          {Number(paymentAmount) > 0 && !paymentMoneyLocationId && (
+          {((!isCreditSale && Number(financialSummaryBase?.payableBase || 0) > 0) || (isCreditSale && Number(paymentAmount) > 0)) && !paymentMoneyLocationId && (
             <Alert variant="warning">برای ثبت دریافت وجه، صندوق یا بانک را انتخاب کن.</Alert>
           )}
           {financialSummaryBase && (
@@ -2823,6 +2680,65 @@ function SalesEntry({
 
       </section>
 
+
+      {isPrintPreviewOpen && savedDraft && (
+        <div className="sales-print-preview__backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setIsPrintPreviewOpen(false);
+        }}>
+          <section className="sales-print-preview" role="dialog" aria-modal="true" aria-labelledby="sales-print-preview-title">
+            <div className="sales-print-preview__toolbar">
+              <strong id="sales-print-preview-title">پیش‌نمایش فاکتور چاپی</strong>
+              <div>
+                <Button type="button" variant="secondary" onClick={() => setIsPrintPreviewOpen(false)}>بازگشت</Button>
+                <Button type="button" variant="primary" onClick={confirmPrintDocument}>چاپ فاکتور</Button>
+              </div>
+            </div>
+            <article className="sales-receipt" dir="rtl">
+              <header className="sales-receipt__header">
+                <div className="sales-receipt__brand">فاکتور فروش</div>
+                <h2>فاکتور فروش کالا</h2>
+                <div className="sales-receipt__meta">
+                  <span>شماره فاکتور: <b>{savedDraft.documentNumber}</b></span>
+                  <span>تاریخ: <b>{toPersianDigits(toPersianDate(documentDate)?.format('YYYY/MM/DD') || documentDate)}</b></span>
+                  <span>طرف‌حساب: <b>{formOptions?.customers?.find((party) => party.id === customerPartyId)?.name || 'مشتری عمومی'}</b></span>
+                </div>
+              </header>
+              <div className="sales-receipt__section-title">نام کالا</div>
+              <table className="sales-receipt__items">
+                <thead><tr><th>ردیف</th><th>نام کالا</th><th>تعداد</th><th>واحد</th><th>قیمت کالا</th><th>مبلغ کل</th></tr></thead>
+                <tbody>
+                  {items.map((item, index) => {
+                    const product = activeProducts.find((entry) => entry.id === item.productId);
+                    const unit = product?.productUnits?.find((entry) => entry.productUnitId === item.productUnitId);
+                    const lineAmount = calculateSalesLineAmount(item);
+                    const currency = currencies.find((entry) => entry.code === item.currencyCode);
+                    return <tr key={item.id}>
+                      <td>{toPersianDigits(index + 1)}</td>
+                      <td>{product?.name || item.productSearch || '—'}</td>
+                      <td>{toPersianDigits(formatNumber(Number(item.quantity || 0), SALES_NUMBER_OPTIONS))}</td>
+                      <td>{unit?.name || unit?.symbol || '—'}</td>
+                      <td>{formatSalesCurrency(Number(item.unitPrice || 0), currency)}</td>
+                      <td>{lineAmount === null ? '—' : formatSalesCurrency(lineAmount, currency)}</td>
+                    </tr>;
+                  })}
+                </tbody>
+              </table>
+              <section className="sales-receipt__totals">
+                <div><span>جمع کل اقلام</span><b>{discountedTotalsByCurrency.map((total) => formatSalesCurrency(total.total, total.currency)).join(' / ') || '—'}</b></div>
+                <div><span>تخفیف</span><b>{discountedTotalsByCurrency.map((total) => formatSalesCurrency(total.discount, total.currency)).join(' / ') || '—'}</b></div>
+                <div className="sales-receipt__payable"><span>مبلغ قابل پرداخت</span><b>{discountedTotalsByCurrency.map((total) => formatSalesCurrency(total.payable, total.currency)).join(' / ') || '—'}</b></div>
+                <div><span>مبلغ دریافت‌شده</span><b>{formatSalesCurrency(financialSummaryBase?.paidBase || 0, currencies.find((entry) => entry.code === formOptions?.baseCurrencyCode))}</b></div>
+                <div><span>مانده بدهی</span><b>{formatSalesCurrency(Math.max(0, financialSummaryBase?.balanceBase || 0), currencies.find((entry) => entry.code === formOptions?.baseCurrencyCode))}</b></div>
+              </section>
+              {notes ? <section className="sales-receipt__notes"><b>توضیحات:</b> {notes}</section> : null}
+              <footer className="sales-receipt__footer">
+                <strong>{financialSummaryBase?.balanceBase > 0 ? 'با سپاس از خرید شما' : 'از خرید شما سپاسگزاریم'}</strong>
+                <span>این فاکتور توسط سیستم حسابداری صادر شده است.</span>
+              </footer>
+            </article>
+          </section>
+        </div>
+      )}
 
       {isCustomerCreateOpen && (
         <PartyCreateModal

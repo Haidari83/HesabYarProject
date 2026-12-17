@@ -1,0 +1,60 @@
+.product-picker {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-width: 0;
+}
+.product-picker:focus-within { z-index: 60; }
+.product-picker > input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  background: #fff;
+  color: #1f2937;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.product-picker > input:focus {
+  border-color: #2684c7;
+  box-shadow: 0 0 0 3px rgba(38,132,199,.1);
+}
+.product-picker__options {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  left: 0;
+  z-index: 1000;
+  max-height: min(280px, 55vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(15,23,42,.18);
+}
+.product-picker__option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #1f2937;
+  text-align: right;
+  font: inherit;
+  cursor: pointer;
+}
+.product-picker__option:hover:not(:disabled) { background: #f1f7fc; }
+.product-picker__option:disabled { opacity: .5; cursor: not-allowed; }
+.product-picker__info { display:flex; flex-direction:column; gap:4px; }
+.product-picker__info strong { font-size:12px; font-weight:600; }
+.product-picker__info small,.product-picker__meta { color:#64748b; font-size:10px; }
+.product-picker__empty { padding:15px 10px; color:#64748b; font-size:12px; text-align:center; }
