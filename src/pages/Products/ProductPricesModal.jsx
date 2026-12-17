@@ -11,6 +11,14 @@ const PRICE_SCALE = 1_000_000n;
 const MAX_SAFE_SCALED = BigInt(Number.MAX_SAFE_INTEGER);
 
 // تبدیل ارقام فارسی و عربی و یکسان‌سازی جداکننده اعشار
+function formatPriceInput(value) {
+  const normalized = normalizePriceInput(value);
+  if (!/^\\d+(?:\\.\\d*)?$/.test(normalized)) return String(value ?? '');
+  const [whole, fraction] = normalized.split('.');
+  const grouped = Number(whole).toLocaleString('en-US');
+  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
+}
+
 function normalizePriceInput(value) {
   return String(value ?? '')
     .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
@@ -420,6 +428,12 @@ function ProductPricesModal({
                             onChange={(event) =>
                               updatePrice(currency.code, unit.unitId, event.target.value)
                             }
+                            onFocus={(event) => {
+                              event.target.value = normalizePriceInput(event.target.value);
+                            }}
+                            onBlur={(event) => {
+                              updatePrice(currency.code, unit.unitId, formatPriceInput(event.target.value));
+                            }}
                             placeholder={
                               unit.isBaseUnit
                                 ? 'قیمت مرجع'
