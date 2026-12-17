@@ -571,6 +571,7 @@ function SalesEntry({
 
   // وضعیت ثبت نهایی
   const [isPosting, setIsPosting] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState(draftId);
   const [isLoadingDraft, setIsLoadingDraft] = useState(Boolean(draftId));
   const loadedDraftIdRef = useRef(null);
@@ -1655,35 +1656,64 @@ function SalesEntry({
     window.print();
   }
 
-  // اشتراک‌گذاری اطلاعات فاکتور از طریق پنجره اشتراک‌گذاری سیستم؛ در نبود آن، متن کپی می‌شود.
+  // ساخت PDF از نسخه ذخیره‌شده و اشتراک‌گذاری فایل همراه متن فاکتور.
   async function handleShareDocument() {
-    if (!savedDraft?.id) return;
-    const lines = [
-      `فاکتور فروش ${savedDraft.documentNumber}`, 
-      `تخفیف: ${discountType === 'percent' ? `${discountPercent}%` : `${discountAmount} ${formOptions?.baseCurrencyCode || ''}`}`,
-      `پرداخت‌شده: ${paymentAmount} ${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''}`, 
-      `تاریخ: ${documentDate}`,
-      `مشتری: ${customerName || 'مشتری عمومی'}`,
-      ...items.map((item, index) => {
-        const product = getItemProduct(item);
-        const unit = getItemUnit(item, product);
-        return `${index + 1}. ${product?.name || 'کالا'} | ${item.quantity} ${unit?.symbol || unit?.name || ''} | ${item.unitPrice} ${item.currencyCode}`;
-      }),
-      ...discountedTotalsByCurrency.map((total) => `قابل پرداخت ${total.currency.name}: ${formatSalesCurrency(total.payable, total.currency)}`),
-      notes ? `توضیحات: ${notes}` : '',
-    ].filter(Boolean);
-    const text = lines.join('\\n');
+    if (!savedDraft?.id || isSharing) return;
+    setIsSharing(true);
     try {
+      const generatePdf = window.hesabyar?.sales?.generatePdf;
+      if (typeof generatePdf !== 'function') {
+        throw new Error('سرویس ساخت PDF فاکتور در دسترس نیست.');
+      }
+      const pdfResult = await generatePdf(savedDraft.id);
+      if (!pdfResult?.base64 || !pdfResult.fileName) {
+        throw new Error('فایل PDF فاکتور به‌درستی تولید نشد.');
+      }
+      const binary = window.atob(pdfResult.base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+      }
+      const pdfFile = new File([bytes], pdfResult.fileName, {
+        type: pdfResult.mimeType || 'application/pdf',
+      });
+      const shareText = [
+        `فاکتور فروش ${savedDraft.documentNumber}`,
+        `تاریخ: ${documentDate}`,
+        `مشتری: ${customerName || 'مشتری عمومی'}`,
+        `تخفیف: ${discountType === 'percent' ? `${discountPercent}%` : `${discountAmount} ${formOptions?.baseCurrencyCode || ''}`}`,
+        `پرداخت‌شده: ${paymentAmount} ${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''}`,
+        ...discountedTotalsByCurrency.map((total) =>
+          `قابل پرداخت ${total.currency.name}: ${formatSalesCurrency(total.payable, total.currency)}`
+        ),
+        notes ? `توضیحات: ${notes}` : '',
+      ].filter(Boolean).join('\n');
+
       if (typeof navigator.share === 'function') {
-        await navigator.share({ title: `فاکتور ${savedDraft.documentNumber}`, text });
+        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [pdfFile] })) {
+          await navigator.share({
+            title: `فاکتور ${savedDraft.documentNumber}`,
+            text: shareText,
+            files: [pdfFile],
+          });
+          showToast('success', 'فاکتور به همراه فایل PDF برای اشتراک‌گذاری آماده شد.');
+        } else {
+          await navigator.share({
+            title: `فاکتور ${savedDraft.documentNumber}`,
+            text: shareText,
+          });
+          showToast('success', 'متن فاکتور اشتراک‌گذاری شد؛ این محیط از پیوست فایل PDF پشتیبانی نمی‌کند.');
+        }
       } else if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        showToast('success', 'متن فاکتور کپی شد و آماده ارسال است.');
+        await navigator.clipboard.writeText(shareText);
+        showToast('success', 'متن فاکتور کپی شد؛ اشتراک‌گذاری فایل PDF در این محیط پشتیبانی نمی‌شود.');
       } else {
         throw new Error('امکان اشتراک‌گذاری در این محیط فراهم نیست.');
       }
     } catch (error) {
       if (error?.name !== 'AbortError') showToast('error', getSalesErrorMessage(error));
+    } finally {
+      setIsSharing(false);
     }
   }
 
@@ -2731,7 +2761,7 @@ function SalesEntry({
               <Button
                 type="button"
                 variant="secondary"
-                disabled={isSaving || isPosting}
+                disabled={isSaving || isPosting || isSharing}
                 onClick={handlePrintDocument}
               >
                 چاپ فاکتور
@@ -2740,7 +2770,8 @@ function SalesEntry({
               <Button
                 type="button"
                 variant="secondary"
-                disabled={isSaving || isPosting}
+                disabled={isSaving || isPosting || isSharing}
+                loading={isSharing}
                 onClick={handleShareDocument}
               >
                 ارسال / اشتراک‌گذاری
