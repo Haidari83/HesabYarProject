@@ -509,7 +509,7 @@ function CategoryPricingSettings() {
                           inputMode="decimal"
                           value={rule.minimumCost}
                           onChange={(event) => updateRule(rule.id, { minimumCost: event.target.value.replace(/[,٬\s]/g, '') })}
-                          onFocus={(event) => { event.target.value = event.target.value.replace(/[,٬\s]/g, ''); }}
+                          onFocus={(event) => updateRule(rule.id, { minimumCost: event.target.value.replace(/[,٬\s]/g, '') })}
                           onBlur={(event) => updateRule(rule.id, { minimumCost: formatNumericInput(event.target.value) })}
                           aria-label="آستانه بهای تمام‌شده پایه"
                           disabled={isSaving}
@@ -538,7 +538,7 @@ function CategoryPricingSettings() {
                           inputMode="decimal"
                           value={rule.adjustmentValue}
                           onChange={(event) => updateRule(rule.id, { adjustmentValue: event.target.value.replace(/[,٬\s]/g, '') })}
-                          onFocus={(event) => { event.target.value = event.target.value.replace(/[,٬\s]/g, ''); }}
+                          onFocus={(event) => updateRule(rule.id, { adjustmentValue: event.target.value.replace(/[,٬\s]/g, '') })}
                           onBlur={(event) => updateRule(rule.id, { adjustmentValue: formatNumericInput(event.target.value) })}
                           aria-label="مقدار افزایش قیمت"
                           disabled={isSaving}
