@@ -605,10 +605,8 @@ function getInventoryEntryFormOptions(
             0,
             Number(item.soldBaseQuantityScaled) - Number(item.returnedBaseQuantityScaled)
           );
-          const remainingQuantity = remainingBase
-            * Number(item.conversionDen)
-            / Number(item.conversionNum)
-            / 1_000_000;
+          // ردیف برگشت با واحد پایه کالا ساخته می‌شود؛ مقدار نیز باید بر همان مبنا باشد.
+          const remainingQuantity = remainingBase / 1_000_000;
           const product = products.find((candidate) => candidate.id === item.productId);
           const baseUnit = product?.productUnits.find((unit) => unit.isBaseUnit);
           return {
