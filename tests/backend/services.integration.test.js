@@ -63,7 +63,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(12)
+    expect(SCHEMA_VERSION).toBe(13)
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
@@ -85,7 +85,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     expect(usersTable?.name).toBe('users')
   })
 
-  it('پایگاه داده نسخه ۱۱ شاخه مالی را بدون حذف اطلاعات به نسخه ۱۲ ارتقا می‌دهد', () => {
+  it('پایگاه داده نسخه ۱۱ شاخه مالی را بدون حذف اطلاعات به آخرین نسخه ارتقا می‌دهد', () => {
     const legacyPath = path.join(temporaryDirectory, 'finance-v11.sqlite');
     let legacy = openDatabase(legacyPath);
     const admin = createInitialAdmin(legacy, {
