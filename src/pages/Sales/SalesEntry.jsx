@@ -14,6 +14,7 @@ import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
 import FormField from '../../components/ui/FormField';
 import EmptyState from '../../components/ui/EmptyState';
+import PartyCreateModal from '../Parties/PartyCreateModal';
 
 import { formatNumber } from '../../utils/numberFormat';
 
@@ -520,6 +521,7 @@ function SalesEntry({
   const [customerName, setCustomerName] = useState('');
   const [customerPartyId, setCustomerPartyId] = useState('');
   const [customerPricingGroup, setCustomerPricingGroup] = useState('retail');
+  const [isCustomerCreateOpen, setIsCustomerCreateOpen] = useState(false);
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
@@ -793,6 +795,32 @@ function SalesEntry({
     setCustomerName(customer.name);
     handlePricingGroupChange(customer.pricingGroup || 'retail');
   }
+
+  // دریافت مشتری تازه‌ساخته‌شده؛ همان فرم مشترک مدیریت طرف‌حساب‌ها استفاده می‌شود.
+  function handleCustomerCreated(party) {
+    if (!party?.id || !party?.name) {
+      showToast('error', 'اطلاعات مشتری ایجادشده معتبر نیست.');
+      return;
+    }
+
+    const customer = {
+      id: party.id,
+      name: party.name,
+      pricingGroup: party.pricingGroup || 'retail',
+    };
+
+    setFormOptions((previous) => previous ? ({
+      ...previous,
+      customers: [...(previous.customers || []).filter((item) => item.id !== customer.id), customer]
+        .sort((first, second) => first.name.localeCompare(second.name, 'fa')),
+    }) : previous);
+    setCustomerPartyId(customer.id);
+    setCustomerName(customer.name);
+    handlePricingGroupChange(customer.pricingGroup);
+    setIsCustomerCreateOpen(false);
+    showToast('success', `مشتری «${customer.name}» به فاکتور افزوده شد.`);
+  }
+
 
   // افزودن ردیف جدید کالا
   function addItemRow() {
@@ -1295,6 +1323,7 @@ function SalesEntry({
       documentDate,
 
       customerName,
+      customerPartyId: customerPartyId || null,
       customerPricingGroup,
 
       sourceInvoiceNumber,
@@ -1647,18 +1676,28 @@ function SalesEntry({
 
             <FormField
               className="sales-entry__field"
-              label="پرونده مشتری"
-              hint="با انتخاب پرونده، گروه قیمت‌گذاری مشتری خودکار اعمال می‌شود."
+              label="مشتری / طرف‌حساب"
+              hint="با انتخاب مشتری، گروه قیمت‌گذاری از پرونده او دریافت می‌شود."
             >
-              <select
-                value={customerPartyId}
-                onChange={(event) => handleCustomerPartyChange(event.target.value)}
-              >
-                <option value="">بدون انتخاب پرونده</option>
-                {(formOptions?.customers || []).map((customer) => (
-                  <option key={customer.id} value={customer.id}>{customer.name}</option>
-                ))}
-              </select>
+              <div className="sales-entry__customer-control">
+                <select
+                  value={customerPartyId}
+                  onChange={(event) => handleCustomerPartyChange(event.target.value)}
+                >
+                  <option value="">بدون انتخاب پرونده مشتری</option>
+                  {(formOptions?.customers || []).map((customer) => (
+                    <option key={customer.id} value={customer.id}>{customer.name}</option>
+                  ))}
+                </select>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  onClick={() => setIsCustomerCreateOpen(true)}
+                >
+                  + مشتری جدید
+                </Button>
+              </div>
             </FormField>
 
             <FormField
@@ -2406,6 +2445,15 @@ function SalesEntry({
 
       </section>
 
+
+      {isCustomerCreateOpen && (
+        <PartyCreateModal
+          onClose={() => setIsCustomerCreateOpen(false)}
+          onCreated={handleCustomerCreated}
+          initialRoles={['customer']}
+          fixedRoles={['customer']}
+        />
+      )}
 
       {/* پیام شناور پایین سمت چپ صفحه */}
       <SalesEntryToast toast={toast} />
