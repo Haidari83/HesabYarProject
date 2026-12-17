@@ -1781,6 +1781,23 @@ function createInventoryEntryDraft(
         JOIN inventory_documents AS return_doc ON return_doc.id = link.return_document_id
         WHERE link.source_sale_item_id = ? AND return_doc.status = 'posted'
       `);
+      const originalSaleLines = database.prepare(`
+        SELECT quantity_scaled, unit_price_scaled, exchange_rate_num, exchange_rate_den
+        FROM inventory_document_items
+        WHERE document_id = ?
+        ORDER BY line_number ASC
+      `).all(sourceSaleDocument.id);
+      const originalGrossBase = originalSaleLines.reduce((sum, line) => {
+        const native = (BigInt(line.quantity_scaled) * BigInt(line.unit_price_scaled) + 500_000n) / 1_000_000n;
+        return sum + (
+          native * BigInt(line.exchange_rate_num) + BigInt(line.exchange_rate_den) / 2n
+        ) / BigInt(line.exchange_rate_den);
+      }, 0n);
+      const originalFixedDiscount = BigInt(sourceSaleDocument.discount_amount_scaled || 0);
+      const originalDiscountBps = BigInt(sourceSaleDocument.discount_basis_points || 0);
+      if (sourceSaleDocument.discount_type === 'amount' && originalFixedDiscount > originalGrossBase) {
+        throw new Error('تخفیف فاکتور اصلی از مبلغ ناخالص آن بیشتر است.');
+      }
       const seenSourceLines = new Set();
       for (let index = 0; index < validatedItems.length; index += 1) {
         const item = validatedItems[index];
@@ -1809,11 +1826,17 @@ function createInventoryEntryDraft(
         item.exchangeRateDen = sourceLine.exchange_rate_den;
         item.valuationCurrencyCode = baseCurrencyCode;
         const nativeAmount = (requestedBase * baseUnitPrice + 500_000n) / 1_000_000n;
-        const baseAmount = (
+        const grossBaseAmount = (
           nativeAmount * BigInt(sourceLine.exchange_rate_num)
           + BigInt(sourceLine.exchange_rate_den) / 2n
         ) / BigInt(sourceLine.exchange_rate_den);
-        returnTotalBaseScaled += baseAmount;
+        const discountShare = sourceSaleDocument.discount_type === 'amount'
+          ? (originalGrossBase > 0n ? (grossBaseAmount * originalFixedDiscount) / originalGrossBase : 0n)
+          : (grossBaseAmount * originalDiscountBps + 5_000n) / 10_000n;
+        const netBaseAmount = grossBaseAmount > discountShare
+          ? grossBaseAmount - discountShare
+          : 0n;
+        returnTotalBaseScaled += netBaseAmount;
       }
       if (returnTotalBaseScaled <= 0n || returnTotalBaseScaled > BigInt(Number.MAX_SAFE_INTEGER)) {
         throw new Error('مبلغ برگشت از فروش معتبر نیست.');
