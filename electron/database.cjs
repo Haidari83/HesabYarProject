@@ -3829,6 +3829,91 @@ function migrateVersion10To11(database) {
 }
 
 
+
+
+/* =========================================
+   مهاجرت نسخه 8 به 9؛ ثبت چندمنبعی پرداخت خرید
+========================================= */
+function migrateVersion8To9(database) {
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS inventory_document_payments (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL,
+        line_number INTEGER NOT NULL CHECK (line_number > 0),
+        source_type TEXT NOT NULL
+          CHECK (source_type IN ('money_location', 'supplier_advance')),
+        account_id TEXT NOT NULL,
+        money_location_id TEXT,
+        amount_scaled INTEGER NOT NULL
+          CHECK (typeof(amount_scaled) = 'integer' AND amount_scaled >= 0),
+        currency_code TEXT NOT NULL,
+        exchange_rate_num INTEGER NOT NULL CHECK (exchange_rate_num > 0),
+        exchange_rate_den INTEGER NOT NULL CHECK (exchange_rate_den > 0),
+        base_amount_scaled INTEGER NOT NULL
+          CHECK (typeof(base_amount_scaled) = 'integer' AND base_amount_scaled >= 0),
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT NOT NULL,
+        UNIQUE (document_id, line_number),
+        CHECK (
+          (source_type = 'money_location' AND money_location_id IS NOT NULL)
+          OR
+          (source_type = 'supplier_advance' AND money_location_id IS NULL)
+        ),
+        FOREIGN KEY (document_id) REFERENCES inventory_documents(id) ON DELETE CASCADE,
+        FOREIGN KEY (account_id) REFERENCES chart_of_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (money_location_id) REFERENCES money_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (currency_code) REFERENCES currencies(code) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_inventory_document_payments_document
+        ON inventory_document_payments(document_id, line_number);
+
+      CREATE TRIGGER IF NOT EXISTS validate_inventory_document_payment_insert
+      BEFORE INSERT ON inventory_document_payments
+      WHEN NOT EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = NEW.document_id
+          AND document_type = 'purchase'
+          AND status = 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Purchase payment rows can only be added to a purchase draft.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_inventory_document_payment_update
+      BEFORE UPDATE ON inventory_document_payments
+      WHEN EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = OLD.document_id AND status <> 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted purchase payments are immutable.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_inventory_document_payment_delete
+      BEFORE DELETE ON inventory_document_payments
+      WHEN EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = OLD.document_id AND status <> 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted purchase payments cannot be deleted.');
+      END;
+    `);
+
+    database.exec('PRAGMA user_version = 9');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
+
 /* =========================================
    اتصال به پایگاه داده یا ایجاد آن
 ========================================= */
