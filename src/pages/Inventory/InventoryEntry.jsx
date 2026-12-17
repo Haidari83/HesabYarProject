@@ -2073,9 +2073,9 @@ function InventoryEntry() {
                         <th>{entryType === 'sales-return' ? 'انتخاب' : 'ردیف'}</th>
                         <th>کالا</th>
                         <th>واحد</th>
-                        <th>مقدار ورودی</th>
+                        <th>{entryType === 'sales-return' ? 'مقدار برگشتی' : 'مقدار ورودی'}</th>
                         <th>قیمت واحد</th>
-                        <th>ارز خرید</th>
+                        <th>{entryType === 'sales-return' ? 'ارز فاکتور' : 'ارز خرید'}</th>
                         <th>مبلغ ردیف</th>
                         <th>عملیات</th>
                       </tr>
@@ -2290,7 +2290,7 @@ function InventoryEntry() {
                                     unitPrice: event.target.value,
                                   })
                                 }
-                                disabled={!selectedUnit}
+                                disabled={!selectedUnit || entryType === 'sales-return'}
                                 placeholder="قیمت واحد"
                                 className="entry-number-input"
                               />
@@ -2311,7 +2311,7 @@ function InventoryEntry() {
                                     currencyCode: event.target.value,
                                   })
                                 }
-                                disabled={!selectedUnit}
+                                disabled={!selectedUnit || entryType === 'sales-return'}
                                 aria-label="ارز قیمت واحد"
                               >
 
