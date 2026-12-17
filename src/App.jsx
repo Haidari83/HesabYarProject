@@ -52,6 +52,7 @@ function ApplicationShell({
   const [activePageId, setActivePageId] = useState(
     () => getFirstAccessiblePageId(currentUser)
   );
+  const [editingSalesDraftId, setEditingSalesDraftId] = useState(null);
   const navigationHistoryRef = useRef([]);
   const activePageIdRef = useRef(activePageId);
 
@@ -145,6 +146,8 @@ function ApplicationShell({
     }
 
 
+    if (pageId !== 'new-sale') setEditingSalesDraftId(null);
+
     const currentPageId = activePageIdRef.current;
     if (pageId !== currentPageId && currentPageId) {
       navigationHistoryRef.current.push(currentPageId);
@@ -209,9 +212,19 @@ function ApplicationShell({
             ) : activePageId === 'inventory-documents' ? (
               <InventoryDocuments />
             ) : activePageId === 'sales-list' ? (
-              <SalesDocuments />
+              <SalesDocuments
+                onEditDraft={(documentId) => {
+                  setEditingSalesDraftId(documentId);
+                  handlePageSelect('new-sale');
+                }}
+              />
             ) : activePageId === 'new-sale' ? (
-              <SalesEntry currentUser={currentUser} />
+              <SalesEntry
+                key={editingSalesDraftId || 'new-sales-entry'}
+                currentUser={currentUser}
+                draftId={editingSalesDraftId}
+                onDraftEditComplete={() => setEditingSalesDraftId(null)}
+              />
             ) : activePageId === 'parties' ? (
               <PartyList currentUser={currentUser} />
             ) : activePageId === 'users' ? (

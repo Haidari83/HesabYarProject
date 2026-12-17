@@ -810,3 +810,105 @@
   font: inherit;
   font-size: 12px;
 }
+
+
+.sales-entry__customer-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sales-entry__customer-control select {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .sales-entry__customer-control {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
+
+@media print {
+  .sales-entry__actions,
+  .sales-entry__section-actions,
+  .sales-entry__add-footer,
+  .sales-entry__remove-button,
+  .sales-entry__toast,
+  .sales-entry > .ui-alert {
+    display: none !important;
+  }
+
+  .sales-entry,
+  .sales-entry__section,
+  .sales-entry__fieldset {
+    gap: 8px;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .sales-entry__section {
+    break-inside: avoid;
+    padding: 10px 0;
+  }
+
+  .sales-entry__table-scroll {
+    overflow: visible;
+  }
+
+  .sales-entry__items-table {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .sales-entry__items-table input,
+  .sales-entry__items-table select,
+  .sales-entry__field input,
+  .sales-entry__field textarea,
+  .sales-entry__field select {
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+    appearance: none;
+    color: #000;
+  }
+}
+
+
+.sales-entry__financial-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0 0 18px;
+}
+
+@media (max-width: 760px) {
+  .sales-entry__financial-inputs {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+.sales-entry__print-header {
+  display: none;
+}
+
+@media print {
+  .sales-entry__print-header {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #999;
+    color: #000;
+  }
+
+  .sales-entry__print-header h1 {
+    margin: 0;
+    font-size: 20px;
+  }
+}

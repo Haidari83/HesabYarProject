@@ -408,6 +408,11 @@ contextBridge.exposeInMainWorld('hesabyar', {
         'sales:document:details',
         documentId
       ),
+    generatePdf: (documentId) =>
+      ipcRenderer.invoke(
+        'sales:document:pdf',
+        documentId
+      ),
 
   },
   // API مدیریت موجودی انبار

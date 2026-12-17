@@ -668,6 +668,7 @@ describe('موتور حسابداری یکپارچه', () => {
     const sale = createSalesDraft(database, admin, {
       documentDate: '2026-12-14',
       customerName: 'مشتری پیش‌پرداخت',
+      customerPartyId: 'customer-advance',
       items: [{
         productId: product.id,
         productUnitId,
@@ -717,9 +718,11 @@ describe('موتور حسابداری یکپارچه', () => {
 
     postInventoryDocument(database, admin, purchase.id);
 
+    addParty({ id: 'customer-stock-sale', code: 'CUS-STOCK-SALE', name: 'مشتری فروش موجودی', role: 'customer' });
     const sale = createSalesDraft(database, admin, {
       documentDate: '2026-12-14',
-      customerName: '',
+      customerName: 'مشتری فروش موجودی',
+      customerPartyId: 'customer-stock-sale',
       items: [{
         productId: product.id,
         productUnitId,
@@ -776,6 +779,7 @@ describe('موتور حسابداری یکپارچه', () => {
     const sale = createSalesDraft(database, admin, {
       documentDate: '2026-12-01',
       customerName: 'مشتری ارزی',
+      customerPartyId: 'customer-fx',
       items: [{ productId: product.id, productUnitId, quantity: '1', unitPrice: '100', currencyCode: 'USD' }],
     });
     postSalesDocument(database, admin, sale.id);

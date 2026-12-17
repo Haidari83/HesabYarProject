@@ -127,6 +127,8 @@ describe('قواعد سود پلکانی دسته‌بندی', () => {
       documentDate: '2026-12-17',
       customerName: 'مشتری آزمایشی',
       customerPriceGroup: 'partner',
+      paymentAmount: String(partnerPrice.unitPrice),
+      paymentMoneyLocationId: 'money-location-main-afn',
       items: [{
         productId: product.id,
         productUnitId: listedBaseUnit.productUnitId,

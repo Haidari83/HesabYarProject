@@ -229,7 +229,7 @@ function SalesDateFilter({
 
 
 // صفحه فهرست فاکتورهای فروش
-function SalesDocuments() {
+function SalesDocuments({ onEditDraft }) {
 
   // فاکتورهای دریافتی از پایگاه داده
   const [documents, setDocuments] = useState([]);
@@ -744,6 +744,7 @@ function SalesDocuments() {
                 <th>ایجادکننده</th>
                 <th>ثبت‌کننده نهایی</th>
                 <th>وضعیت</th>
+                <th>عملیات</th>
               </tr>
 
             </thead>
@@ -863,6 +864,19 @@ function SalesDocuments() {
                       ] || 'نامشخص'}
                     </span>
 
+                  </td>
+
+                  <td>
+                    {document.status === 'draft' && (
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="secondary"
+                        onClick={() => onEditDraft?.(document.id)}
+                      >
+                        ویرایش پیش‌نویس
+                      </Button>
+                    )}
                   </td>
 
                 </tr>

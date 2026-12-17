@@ -1181,25 +1181,80 @@ function postSalesDocumentAccounting(database, actor, document) {
 
   const lines = [];
   const salesTotalsByCurrency = new Map();
-
-  for (const item of saleItems) {
+  const roundSalesAccountingRatio = (numerator, denominator) => {
+    if (denominator <= 0n) throw new Error('مخرج محاسبه تخفیف فروش معتبر نیست.');
+    return (numerator + denominator / 2n) / denominator;
+  };
+  const preparedItems = saleItems.map((item) => {
     const quantity = BigInt(item.quantity_scaled);
     const unitPrice = BigInt(item.unit_price_scaled);
-    const nativeAmount = (quantity * unitPrice + VALUE_SCALE / 2n) / VALUE_SCALE;
-
-    if (nativeAmount === 0n) continue;
-    if (nativeAmount > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`مبلغ ردیف ${item.line_number} فروش خارج از محدوده مجاز است.`);
-
+    const grossNativeAmount = (quantity * unitPrice + VALUE_SCALE / 2n) / VALUE_SCALE;
     const rateNum = Number(item.exchange_rate_num);
     const rateDen = Number(item.exchange_rate_den);
+    if (!Number.isSafeInteger(rateNum) || rateNum <= 0 || !Number.isSafeInteger(rateDen) || rateDen <= 0) {
+      throw new Error(`نرخ ارز ردیف ${item.line_number} فاکتور فروش معتبر نیست.`);
+    }
+    const grossBaseAmount = roundSalesAccountingRatio(
+      grossNativeAmount * BigInt(rateNum),
+      BigInt(rateDen)
+    );
+    return { item, grossNativeAmount, grossBaseAmount, rateNum, rateDen };
+  });
+
+  // تخفیف مبلغ ثابت به ارز مبنا، متناسب با ارزش هر ردیف تخصیص می‌یابد.
+  const isFixedDiscount = document.discount_type === 'amount';
+  const fixedDiscountBase = isFixedDiscount
+    ? BigInt(document.discount_amount_scaled || 0)
+    : 0n;
+  const grossBaseTotal = preparedItems.reduce(
+    (total, row) => total + row.grossBaseAmount, 0n
+  );
+  if (fixedDiscountBase < 0n || fixedDiscountBase > grossBaseTotal) {
+    throw new Error('مبلغ تخفیف ثابت فاکتور از مبلغ ناخالص بیشتر است.');
+  }
+  const allocations = preparedItems.map((row) => {
+    if (!isFixedDiscount || grossBaseTotal === 0n) return 0n;
+    return (row.grossBaseAmount * fixedDiscountBase) / grossBaseTotal;
+  });
+  if (isFixedDiscount && grossBaseTotal > 0n) {
+    let remaining = fixedDiscountBase - allocations.reduce((sum, value) => sum + value, 0n);
+    const remainderOrder = preparedItems.map((row, index) => ({
+      index,
+      remainder: (row.grossBaseAmount * fixedDiscountBase) % grossBaseTotal,
+    })).sort((a, b) => a.remainder === b.remainder ? a.index - b.index : (a.remainder > b.remainder ? -1 : 1));
+    for (const entry of remainderOrder) {
+      if (remaining <= 0n) break;
+      allocations[entry.index] += 1n;
+      remaining -= 1n;
+    }
+  }
+
+  for (let index = 0; index < preparedItems.length; index += 1) {
+    const { item, grossNativeAmount, grossBaseAmount, rateNum, rateDen } = preparedItems[index];
+    const discountBasisPoints = BigInt(document.discount_basis_points || 0);
+    const discountBaseAmount = isFixedDiscount
+      ? allocations[index]
+      : roundSalesAccountingRatio(grossBaseAmount * discountBasisPoints, 10000n);
+    const netBaseAmount = grossBaseAmount - discountBaseAmount;
+    const nativeDiscount = isFixedDiscount
+      ? roundSalesAccountingRatio(discountBaseAmount * BigInt(rateDen), BigInt(rateNum))
+      : roundSalesAccountingRatio(grossNativeAmount * discountBasisPoints, 10000n);
+    const nativeAmount = grossNativeAmount > nativeDiscount
+      ? grossNativeAmount - nativeDiscount
+      : 0n;
+
+    if (netBaseAmount === 0n && nativeAmount === 0n) continue;
+    if (nativeAmount > BigInt(Number.MAX_SAFE_INTEGER) || netBaseAmount > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error(`مبلغ خالص ردیف ${item.line_number} فروش خارج از محدوده مجاز است.`);
+    }
+
     const currencyCode = String(item.currency_code || baseCurrency).toUpperCase();
-    const baseAmount = roundRatio(nativeAmount * BigInt(rateNum), BigInt(rateDen));
     const currencyTotals = salesTotalsByCurrency.get(currencyCode) || {
       nativeAmount: 0n,
       baseAmount: 0n,
     };
     currencyTotals.nativeAmount += nativeAmount;
-    currencyTotals.baseAmount += BigInt(baseAmount);
+    currencyTotals.baseAmount += netBaseAmount;
     salesTotalsByCurrency.set(currencyCode, currencyTotals);
 
     lines.push({
@@ -1209,7 +1264,7 @@ function postSalesDocumentAccounting(database, actor, document) {
       currencyCode,
       rateNum,
       rateDen,
-      baseAmountScaled: baseAmount,
+      baseAmountScaled: Number(netBaseAmount),
       partyId,
       description: `مطالبه فروش ردیف ${item.line_number}`,
     }, {
@@ -1219,14 +1274,14 @@ function postSalesDocumentAccounting(database, actor, document) {
       currencyCode,
       rateNum,
       rateDen,
-      baseAmountScaled: baseAmount,
+      baseAmountScaled: Number(netBaseAmount),
       partyId,
       description: `درآمد فروش ردیف ${item.line_number}`,
     });
   }
 
   // پیش‌دریافت مشتری، در صورت یکسان بودن ارز، هنگام ثبت فاکتور فروش مصرف می‌شود.
-  if (partyId) {
+  if (partyId && Number(document.payment_amount_scaled || 0) === 0) {
     const customerAdvanceCode = getMappedAccountCode(database, 'customer_advances');
 
     for (const [currencyCode, totals] of salesTotalsByCurrency) {
@@ -1292,6 +1347,67 @@ function postSalesDocumentAccounting(database, actor, document) {
         ));
       }
     }
+  }
+
+  // ثبت دریافت وجه فاکتور؛ صندوق/بانک بدهکار و حساب دریافتنی بستانکار می‌شود.
+  const paymentBaseAmount = Number(document.payment_base_amount_scaled || 0);
+  const paymentAmount = Number(document.payment_amount_scaled || 0);
+  if (paymentBaseAmount > 0 || paymentAmount > 0) {
+    if (
+      !Number.isSafeInteger(paymentBaseAmount) || paymentBaseAmount <= 0
+      || !Number.isSafeInteger(paymentAmount) || paymentAmount <= 0
+      || !document.money_location_id || !document.payment_account_id
+      || !document.payment_currency_code
+    ) {
+      throw new Error('اطلاعات دریافت وجه فاکتور برای ثبت حسابداری کامل نیست.');
+    }
+    const moneyLocation = database.prepare(`
+      SELECT location.id, location.account_id, location.currency_code,
+        account.code AS account_code, account.is_active, account.is_postable
+      FROM money_locations AS location
+      JOIN chart_of_accounts AS account ON account.id = location.account_id
+      WHERE location.id = ? AND location.is_active = 1
+      LIMIT 1
+    `).get(document.money_location_id);
+    if (
+      !moneyLocation
+      || moneyLocation.account_id !== document.payment_account_id
+      || moneyLocation.currency_code !== document.payment_currency_code
+      || Number(moneyLocation.is_active) !== 1
+      || Number(moneyLocation.is_postable) !== 1
+    ) {
+      throw new Error('صندوق یا بانک دریافت وجه دیگر معتبر یا فعال نیست.');
+    }
+    const paymentRateNum = Number(document.payment_exchange_rate_num);
+    const paymentRateDen = Number(document.payment_exchange_rate_den);
+    if (
+      !Number.isSafeInteger(paymentRateNum) || paymentRateNum <= 0
+      || !Number.isSafeInteger(paymentRateDen) || paymentRateDen <= 0
+    ) {
+      throw new Error('نرخ تبدیل ارز دریافت وجه معتبر نیست.');
+    }
+    lines.push({
+      accountCode: moneyLocation.account_code,
+      side: 'debit',
+      amountScaled: paymentAmount,
+      currencyCode: document.payment_currency_code,
+      rateNum: paymentRateNum,
+      rateDen: paymentRateDen,
+      baseAmountScaled: paymentBaseAmount,
+      moneyLocationId: document.money_location_id,
+      partyId,
+      description: 'دریافت وجه فاکتور فروش',
+    }, {
+      accountCode: receivableCode,
+      side: 'credit',
+      amountScaled: paymentBaseAmount,
+      currencyCode: baseCurrency,
+      rateNum: 1,
+      rateDen: 1,
+      baseAmountScaled: paymentBaseAmount,
+      partyId,
+      description: 'کاهش مطالبات بابت دریافت وجه فاکتور فروش',
+    });
   }
 
   const cogsRows = database.prepare(`

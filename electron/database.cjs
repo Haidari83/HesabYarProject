@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 14;
 
 
 /* =========================================
@@ -3800,6 +3800,63 @@ function migrateVersion11To12(database) {
   }
 }
 
+/* =========================================
+   مهاجرت نسخه ۱۲ به ۱۳؛ تخفیف فاکتور فروش
+========================================= */
+function migrateVersion12To13(database) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const columns = new Set(
+      database.prepare('PRAGMA table_info(inventory_documents)').all()
+        .map((column) => column.name)
+    );
+    if (!columns.has('discount_basis_points')) {
+      database.exec(`
+        ALTER TABLE inventory_documents
+        ADD COLUMN discount_basis_points INTEGER NOT NULL DEFAULT 0
+        CHECK (discount_basis_points >= 0 AND discount_basis_points <= 10000)
+      `);
+    }
+    database.exec('PRAGMA user_version = 13');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
+/* =========================================
+   مهاجرت نسخه ۱۳ به ۱۴؛ نوع و مبلغ تخفیف فاکتور فروش
+========================================= */
+function migrateVersion13To14(database) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const columns = new Set(
+      database.prepare('PRAGMA table_info(inventory_documents)').all()
+        .map((column) => column.name)
+    );
+    if (!columns.has('discount_type')) {
+      database.exec(`
+        ALTER TABLE inventory_documents
+        ADD COLUMN discount_type TEXT NOT NULL DEFAULT 'percent'
+        CHECK (discount_type IN ('percent', 'amount'))
+      `);
+    }
+    if (!columns.has('discount_amount_scaled')) {
+      database.exec(`
+        ALTER TABLE inventory_documents
+        ADD COLUMN discount_amount_scaled INTEGER NOT NULL DEFAULT 0
+        CHECK (discount_amount_scaled >= 0)
+      `);
+    }
+    database.exec('PRAGMA user_version = 14');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
 function openDatabase(databasePath) {
 
   const database = new DatabaseSync(databasePath);
@@ -3877,6 +3934,12 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 11) {
         migrateVersion11To12(database);
         appliedVersion = 12;
+      } else if (appliedVersion === 12) {
+        migrateVersion12To13(database);
+        appliedVersion = 13;
+      } else if (appliedVersion === 13) {
+        migrateVersion13To14(database);
+        appliedVersion = 14;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`

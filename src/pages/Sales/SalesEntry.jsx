@@ -14,6 +14,7 @@ import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
 import FormField from '../../components/ui/FormField';
 import EmptyState from '../../components/ui/EmptyState';
+import PartyCreateModal from '../Parties/PartyCreateModal';
 
 import { formatNumber } from '../../utils/numberFormat';
 
@@ -510,6 +511,8 @@ function SalesEntryToast({ toast }) {
 // فرم اصلی ثبت فروش
 function SalesEntry({
   currentUser,
+  draftId = null,
+  onDraftEditComplete,
 }) {
 
   // اطلاعات عمومی فاکتور
@@ -520,6 +523,12 @@ function SalesEntry({
   const [customerName, setCustomerName] = useState('');
   const [customerPartyId, setCustomerPartyId] = useState('');
   const [customerPricingGroup, setCustomerPricingGroup] = useState('retail');
+  const [isCustomerCreateOpen, setIsCustomerCreateOpen] = useState(false);
+  const [discountType, setDiscountType] = useState('percent');
+  const [discountPercent, setDiscountPercent] = useState('0');
+  const [discountAmount, setDiscountAmount] = useState('0');
+  const [paymentAmount, setPaymentAmount] = useState('0');
+  const [paymentMoneyLocationId, setPaymentMoneyLocationId] = useState('');
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
@@ -562,6 +571,10 @@ function SalesEntry({
 
   // وضعیت ثبت نهایی
   const [isPosting, setIsPosting] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+  const [editingDraftId, setEditingDraftId] = useState(draftId);
+  const [isLoadingDraft, setIsLoadingDraft] = useState(Boolean(draftId));
+  const loadedDraftIdRef = useRef(null);
 
 
   // اعلان عملیات
@@ -668,6 +681,7 @@ function SalesEntry({
 
 
         setFormOptions(result);
+        setPaymentMoneyLocationId((previous) => previous || result.moneyLocations?.[0]?.id || '');
         refreshAutoPricesFromOptions(result);
 
         setLoadError('');
@@ -704,6 +718,56 @@ function SalesEntry({
 
   }, [reloadToken, documentDate, refreshAutoPricesFromOptions]);
 
+
+  // بازیابی پیش‌نویس انتخاب‌شده از فهرست فروش برای ویرایش
+  useEffect(() => {
+    if (!draftId || !formOptions || loadedDraftIdRef.current === draftId) return;
+    let isCurrent = true;
+    loadedDraftIdRef.current = draftId;
+    setIsLoadingDraft(true);
+    (async () => {
+      try {
+        const getDetails = window.hesabyar?.sales?.getDocumentDetails;
+        if (typeof getDetails !== 'function') throw new Error('سرویس بازیابی فاکتور فروش در دسترس نیست.');
+        const document = await getDetails(draftId);
+        if (!isCurrent) return;
+        if (!document?.id || document.status !== 'draft' || !Array.isArray(document.items)) {
+          throw new Error('فقط پیش‌نویس معتبر و ذخیره‌شده قابل ویرایش است.');
+        }
+        setDocumentDate(document.documentDate);
+        setCustomerName(document.customerName || '');
+        setCustomerPartyId(document.customerPartyId || '');
+        setCustomerPricingGroup(document.customerPricingGroup || 'retail');
+        setDiscountType(document.discountType || 'percent');
+        setDiscountPercent(String(document.discountPercent ?? 0));
+        setDiscountAmount(String(document.discountAmount ?? 0));
+        setPaymentAmount(String(document.paymentAmount ?? 0));
+        setPaymentMoneyLocationId(document.paymentMoneyLocationId || '');
+        setSourceInvoiceNumber(document.sourceInvoiceNumber || '');
+        setNotes(document.notes || '');
+        setItems(document.items.map((item, index) => ({
+          id: index + 1,
+          productId: item.productId,
+          productUnitId: item.productUnitId,
+          quantity: String(item.quantity),
+          unitPrice: String(item.unitPrice),
+          currencyCode: item.currency.code,
+          unitPriceManuallyEdited: true,
+        })));
+        nextItemId.current = document.items.length + 1;
+        setEditingDraftId(document.id);
+        showToast('success', `پیش‌نویس ${document.documentNumber} برای ویرایش بارگذاری شد.`);
+      } catch (error) {
+        if (isCurrent) {
+          setLoadError(getSalesErrorMessage(error));
+          setEditingDraftId(null);
+        }
+      } finally {
+        if (isCurrent) setIsLoadingDraft(false);
+      }
+    })();
+    return () => { isCurrent = false; };
+  }, [draftId, formOptions]);
 
   // حذف خودکار اعلان پس از سه ثانیه
   useEffect(() => {
@@ -793,6 +857,32 @@ function SalesEntry({
     setCustomerName(customer.name);
     handlePricingGroupChange(customer.pricingGroup || 'retail');
   }
+
+  // دریافت مشتری تازه‌ساخته‌شده؛ همان فرم مشترک مدیریت طرف‌حساب‌ها استفاده می‌شود.
+  function handleCustomerCreated(party) {
+    if (!party?.id || !party?.name) {
+      showToast('error', 'اطلاعات مشتری ایجادشده معتبر نیست.');
+      return;
+    }
+
+    const customer = {
+      id: party.id,
+      name: party.name,
+      pricingGroup: party.pricingGroup || 'retail',
+    };
+
+    setFormOptions((previous) => previous ? ({
+      ...previous,
+      customers: [...(previous.customers || []).filter((item) => item.id !== customer.id), customer]
+        .sort((first, second) => first.name.localeCompare(second.name, 'fa')),
+    }) : previous);
+    setCustomerPartyId(customer.id);
+    setCustomerName(customer.name);
+    handlePricingGroupChange(customer.pricingGroup);
+    setIsCustomerCreateOpen(false);
+    showToast('success', `مشتری «${customer.name}» به فاکتور افزوده شد.`);
+  }
+
 
   // افزودن ردیف جدید کالا
   function addItemRow() {
@@ -1249,6 +1339,92 @@ function SalesEntry({
   }, [items, currencies]);
 
 
+  const discountRate = Number(discountPercent);
+  const discountAmountValue = discountAmount.trim() === '' ? 0 : Number(discountAmount);
+  const discountIsValid = discountType === 'percent'
+    ? discountPercent.trim() !== '' && Number.isFinite(discountRate) && discountRate >= 0 && discountRate <= 100
+    : Number.isFinite(discountAmountValue) && discountAmountValue >= 0;
+  const paymentValue = paymentAmount.trim() === '' ? 0 : Number(paymentAmount);
+  const paymentIsValid = Number.isFinite(paymentValue) && paymentValue >= 0;
+
+  // خلاصه مبالغ و تخصیص نمایشی تخفیف ثابت به نسبت ارزش هر ارز در ارز مبنا.
+  const financialSummaryBase = useMemo(() => {
+    if (!discountIsValid || !paymentIsValid || !formOptions?.exchangeRatesToBase) return null;
+    let grossBase = 0;
+    for (const total of totalsByCurrency) {
+      const rate = formOptions.exchangeRatesToBase[total.currency.code];
+      if (!rate?.rateNum || !rate?.rateDen) return null;
+      grossBase += total.total * rate.rateNum / rate.rateDen;
+    }
+    const discountBase = discountType === 'percent'
+      ? grossBase * discountRate / 100
+      : discountAmountValue;
+    const isDiscountOverGross = discountBase > grossBase + 0.000001;
+    const payableBase = Math.max(0, grossBase - discountBase);
+    const selectedLocation = (formOptions.moneyLocations || []).find(
+      (location) => location.id === paymentMoneyLocationId
+    );
+    let paidBase = 0;
+    if (paymentValue > 0) {
+      if (!selectedLocation?.exchangeRateToBase?.rateNum || !selectedLocation?.exchangeRateToBase?.rateDen) return null;
+      paidBase = paymentValue
+        * selectedLocation.exchangeRateToBase.rateNum
+        / selectedLocation.exchangeRateToBase.rateDen;
+    }
+    return {
+      grossBase,
+      discountBase,
+      payableBase,
+      paidBase,
+      balanceBase: payableBase - paidBase,
+      isOverpaid: paidBase > payableBase + 0.000001,
+      isDiscountOverGross,
+    };
+  }, [
+    discountIsValid, discountType, discountRate, discountAmountValue,
+    paymentIsValid, paymentValue, paymentMoneyLocationId, formOptions, totalsByCurrency,
+  ]);
+
+  const discountedTotalsByCurrency = useMemo(() => totalsByCurrency.map((total) => {
+    const rate = formOptions?.exchangeRatesToBase?.[total.currency.code];
+    const grossBase = rate?.rateNum && rate?.rateDen
+      ? total.total * rate.rateNum / rate.rateDen
+      : 0;
+    const discountBaseShare = financialSummaryBase && financialSummaryBase.grossBase > 0
+      ? financialSummaryBase.discountBase * grossBase / financialSummaryBase.grossBase
+      : 0;
+    const discount = discountType === 'percent'
+      ? total.total * discountRate / 100
+      : (rate?.rateNum ? discountBaseShare * rate.rateDen / rate.rateNum : 0);
+    return { ...total, discount, payable: Math.max(0, total.total - discount) };
+  }), [totalsByCurrency, formOptions, financialSummaryBase, discountType, discountRate]);
+  const isPartyRequired = Boolean(
+    financialSummaryBase && financialSummaryBase.balanceBase > 0.000001
+  );
+  const isSalesFinanciallyValid = Boolean(
+    financialSummaryBase &&
+    !financialSummaryBase.isDiscountOverGross &&
+    !financialSummaryBase.isOverpaid &&
+    (!isPartyRequired || Boolean(customerPartyId))
+  );
+
+  // جمع مقدارها فقط برای واحدهای یکسان؛ واحدهای متفاوت با هم جمع نمی‌شوند.
+  const quantityTotalsByUnit = useMemo(() => {
+    const totals = new Map();
+    for (const item of items) {
+      const product = activeProducts.find((current) => current.id === item.productId);
+      const unit = product?.productUnits.find((current) => current.productUnitId === item.productUnitId);
+      const quantity = Number(item.quantity);
+      if (!unit || !Number.isFinite(quantity) || quantity <= 0) continue;
+      const key = `${unit.name}|${unit.symbol || ''}`;
+      const current = totals.get(key) || { name: unit.name, symbol: unit.symbol || '', quantity: 0 };
+      current.quantity += quantity;
+      totals.set(key, current);
+    }
+    return Array.from(totals.values());
+  }, [items, activeProducts]);
+
+
   // اجازه ذخیره فقط در صورت تکمیل فرم و کافی‌بودن موجودی
   const canSaveDraft = Boolean(
 
@@ -1262,11 +1438,18 @@ function SalesEntry({
 
     !isPosting &&
 
+    !isLoadingDraft &&
+
     !savedDraft &&
 
     documentDate &&
 
     allItemsComplete &&
+
+    discountIsValid &&
+    paymentIsValid &&
+    (paymentValue === 0 || Boolean(paymentMoneyLocationId)) &&
+    isSalesFinanciallyValid &&
 
     stockIssues.size === 0
 
@@ -1277,6 +1460,8 @@ function SalesEntry({
   const canPostDocument = Boolean(
 
     savedDraft?.id &&
+
+    savedDraft.status === 'draft' &&
 
     canPostSales &&
 
@@ -1295,7 +1480,14 @@ function SalesEntry({
       documentDate,
 
       customerName,
+      customerPartyId: customerPartyId || null,
       customerPricingGroup,
+      discountType,
+      discountPercent: discountPercent || '0',
+      discountAmount: discountAmount || '0',
+      documentId: editingDraftId || undefined,
+      paymentAmount: paymentAmount || '0',
+      paymentMoneyLocationId: paymentMoneyLocationId || null,
 
       sourceInvoiceNumber,
 
@@ -1368,9 +1560,12 @@ function SalesEntry({
       setSavedDraft(result);
 
 
+      setEditingDraftId(null);
       showToast(
         'success',
-        `پیش‌نویس فاکتور ${result.documentNumber} با موفقیت ذخیره شد.`
+        result.updated
+          ? `پیش‌نویس فاکتور ${result.documentNumber} به‌روزرسانی شد.`
+          : `پیش‌نویس فاکتور ${result.documentNumber} با موفقیت ذخیره شد.`
       );
 
     } catch (error) {
@@ -1429,8 +1624,8 @@ function SalesEntry({
       }
 
 
-      // آماده‌سازی فرم برای فروش بعدی
-      resetSalesForm();
+      // اطلاعات فرم حفظ می‌شود تا فاکتور ثبت‌شده قابل چاپ و اشتراک‌گذاری باشد.
+      setSavedDraft(result);
 
 
       showToast(
@@ -1455,6 +1650,74 @@ function SalesEntry({
   }
 
 
+  // چاپ نسخه قابل مشاهده فاکتور ذخیره‌شده
+  function handlePrintDocument() {
+    if (!savedDraft?.id) return;
+    window.print();
+  }
+
+  // ساخت PDF از نسخه ذخیره‌شده و اشتراک‌گذاری فایل همراه متن فاکتور.
+  async function handleShareDocument() {
+    if (!savedDraft?.id || isSharing) return;
+    setIsSharing(true);
+    try {
+      const generatePdf = window.hesabyar?.sales?.generatePdf;
+      if (typeof generatePdf !== 'function') {
+        throw new Error('سرویس ساخت PDF فاکتور در دسترس نیست.');
+      }
+      const pdfResult = await generatePdf(savedDraft.id);
+      if (!pdfResult?.base64 || !pdfResult.fileName) {
+        throw new Error('فایل PDF فاکتور به‌درستی تولید نشد.');
+      }
+      const binary = window.atob(pdfResult.base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+      }
+      const pdfFile = new File([bytes], pdfResult.fileName, {
+        type: pdfResult.mimeType || 'application/pdf',
+      });
+      const shareText = [
+        `فاکتور فروش ${savedDraft.documentNumber}`,
+        `تاریخ: ${documentDate}`,
+        `مشتری: ${customerName || 'مشتری عمومی'}`,
+        `تخفیف: ${discountType === 'percent' ? `${discountPercent}%` : `${discountAmount} ${formOptions?.baseCurrencyCode || ''}`}`,
+        `پرداخت‌شده: ${paymentAmount} ${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''}`,
+        ...discountedTotalsByCurrency.map((total) =>
+          `قابل پرداخت ${total.currency.name}: ${formatSalesCurrency(total.payable, total.currency)}`
+        ),
+        notes ? `توضیحات: ${notes}` : '',
+      ].filter(Boolean).join('\n');
+
+      if (typeof navigator.share === 'function') {
+        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [pdfFile] })) {
+          await navigator.share({
+            title: `فاکتور ${savedDraft.documentNumber}`,
+            text: shareText,
+            files: [pdfFile],
+          });
+          showToast('success', 'فاکتور به همراه فایل PDF برای اشتراک‌گذاری آماده شد.');
+        } else {
+          await navigator.share({
+            title: `فاکتور ${savedDraft.documentNumber}`,
+            text: shareText,
+          });
+          showToast('success', 'متن فاکتور اشتراک‌گذاری شد؛ این محیط از پیوست فایل PDF پشتیبانی نمی‌کند.');
+        }
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareText);
+        showToast('success', 'متن فاکتور کپی شد؛ اشتراک‌گذاری فایل PDF در این محیط پشتیبانی نمی‌شود.');
+      } else {
+        throw new Error('امکان اشتراک‌گذاری در این محیط فراهم نیست.');
+      }
+    } catch (error) {
+      if (error?.name !== 'AbortError') showToast('error', getSalesErrorMessage(error));
+    } finally {
+      setIsSharing(false);
+    }
+  }
+
+
   // بازنشانی فرم؛ سند ذخیره‌شده در پایگاه داده حذف نمی‌شود.
   function resetSalesForm() {
 
@@ -1463,6 +1726,11 @@ function SalesEntry({
     setCustomerName('');
     setCustomerPartyId('');
     setCustomerPricingGroup('retail');
+    setDiscountType('percent');
+    setDiscountPercent('0');
+    setDiscountAmount('0');
+    setPaymentAmount('0');
+    setPaymentMoneyLocationId(formOptions?.moneyLocations?.[0]?.id || '');
 
     setSourceInvoiceNumber('');
 
@@ -1471,6 +1739,8 @@ function SalesEntry({
     setItems([]);
 
     setSavedDraft(null);
+    setEditingDraftId(null);
+    onDraftEditComplete?.();
 
     nextItemId.current = 1;
 
@@ -1498,7 +1768,7 @@ function SalesEntry({
 
     showToast(
       'success',
-      `پیش‌نویس ${previousDocumentNumber} حفظ شد؛ فرم فروش جدید آماده است.`
+      `${savedDraft.status === 'posted' ? 'فاکتور' : 'پیش‌نویس'} ${previousDocumentNumber} حفظ شد؛ فرم فروش جدید آماده است.`
     );
 
   }
@@ -1582,11 +1852,19 @@ function SalesEntry({
 
 
       {/* خلاصه وضعیت پیش‌نویس ذخیره‌شده */}
+      {editingDraftId && !savedDraft && (
+        <Alert variant="info">در حال ویرایش پیش‌نویس ذخیره‌شده؛ پس از ذخیره، تغییرات روی همان فاکتور اعمال می‌شود.</Alert>
+      )}
+
+      {isLoadingDraft && (
+        <Alert variant="info">در حال بازیابی اطلاعات پیش‌نویس...</Alert>
+      )}
+
       {savedDraft && (
 
         <Alert
           variant="info"
-          title="پیش‌نویس فاکتور ذخیره شده است."
+          title={savedDraft.status === 'posted' ? 'فاکتور فروش ثبت نهایی شده است.' : 'پیش‌نویس فاکتور ذخیره شده است.'}
         >
           شماره فاکتور:
           {' '}
@@ -1596,16 +1874,27 @@ function SalesEntry({
 
           {' — '}
 
-          وضعیت فعلی: پیش‌نویس
+          وضعیت فعلی: {savedDraft.status === 'posted' ? 'ثبت نهایی‌شده' : 'پیش‌نویس'}
 
           {' — '}
 
-          برای ثبت نهایی، از دکمه مربوط به آن استفاده کن.
+          {savedDraft.status === 'posted'
+            ? 'فاکتور ثبت شده و آماده چاپ یا اشتراک‌گذاری است.'
+            : 'برای ثبت نهایی، از دکمه مربوط به آن استفاده کن.'}
 
         </Alert>
 
       )}
 
+
+      {savedDraft && (
+        <header className="sales-entry__print-header">
+          <h1>فاکتور فروش</h1>
+          <strong>{savedDraft.documentNumber}</strong>
+          <span>تاریخ: {toPersianDigits(toPersianDate(documentDate)?.format('DD MMMM YYYY') || documentDate)}</span>
+          <span>مشتری: {customerName || 'مشتری عمومی'}</span>
+        </header>
+      )}
 
       <fieldset
         className="sales-entry__fieldset"
@@ -1647,18 +1936,28 @@ function SalesEntry({
 
             <FormField
               className="sales-entry__field"
-              label="پرونده مشتری"
-              hint="با انتخاب پرونده، گروه قیمت‌گذاری مشتری خودکار اعمال می‌شود."
+              label="مشتری / طرف‌حساب"
+              hint="با انتخاب مشتری، گروه قیمت‌گذاری از پرونده او دریافت می‌شود."
             >
-              <select
-                value={customerPartyId}
-                onChange={(event) => handleCustomerPartyChange(event.target.value)}
-              >
-                <option value="">بدون انتخاب پرونده</option>
-                {(formOptions?.customers || []).map((customer) => (
-                  <option key={customer.id} value={customer.id}>{customer.name}</option>
-                ))}
-              </select>
+              <div className="sales-entry__customer-control">
+                <select
+                  value={customerPartyId}
+                  onChange={(event) => handleCustomerPartyChange(event.target.value)}
+                >
+                  <option value="">بدون انتخاب پرونده مشتری</option>
+                  {(formOptions?.customers || []).map((customer) => (
+                    <option key={customer.id} value={customer.id}>{customer.name}</option>
+                  ))}
+                </select>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  onClick={() => setIsCustomerCreateOpen(true)}
+                >
+                  + مشتری جدید
+                </Button>
+              </div>
             </FormField>
 
             <FormField
@@ -2232,41 +2531,138 @@ function SalesEntry({
           </div>
 
 
+          <div className="sales-entry__financial-inputs">
+            <FormField className="sales-entry__field" label="نوع تخفیف">
+              <select
+                value={discountType}
+                onChange={(event) => setDiscountType(event.target.value)}
+              >
+                <option value="percent">درصدی</option>
+                <option value="amount">مبلغ ثابت به ارز مبنا ({formOptions?.baseCurrencyCode || ''})</option>
+              </select>
+            </FormField>
+            {discountType === 'percent' ? (
+              <FormField className="sales-entry__field" label="درصد تخفیف">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  value={discountPercent}
+                  onChange={(event) => setDiscountPercent(event.target.value)}
+                  aria-invalid={!discountIsValid}
+                />
+              </FormField>
+            ) : (
+              <FormField className="sales-entry__field" label={`مبلغ تخفیف (${formOptions?.baseCurrencyCode || ''})`}>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={discountAmount}
+                  onChange={(event) => setDiscountAmount(event.target.value)}
+                  aria-invalid={!discountIsValid || Boolean(financialSummaryBase?.isDiscountOverGross)}
+                />
+              </FormField>
+            )}
+            <FormField className="sales-entry__field" label={`مبلغ دریافت‌شده (${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''})`}>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={paymentAmount}
+                onChange={(event) => setPaymentAmount(event.target.value)}
+                disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length}
+                aria-invalid={!paymentIsValid}
+              />
+            </FormField>
+            <FormField className="sales-entry__field" label="واریز به صندوق / بانک">
+              <select
+                value={paymentMoneyLocationId}
+                onChange={(event) => setPaymentMoneyLocationId(event.target.value)}
+                disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length || Number(paymentAmount) <= 0}
+              >
+                <option value="">انتخاب صندوق یا بانک</option>
+                {(formOptions?.moneyLocations || []).map((location) => (
+                  <option key={location.id} value={location.id}>
+                    {location.name} ({location.currencyCode})
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          </div>
+          {Number(paymentAmount) > 0 && !paymentMoneyLocationId && (
+            <Alert variant="warning">برای ثبت دریافت وجه، صندوق یا بانک را انتخاب کن.</Alert>
+          )}
+          {financialSummaryBase && (
+            <div className="sales-entry__summary sales-entry__summary--base">
+              <div className="sales-entry__summary-item">
+                <span>جمع ناخالص به ارز مبنا</span>
+                <strong>{formatSalesCurrency(financialSummaryBase.grossBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
+              </div>
+              <div className="sales-entry__summary-item">
+                <span>تخفیف به ارز مبنا</span>
+                <strong>{formatSalesCurrency(financialSummaryBase.discountBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
+              </div>
+              <div className="sales-entry__summary-item">
+                <span>مبلغ قابل پرداخت به ارز مبنا</span>
+                <strong>{formatSalesCurrency(financialSummaryBase.payableBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
+              </div>
+              <div className="sales-entry__summary-item">
+                <span>پرداخت‌شده به ارز مبنا</span>
+                <strong>{formatSalesCurrency(financialSummaryBase.paidBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
+              </div>
+              <div className="sales-entry__summary-item">
+                <span>مانده بدهی به ارز مبنا</span>
+                <strong>{formatSalesCurrency(Math.max(0, financialSummaryBase.balanceBase), currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
+              </div>
+            </div>
+          )}
+          {financialSummaryBase?.isDiscountOverGross && (
+            <Alert variant="danger">مبلغ تخفیف نمی‌تواند از مبلغ ناخالص فاکتور بیشتر باشد.</Alert>
+          )}
+          {financialSummaryBase?.isOverpaid && (
+            <Alert variant="danger">مبلغ پرداخت‌شده از مبلغ قابل پرداخت بیشتر است.</Alert>
+          )}
+          {isPartyRequired && !customerPartyId && (
+            <Alert variant="warning">به دلیل وجود مانده بدهی، انتخاب مشتری یا طرف‌حساب الزامی است.</Alert>
+          )}
+          {!formOptions?.canReceivePayments && (
+            <p className="sales-entry__summary-note">برای ثبت دریافت وجه، مجوز ثبت تراکنش مالی لازم است.</p>
+          )}
+
           <div className="sales-entry__summary">
 
             <div className="sales-entry__summary-item">
-
               <span>تعداد ردیف کالا</span>
-
-              <strong>
-                {formatNumber(
-                  items.length,
-                  SALES_NUMBER_OPTIONS
-                )}
-              </strong>
-
+              <strong>{formatNumber(items.length, SALES_NUMBER_OPTIONS)}</strong>
             </div>
 
+            {quantityTotalsByUnit.map((total) => (
+              <div className="sales-entry__summary-item" key={`${total.name}|${total.symbol}`}>
+                <span>مجموع مقدار ({total.name})</span>
+                <strong>
+                  {formatNumber(total.quantity, SALES_NUMBER_OPTIONS)} {total.symbol}
+                </strong>
+              </div>
+            ))}
 
-            {totalsByCurrency.length > 0 ? (
 
-              totalsByCurrency.map((total) => (
+            {discountedTotalsByCurrency.length > 0 ? (
+
+              discountedTotalsByCurrency.map((total) => (
 
                 <div
                   className="sales-entry__summary-item"
                   key={total.currency.code}
                 >
 
-                  <span>
-                    مبلغ کل به {total.currency.name}
-                  </span>
-
-                  <strong>
-                    {formatSalesCurrency(
-                      total.total,
-                      total.currency
-                    )}
-                  </strong>
+                  <span>مبلغ قبل از تخفیف به {total.currency.name}</span>
+                  <strong>{formatSalesCurrency(total.total, total.currency)}</strong>
+                  <span>تخفیف</span>
+                  <strong>{formatSalesCurrency(total.discount, total.currency)}</strong>
+                  <span>مبلغ قابل پرداخت</span>
+                  <strong>{formatSalesCurrency(total.payable, total.currency)}</strong>
 
                 </div>
 
@@ -2355,14 +2751,35 @@ function SalesEntry({
             >
               {isSaving
                 ? 'در حال ذخیره...'
-                : 'ذخیره پیش‌نویس'}
+                : editingDraftId ? 'به‌روزرسانی پیش‌نویس' : 'ذخیره پیش‌نویس'}
             </Button>
 
           ) : (
 
             <>
 
-              {canPostSales ? (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isSaving || isPosting || isSharing}
+                onClick={handlePrintDocument}
+              >
+                چاپ فاکتور
+              </Button>
+
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isSaving || isPosting || isSharing}
+                loading={isSharing}
+                onClick={handleShareDocument}
+              >
+                ارسال / اشتراک‌گذاری
+              </Button>
+
+              {savedDraft.status === 'posted' ? (
+                <Alert variant="success">فاکتور با موفقیت ثبت نهایی شده است.</Alert>
+              ) : canPostSales ? (
 
                 <Button
                   type="button"
@@ -2406,6 +2823,15 @@ function SalesEntry({
 
       </section>
 
+
+      {isCustomerCreateOpen && (
+        <PartyCreateModal
+          onClose={() => setIsCustomerCreateOpen(false)}
+          onCreated={handleCustomerCreated}
+          initialRoles={['customer']}
+          fixedRoles={['customer']}
+        />
+      )}
 
       {/* پیام شناور پایین سمت چپ صفحه */}
       <SalesEntryToast toast={toast} />

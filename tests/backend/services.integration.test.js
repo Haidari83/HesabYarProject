@@ -63,7 +63,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(12)
+    expect(SCHEMA_VERSION).toBe(14)
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
@@ -74,6 +74,9 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       'payment_exchange_rate_den',
       'payment_base_amount_scaled',
       'has_outstanding_balance',
+      'discount_basis_points',
+      'discount_type',
+      'discount_amount_scaled',
     ]))
     expect(database.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_document_charges'"
@@ -84,7 +87,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     expect(usersTable?.name).toBe('users')
   })
 
-  it('پایگاه داده نسخه ۱۱ شاخه مالی را بدون حذف اطلاعات به نسخه ۱۲ ارتقا می‌دهد', () => {
+  it('پایگاه داده نسخه ۱۱ شاخه مالی را بدون حذف اطلاعات به آخرین نسخه ارتقا می‌دهد', () => {
     const legacyPath = path.join(temporaryDirectory, 'finance-v11.sqlite');
     let legacy = openDatabase(legacyPath);
     const admin = createInitialAdmin(legacy, {
@@ -112,7 +115,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     const migratedCategory = legacy.prepare('SELECT name FROM categories WHERE id = ?').get(category.id);
     const migratedAdmin = legacy.prepare('SELECT username FROM users WHERE id = ?').get(admin.id);
 
-    expect(version).toBe(12);
+    expect(version).toBe(14);
     expect(productColumns).toEqual(expect.arrayContaining([
       'target_profit_margin_basis_points',
       'has_custom_profit_margin',
@@ -411,7 +414,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     database.prepare(
       'UPDATE product_prices SET is_current = 0 WHERE id = ?'
     ).run(purchasePriceRecord.id);
-    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 2}`);
+    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 4}`);
     database.close();
     database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
 
