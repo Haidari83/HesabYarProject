@@ -598,12 +598,12 @@ function getInventoryEntryFormOptions(
               JOIN sales_return_item_links AS returned
                 ON returned.return_document_id = return_doc.id
                AND returned.source_sale_item_id = sold.id
-              WHERE detail.source_sale_document_id = sale.id
+              WHERE detail.source_sale_document_id = ?
             ), 0) AS returnedBaseQuantityScaled
           FROM inventory_document_items AS sold
           WHERE sold.document_id = ?
           ORDER BY sold.line_number ASC
-        `).all(sale.id).map((item) => {
+        `).all(sale.id, sale.id).map((item) => {
           const remainingBase = Math.max(
             0,
             Number(item.soldBaseQuantityScaled) - Number(item.returnedBaseQuantityScaled)
