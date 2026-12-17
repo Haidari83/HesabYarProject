@@ -531,6 +531,8 @@ function InventoryEntry() {
     () => formOptions?.paymentSources || formOptions?.paymentAccounts || [],
     [formOptions]
   );
+  const selectedPaymentCurrencyCode =
+    paymentCurrencyCode || formOptions?.baseCurrencyCode || currencies[0]?.code || '';
 
   function updatePaymentAllocation(allocationId, changes) {
     setPaymentAllocations((previous) => previous.map((allocation) => (
