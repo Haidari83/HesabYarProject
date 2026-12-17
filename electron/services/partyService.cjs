@@ -275,10 +275,16 @@ function validatePartyInput(input) {
     );
   }
 
+  const pricingGroup = input.pricingGroup ?? 'retail';
+  if (!['retail', 'wholesale', 'partner'].includes(pricingGroup)) {
+    throw new Error('گروه قیمت‌گذاری مشتری معتبر نیست.');
+  }
+
   return {
     name,
     normalizedName,
     partyType,
+    pricingGroup,
     roles: validatePartyRoles(input.roles),
     contacts: validatePartyContacts(input.contacts),
   };
@@ -536,6 +542,8 @@ function formatParty(database, row) {
     partyType: row.party_type,
 
     name: row.name,
+
+    pricingGroup: row.pricing_group || 'retail',
 
     isActive: Boolean(row.is_active),
 
@@ -1398,6 +1406,7 @@ function createParty(database, actor, input) {
           name,
           normalized_name,
 
+          pricing_group,
           system_code,
 
           is_active,
@@ -1407,7 +1416,7 @@ function createParty(database, actor, input) {
 
         )
 
-        VALUES (?, ?, ?, ?, ?, NULL, 1, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)
 
       `).run(
 
@@ -1417,6 +1426,7 @@ function createParty(database, actor, input) {
         validated.partyType,
         validated.name,
         validated.normalizedName,
+        validated.pricingGroup,
 
         createdAt,
         actor.id
@@ -2718,6 +2728,7 @@ function savePartyDetails(database, actor, partyId, input) {
         party_type,
         name,
         normalized_name,
+        pricing_group,
         is_active
       FROM parties
       WHERE id = ?
@@ -2729,6 +2740,18 @@ function savePartyDetails(database, actor, partyId, input) {
     }
 
     const isActive = input.isActive;
+    const pricingGroup = input.pricingGroup ?? party.pricing_group ?? 'retail';
+    if (!['retail', 'wholesale', 'partner'].includes(pricingGroup)) {
+      throw new Error('گروه قیمت‌گذاری مشتری معتبر نیست.');
+    }
+    const pricingGroupChanged = pricingGroup !== (party.pricing_group || 'retail');
+
+    if (
+      party.party_type === 'system' &&
+      pricingGroupChanged
+    ) {
+      throw new Error('گروه قیمت‌گذاری مشتری عمومی قابل تغییر نیست.');
+    }
 
     if (
       party.party_type === 'system' &&
@@ -2951,11 +2974,16 @@ function savePartyDetails(database, actor, partyId, input) {
       );
     }
 
+    if (pricingGroupChanged) {
+      assertPermission(database, actor, 'parties.update');
+    }
+
     const hasChanges =
       nameChanged ||
       statusChanged ||
       contactsChanged ||
-      rolesChanged;
+      rolesChanged ||
+      pricingGroupChanged;
 
     if (!hasChanges) {
       database.exec('COMMIT');
@@ -3351,6 +3379,26 @@ function savePartyDetails(database, actor, partyId, input) {
         {
           previousStatus: true,
           newStatus: false,
+        },
+        updatedAt
+      );
+    }
+
+    if (pricingGroupChanged) {
+      database.prepare(`
+        UPDATE parties
+        SET pricing_group = ?
+        WHERE id = ?
+      `).run(pricingGroup, partyId);
+
+      writePartyAudit(
+        database,
+        actor,
+        'parties.pricing_group.updated',
+        partyId,
+        {
+          previousPricingGroup: party.pricing_group || 'retail',
+          newPricingGroup: pricingGroup,
         },
         updatedAt
       );

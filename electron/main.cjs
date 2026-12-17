@@ -124,6 +124,11 @@ const {
   savePartyDetails,
 } = require('./services/partyService.cjs');
 
+const {
+  getCategoryPricingSettings,
+  saveCategoryPricingRules,
+} = require('./services/productPricingRulesService.cjs');
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -1202,6 +1207,22 @@ function registerIpcHandlers() {
       );
     }
   );
+  ipcMain.handle(
+    'pricing-rules:list',
+    (event) => {
+      const actor = requireAuthenticatedSession(event);
+      return getCategoryPricingSettings(database, actor);
+    }
+  );
+
+  ipcMain.handle(
+    'pricing-rules:save',
+    (event, input) => {
+      const actor = requireAuthenticatedSession(event);
+      return saveCategoryPricingRules(database, actor, input);
+    }
+  );
+
   // دریافت اطلاعات لازم برای فرم ثبت فروش
   ipcMain.handle(
     'sales:form-options',

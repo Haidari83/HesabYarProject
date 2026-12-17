@@ -486,6 +486,7 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
           row.base_quantity_decimal_places
         ),
 
+        categoryId: row.category_id,
         targetProfitMarginBasisPoints: Number(
           row.target_profit_margin_basis_points ?? 0
         ),
@@ -547,12 +548,10 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
   }
 
 
-  // قیمت واحد پایه مرجع محاسبه قیمت سایر واحدها است.
-  // اگر قیمت مستقلی برای واحدی ثبت شده باشد، همان قیمت حفظ می‌شود.
+  const pricingGroups = ['retail', 'wholesale', 'partner'];
   for (const product of productsById.values()) {
-    const baseUnit = product.productUnits.find(
-      (unit) => unit.isBaseUnit
-    );
+    const baseUnit = product.productUnits.find((unit) => unit.isBaseUnit);
+    if (!baseUnit) continue;
 
     if (!baseUnit || baseUnit.salePrices.length === 0) {
       continue;
@@ -583,26 +582,73 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
           unitPriceScaled,
           unitPrice: unitPriceScaled / Number(VALUE_SCALE),
           isDerived: true,
+          isCostBased: true,
+          pricingGroup: customerGroup,
         });
       }
 
-      productUnit.salePrices.sort((first, second) =>
-        first.currencyCode.localeCompare(second.currencyCode)
+      product.salePricesByGroup[customerGroup] = {};
+      for (const productUnit of product.productUnits) {
+        const unitPrices = productUnit.salePrices.map((price) => ({ ...price }));
+        const existingCurrencies = new Set(unitPrices.map((price) => price.currencyCode));
+        if (!productUnit.isBaseUnit) {
+          for (const basePrice of basePrices) {
+            if (existingCurrencies.has(basePrice.currencyCode)) continue;
+            const unitPriceScaled = calculateConvertedSalePriceScaled(
+              basePrice.unitPriceScaled,
+              productUnit.conversionNum,
+              productUnit.conversionDen
+            );
+            unitPrices.push({
+              ...basePrice,
+              unitPriceScaled,
+              unitPrice: unitPriceScaled / Number(VALUE_SCALE),
+              isDerived: true,
+            });
+          }
+        }
+        unitPrices.sort((first, second) =>
+          first.currencyCode.localeCompare(second.currencyCode)
+        );
+        product.salePricesByGroup[customerGroup][productUnit.productUnitId] = unitPrices;
+      }
+    }
+
+    for (const productUnit of product.productUnits) {
+      productUnit.salePricesByGroup = Object.fromEntries(
+        pricingGroups.map((group) => [
+          group,
+          product.salePricesByGroup[group][productUnit.productUnitId] || [],
+        ])
       );
+      productUnit.salePrices = productUnit.salePricesByGroup.retail;
     }
   }
 
+  const customers = database.prepare(`
+    SELECT
+      party.id,
+      party.name,
+      party.pricing_group AS pricingGroup
+    FROM parties AS party
+    JOIN party_role_assignments AS assignment
+      ON assignment.party_id = party.id
+      AND assignment.role_code = 'customer'
+      AND assignment.is_active = 1
+    WHERE party.is_active = 1
+    ORDER BY party.name COLLATE NOCASE ASC
+  `).all().map((party) => ({
+    id: party.id,
+    name: party.name,
+    pricingGroup: party.pricingGroup || 'retail',
+  }));
+
   // تحویل اطلاعات مرتب‌شده به رابط کاربری
   return {
-
     baseCurrencyCode,
-
     currencies,
-
-    products: Array.from(
-      productsById.values()
-    ),
-
+    customers,
+    products: Array.from(productsById.values()),
   };
 
 }
@@ -986,8 +1032,37 @@ function createSalesDraft(
 
   // دریافت نام مشتری
   // پشتیبانی از هر دو نام ورودی برای سازگاری رابط فروش
+  const customerPartyId = typeof input.customerPartyId === 'string'
+    && input.customerPartyId.trim()
+    ? input.customerPartyId.trim()
+    : null;
+  let linkedCustomer = null;
+  if (customerPartyId) {
+    linkedCustomer = database.prepare(`
+      SELECT party.id, party.name, party.pricing_group
+      FROM parties AS party
+      JOIN party_role_assignments AS assignment
+        ON assignment.party_id = party.id
+        AND assignment.role_code = 'customer'
+        AND assignment.is_active = 1
+      WHERE party.id = ? AND party.is_active = 1
+      LIMIT 1
+    `).get(customerPartyId);
+    if (!linkedCustomer) {
+      throw new Error('پرونده مشتری انتخاب‌شده فعال یا معتبر نیست.');
+    }
+  }
+
+  const requestedPricingGroup = input.customerPricingGroup ?? 'retail';
+  if (!['retail', 'wholesale', 'partner'].includes(requestedPricingGroup)) {
+    throw new Error('گروه قیمت‌گذاری فاکتور معتبر نیست.');
+  }
+  const customerPricingGroup = linkedCustomer
+    ? (linkedCustomer.pricing_group || 'retail')
+    : requestedPricingGroup;
+
   const customerName = getOptionalSalesText(
-    input.customerName ?? input.sourcePartyName,
+    linkedCustomer?.name ?? input.customerName ?? input.sourcePartyName,
     'نام مشتری',
     150
   );
@@ -1610,6 +1685,8 @@ function createSalesDraft(
         documentDate,
         itemCount: validatedItems.length,
         customerName,
+        customerPartyId,
+        customerPricingGroup,
       },
       createdAt
     );

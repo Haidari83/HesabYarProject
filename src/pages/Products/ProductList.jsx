@@ -323,11 +323,7 @@ function ProductPriceSummary({
   priceType,
   currencies,
 }) {
-  const prices = getProductUnitPrices(
-    product,
-    unit,
-    priceType
-  );
+  const prices = getProductUnitPrices(product, unit, priceType, customerGroup);
 
   if (prices.length === 0) {
     return <span className="product-price-empty">ثبت نشده</span>;
@@ -373,7 +369,31 @@ function ProductPriceSummary({
   );
 }
 
-// نمایش قیمت فروش هر یک از واحدهای فرعی محصول
+const PRODUCT_CUSTOMER_GROUPS = [
+  { code: 'retail', label: 'عادی و تکی' },
+  { code: 'wholesale', label: 'عمده' },
+  { code: 'partner', label: 'همکار' },
+];
+
+function ProductGroupedSalePrices({ product, unit, currencies }) {
+  return (
+    <div className="product-sale-group-list">
+      {PRODUCT_CUSTOMER_GROUPS.map((group) => (
+        <div className="product-sale-group" key={group.code}>
+          <span>{group.label}</span>
+          <ProductPriceSummary
+            product={product}
+            unit={unit}
+            priceType="sale"
+            currencies={currencies}
+            customerGroup={group.code}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ProductUnitSalePrices({ product, unit, currencies }) {
   return (
     <div className="product-sale-unit-price">
@@ -381,13 +401,7 @@ function ProductUnitSalePrices({ product, unit, currencies }) {
         <strong>{unit.unitName}</strong>
         {unit.unitSymbol && <small>{unit.unitSymbol}</small>}
       </div>
-
-      <ProductPriceSummary
-        product={product}
-        unit={unit}
-        priceType="sale"
-        currencies={currencies}
-      />
+      <ProductGroupedSalePrices product={product} unit={unit} currencies={currencies} />
     </div>
   );
 }
@@ -1011,8 +1025,8 @@ function ProductList({ currentUser }) {
                   <th>قیمت خرید پایه</th>
                   <th>بهای تمام‌شده پایه</th>
                   <th>سود هدف</th>
-                  <th>قیمت فروش پایه</th>
-                  <th>قیمت فروش واحدهای دیگر</th>
+                  <th>قیمت فروش واحد پایه (سه گروه)</th>
+                  <th>قیمت فروش واحدهای دیگر (سه گروه)</th>
                   <th>وضعیت</th>
                   <th>عملیات</th>
                 </tr>
