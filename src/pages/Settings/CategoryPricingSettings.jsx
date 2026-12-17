@@ -25,6 +25,18 @@ function createEmptyRule(group, index = 0) {
   };
 }
 
+function formatNumericInput(value) {
+  const normalized = String(value ?? '')
+    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[٫]/g, '.')
+    .replace(/[٬,\s]/g, '');
+  if (!/^\d+(?:\.\d*)?$/.test(normalized)) return String(value ?? '');
+  const [whole, fraction] = normalized.split('.');
+  const grouped = Number(whole).toLocaleString('en-US');
+  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
+}
+
 function toGroupState(rules = []) {
   return Object.fromEntries(GROUPS.map((group) => [
     group.id,
@@ -496,7 +508,9 @@ function CategoryPricingSettings() {
                           type="text"
                           inputMode="decimal"
                           value={rule.minimumCost}
-                          onChange={(event) => updateRule(rule.id, { minimumCost: event.target.value })}
+                          onChange={(event) => updateRule(rule.id, { minimumCost: event.target.value.replace(/[,٬\s]/g, '') })}
+                          onFocus={(event) => { event.target.value = event.target.value.replace(/[,٬\s]/g, ''); }}
+                          onBlur={(event) => updateRule(rule.id, { minimumCost: formatNumericInput(event.target.value) })}
                           aria-label="آستانه بهای تمام‌شده پایه"
                           disabled={isSaving}
                         />
@@ -523,7 +537,9 @@ function CategoryPricingSettings() {
                           type="text"
                           inputMode="decimal"
                           value={rule.adjustmentValue}
-                          onChange={(event) => updateRule(rule.id, { adjustmentValue: event.target.value })}
+                          onChange={(event) => updateRule(rule.id, { adjustmentValue: event.target.value.replace(/[,٬\s]/g, '') })}
+                          onFocus={(event) => { event.target.value = event.target.value.replace(/[,٬\s]/g, ''); }}
+                          onBlur={(event) => updateRule(rule.id, { adjustmentValue: formatNumericInput(event.target.value) })}
                           aria-label="مقدار افزایش قیمت"
                           disabled={isSaving}
                         />
