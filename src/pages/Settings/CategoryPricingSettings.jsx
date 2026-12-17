@@ -143,7 +143,7 @@ function CategoryPricingSettings() {
       }
       return { ...product, customSalePrices: Array.from(salePrices.values()) };
     })
-    .filter((product) => product.customSalePrices.length > 0)
+    .filter((product) => product.isActive && product.customSalePrices.length > 0)
     .sort((first, second) => first.name.localeCompare(second.name, 'fa'));
   const allCategoriesSelected = Boolean(
     settings?.categories?.length &&
