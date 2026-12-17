@@ -121,7 +121,7 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
       price.priceType === 'sale'
   );
 
-  // اگر قیمت فروش دستی برای ارز مبنا وجود نداشته باشد، قیمت از بهای تمام‌شده و سود هدف ساخته می‌شود.
+  // قواعد دسته‌بندی در صورت رسیدن بهای تمام‌شده به آستانه، قیمت دستی پایه را نیز به‌روزرسانی می‌کنند.
   const baseCurrencyCode = product.baseCurrencyCode;
   const hasManualBasePrice = basePrices.some(
     (price) => price.currencyCode === baseCurrencyCode
@@ -129,12 +129,12 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
   const baseCost = (product.unitCosts || []).find(
     (cost) => cost.currencyCode === baseCurrencyCode
   );
-
-  if (!hasManualBasePrice && baseCost) {
-    const costScaled = BigInt(baseCost.unitCostScaled);
-    const productHasCustomMargin = product.hasCustomProfitMargin ??
-      Number(product.targetProfitMarginBasisPoints ?? 0) > 0;
-    const applicableRule = (product.categoryPricingRules || [])
+  const costScaled = baseCost ? BigInt(baseCost.unitCostScaled) : null;
+  const productHasCustomMargin = product.hasCustomProfitMargin ??
+    Number(product.targetProfitMarginBasisPoints ?? 0) > 0;
+  const applicableRule = costScaled === null
+    ? null
+    : (product.categoryPricingRules || [])
       .filter((rule) =>
         rule.customerGroup === customerGroup &&
         BigInt(rule.minimumCostScaled) <= costScaled
@@ -144,6 +144,19 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
           ? 0
           : first.minimumCostScaled > second.minimumCostScaled ? -1 : 1
       )[0];
+
+  const shouldCalculateFromCost = Boolean(baseCost) && (
+    !hasManualBasePrice ||
+    (!productHasCustomMargin && Boolean(applicableRule))
+  );
+
+  if (shouldCalculateFromCost) {
+    // قیمت دستی فقط وقتی کنار گذاشته می‌شود که قاعده فعال این گروه واجد شرایط باشد.
+    if (!productHasCustomMargin && applicableRule) {
+      for (const [currencyCode] of pricesByCurrency) {
+        if (currencyCode === baseCurrencyCode) pricesByCurrency.delete(currencyCode);
+      }
+    }
 
     let saleScaled;
     let priceSource = 'product-margin';
@@ -946,7 +959,7 @@ function ProductList({ currentUser }) {
                   <th>دسته‌بندی</th>
                   <th>واحد پایه</th>
                   <th>واحدهای دیگر</th>
-                  <th>قیمت خرید پایه</th>
+                  <th title="بهای موزون موجودی یا بهای ثبت‌شده در موجودی اولیه">بهای تمام‌شده پایه</th>
                   <th title="هزینه خرید هر واحد به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی خرید">هزینه تهیه هر واحد</th>
                   <th>سود هدف</th>
                   <th>قیمت فروش تکی</th>
@@ -1014,19 +1027,8 @@ function ProductList({ currentUser }) {
                       </td>
 
                       <td className="product-price-cell">
-                        <ProductPriceSummary
-                          product={product}
-                          unit={baseUnit}
-                          priceType="purchase"
-                          currencies={currencies}
-                        />
-                      </td>
-
-                      <td className="product-price-cell">
                         <ProductCostSummary
                           product={product}
-                          unit={baseUnit}
-                          priceType="sale"
                           currencies={currencies}
                         />
                       </td>
