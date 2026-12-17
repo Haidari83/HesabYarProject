@@ -237,7 +237,7 @@ function BulkProductPricesModal({
               })}
             </div>
 
-            {error && <Alert variant="error">{error}</Alert>}
+            {error && <Alert variant="danger">{error}</Alert>}
 
             {saving && (
               <div className="bulk-prices-progress">
