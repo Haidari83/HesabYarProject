@@ -35,6 +35,7 @@ const { createParty } = partyService;
 const { saveCategoryPricingSettings } = categoryPricingService;
 
 const {
+  getInventoryEntryFormOptions,
   createInventoryEntryDraft,
   postInventoryDocument,
 } = inventoryService;
