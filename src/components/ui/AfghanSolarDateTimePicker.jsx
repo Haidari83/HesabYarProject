@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+
 import DatePicker from 'react-multi-date-picker';
 import TimePicker from 'react-multi-date-picker/plugins/time_picker';
 
@@ -19,7 +21,7 @@ function AfghanSolarDateTimePicker({
   disabled = false,
   id = 'afghan-solar-date-time',
 }) {
-  const pickerValue = toAfghanSolarDateTime(value);
+  const pickerValue = useMemo(() => toAfghanSolarDateTime(value), [value]);
 
   return (
     <div className="afghan-date-time-picker">
