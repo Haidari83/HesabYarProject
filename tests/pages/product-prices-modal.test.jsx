@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import ProductList from '../../src/pages/Products/ProductList.jsx';
@@ -129,6 +129,15 @@ describe('قیمت فروش در فهرست محصولات', () => {
 
     expect(packagePriceInput).toHaveValue('');
     expect(screen.getByLabelText('تاریخ و ساعت شروع اعتبار')).toBeInTheDocument();
+    expect(screen.getByText(/هجری شمسی افغانستان/)).toBeInTheDocument();
+
+    const basePriceInput = screen.getByRole('textbox', {
+      name: 'قیمت فروش کیلوگرام (AFN)',
+    });
+    fireEvent.focus(basePriceInput);
+    expect(basePriceInput.selectionStart).toBe(0);
+    expect(basePriceInput.selectionEnd).toBe(basePriceInput.value.length);
+
     expect(screen.getByText(/معادل محاسبه‌شده: ۱۲۰/)).toBeInTheDocument();
 
     await user.type(packagePriceInput, '130');
