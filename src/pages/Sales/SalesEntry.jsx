@@ -1378,7 +1378,7 @@ function SalesEntry({
       paidBase,
       balanceBase: payableBase - paidBase,
       isOverpaid: paidBase > payableBase + 0.000001,
-      isDiscountOverGross: discountBase > grossBase + 0.000001,
+      isDiscountOverGross,
     };
   }, [
     discountIsValid, discountType, discountRate, discountAmountValue,
