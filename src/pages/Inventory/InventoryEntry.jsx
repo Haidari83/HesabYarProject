@@ -531,8 +531,58 @@ function InventoryEntry() {
     () => formOptions?.paymentSources || formOptions?.paymentAccounts || [],
     [formOptions]
   );
-  const selectedPaymentCurrencyCode =
-    paymentCurrencyCode || formOptions?.baseCurrencyCode || currencies[0]?.code || '';
+
+  function updatePaymentAllocation(allocationId, changes) {
+    setPaymentAllocations((previous) => previous.map((allocation) => (
+      allocation.id === allocationId ? { ...allocation, ...changes } : allocation
+    )));
+  }
+
+  function handlePaymentSourceChange(allocationId, sourceId) {
+    const source = paymentSources.find((item) => item.id === sourceId);
+    updatePaymentAllocation(allocationId, {
+      sourceId,
+      sourceType: source?.sourceType || '',
+      currencyCode: source?.sourceType === 'money_location'
+        ? source.currencyCode
+        : (formOptions?.baseCurrencyCode || currencies[0]?.code || ''),
+      amount: '',
+    });
+  }
+
+  function addPaymentAllocation() {
+    if (paymentAllocations.length >= 20) return;
+    const id = nextPaymentAllocationId.current++;
+    setPaymentAllocations((previous) => [
+      ...previous,
+      { id, sourceId: '', sourceType: '', currencyCode: formOptions?.baseCurrencyCode || '', amount: '' },
+    ]);
+  }
+
+  function removePaymentAllocation(allocationId) {
+    setPaymentAllocations((previous) => previous.length <= 1
+      ? previous
+      : previous.filter((allocation) => allocation.id !== allocationId));
+  }
+
+  function handleSupplierCreated(party) {
+    if (!party?.id || !party?.name) {
+      showToast('error', 'اطلاعات تأمین‌کننده ایجادشده معتبر نیست.');
+      return;
+    }
+
+    setFormOptions((previous) => previous ? ({
+      ...previous,
+      suppliers: [...(previous.suppliers || []).filter((item) => item.id !== party.id), {
+        id: party.id,
+        name: party.name,
+      }].sort((a, b) => a.name.localeCompare(b.name, 'fa')),
+    }) : previous);
+    setSourcePartyId(party.id);
+    setSourcePartyName(party.name);
+    setIsSupplierCreateOpen(false);
+    showToast('success', `تأمین‌کننده «${party.name}» به سند خرید افزوده شد.`);
+  }
 
   function updatePaymentAllocation(allocationId, changes) {
     setPaymentAllocations((previous) => previous.map((allocation) => (
