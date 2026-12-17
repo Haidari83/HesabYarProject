@@ -522,6 +522,9 @@ function SalesEntry({
   const [customerPartyId, setCustomerPartyId] = useState('');
   const [customerPricingGroup, setCustomerPricingGroup] = useState('retail');
   const [isCustomerCreateOpen, setIsCustomerCreateOpen] = useState(false);
+  const [discountPercent, setDiscountPercent] = useState('0');
+  const [paymentAmount, setPaymentAmount] = useState('0');
+  const [paymentMoneyLocationId, setPaymentMoneyLocationId] = useState('');
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
@@ -670,6 +673,7 @@ function SalesEntry({
 
 
         setFormOptions(result);
+        setPaymentMoneyLocationId((previous) => previous || result.moneyLocations?.[0]?.id || '');
         refreshAutoPricesFromOptions(result);
 
         setLoadError('');
@@ -1277,6 +1281,17 @@ function SalesEntry({
   }, [items, currencies]);
 
 
+  const discountRate = Number(discountPercent);
+  const discountIsValid = discountPercent.trim() !== ''
+    && Number.isFinite(discountRate) && discountRate >= 0 && discountRate <= 100;
+  const paymentValue = paymentAmount.trim() === '' ? 0 : Number(paymentAmount);
+  const paymentIsValid = Number.isFinite(paymentValue) && paymentValue >= 0;
+  const discountedTotalsByCurrency = useMemo(() => totalsByCurrency.map((total) => ({
+    ...total,
+    discount: total.total * (discountIsValid ? discountRate / 100 : 0),
+    payable: total.total * (1 - (discountIsValid ? discountRate / 100 : 0)),
+  })), [totalsByCurrency, discountIsValid, discountRate]);
+
   // جمع مقدارها فقط برای واحدهای یکسان؛ واحدهای متفاوت با هم جمع نمی‌شوند.
   const quantityTotalsByUnit = useMemo(() => {
     const totals = new Map();
@@ -1313,6 +1328,10 @@ function SalesEntry({
 
     allItemsComplete &&
 
+    discountIsValid &&
+    paymentIsValid &&
+    (paymentValue === 0 || Boolean(paymentMoneyLocationId)) &&
+
     stockIssues.size === 0
 
   );
@@ -1342,6 +1361,9 @@ function SalesEntry({
       customerName,
       customerPartyId: customerPartyId || null,
       customerPricingGroup,
+      discountPercent: discountPercent || '0',
+      paymentAmount: paymentAmount || '0',
+      paymentMoneyLocationId: paymentMoneyLocationId || null,
 
       sourceInvoiceNumber,
 
@@ -1511,7 +1533,9 @@ function SalesEntry({
   async function handleShareDocument() {
     if (!savedDraft?.id) return;
     const lines = [
-      `فاکتور فروش ${savedDraft.documentNumber}`,
+      `فاکتور فروش ${savedDraft.documentNumber}`, 
+      `تخفیف: ${discountPercent}%`,
+      `پرداخت‌شده: ${paymentAmount} ${formOptions?.baseCurrencyCode || ''}`, 
       `تاریخ: ${documentDate}`,
       `مشتری: ${customerName || 'مشتری عمومی'}`,
       ...items.map((item, index) => {
@@ -1546,6 +1570,9 @@ function SalesEntry({
     setCustomerName('');
     setCustomerPartyId('');
     setCustomerPricingGroup('retail');
+    setDiscountPercent('0');
+    setPaymentAmount('0');
+    setPaymentMoneyLocationId(formOptions?.moneyLocations?.[0]?.id || '');
 
     setSourceInvoiceNumber('');
 
@@ -2325,6 +2352,51 @@ function SalesEntry({
           </div>
 
 
+          <div className="sales-entry__financial-inputs">
+            <FormField className="sales-entry__field" label="تخفیف فاکتور (درصد)">
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                value={discountPercent}
+                onChange={(event) => setDiscountPercent(event.target.value)}
+                aria-invalid={!discountIsValid}
+              />
+            </FormField>
+            <FormField className="sales-entry__field" label={`مبلغ دریافت‌شده (${formOptions?.baseCurrencyCode || ''})`}>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={paymentAmount}
+                onChange={(event) => setPaymentAmount(event.target.value)}
+                disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length}
+                aria-invalid={!paymentIsValid}
+              />
+            </FormField>
+            <FormField className="sales-entry__field" label="واریز به صندوق / بانک">
+              <select
+                value={paymentMoneyLocationId}
+                onChange={(event) => setPaymentMoneyLocationId(event.target.value)}
+                disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length || Number(paymentAmount) <= 0}
+              >
+                <option value="">انتخاب صندوق یا بانک</option>
+                {(formOptions?.moneyLocations || []).map((location) => (
+                  <option key={location.id} value={location.id}>
+                    {location.name} ({location.currencyCode})
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          </div>
+          {Number(paymentAmount) > 0 && !paymentMoneyLocationId && (
+            <Alert variant="warning">برای ثبت دریافت وجه، صندوق یا بانک را انتخاب کن.</Alert>
+          )}
+          {!formOptions?.canReceivePayments && (
+            <p className="sales-entry__summary-note">برای ثبت دریافت وجه، مجوز ثبت تراکنش مالی لازم است.</p>
+          )}
+
           <div className="sales-entry__summary">
 
             <div className="sales-entry__summary-item">
@@ -2342,25 +2414,21 @@ function SalesEntry({
             ))}
 
 
-            {totalsByCurrency.length > 0 ? (
+            {discountedTotalsByCurrency.length > 0 ? (
 
-              totalsByCurrency.map((total) => (
+              discountedTotalsByCurrency.map((total) => (
 
                 <div
                   className="sales-entry__summary-item"
                   key={total.currency.code}
                 >
 
-                  <span>
-                    مبلغ کل به {total.currency.name}
-                  </span>
-
-                  <strong>
-                    {formatSalesCurrency(
-                      total.total,
-                      total.currency
-                    )}
-                  </strong>
+                  <span>مبلغ قبل از تخفیف به {total.currency.name}</span>
+                  <strong>{formatSalesCurrency(total.total, total.currency)}</strong>
+                  <span>تخفیف</span>
+                  <strong>{formatSalesCurrency(total.discount, total.currency)}</strong>
+                  <span>مبلغ قابل پرداخت</span>
+                  <strong>{formatSalesCurrency(total.payable, total.currency)}</strong>
 
                 </div>
 
