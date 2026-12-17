@@ -826,6 +826,7 @@ function selectProducts(database, productId = null) {
       unitPrice: formatScaledPrice(scaled),
       effectiveAt: row.effective_at,
       isVoid: Boolean(row.is_void),
+      isFuture: row.effective_at > priceAsOf,
       createdAt: row.created_at,
     });
   }
