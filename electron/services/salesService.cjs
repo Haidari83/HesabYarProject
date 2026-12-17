@@ -1550,6 +1550,7 @@ function createSalesDraft(
         document_type,
         document_date,
         status,
+        party_id,
 
         source_party_type,
         source_party_name,
@@ -1564,7 +1565,7 @@ function createSalesDraft(
       )
 
       VALUES (
-        ?, ?, 'sale', ?, 'draft',
+        ?, ?, 'sale', ?, 'draft', ?,
         'customer', ?, ?, NULL, ?, ?,
         ?, ?
       )
@@ -1573,6 +1574,7 @@ function createSalesDraft(
       documentId,
       documentNumber,
       documentDate,
+      linkedCustomer?.id ?? null,
 
       customerName,
       sourceInvoiceNumber,
