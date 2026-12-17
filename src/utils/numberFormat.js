@@ -8,7 +8,10 @@ export function formatNumber(value, options = {}) {
     invalidValue = '—',
   } = options ?? {};
 
-  const requestedMaximum = Number(maximumFractionDigits);
+  const requestedMaximum = maximumFractionDigits === null
+    || maximumFractionDigits === undefined
+    ? 2
+    : Number(maximumFractionDigits);
   const effectiveMaximum = Number.isFinite(requestedMaximum)
     ? Math.min(2, Math.max(0, Math.floor(requestedMaximum)))
     : 2;
