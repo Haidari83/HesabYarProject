@@ -126,7 +126,7 @@ function createTestProduct(name = 'کالای آزمون') {
 }
 
 describe('موتور حسابداری یکپارچه', () => {
-  it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات تا نسخه ۶ مهاجرت می‌دهد', () => {
+  it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات تا آخرین نسخه مهاجرت می‌دهد', () => {
     // ستون‌های نسخه‌های ۵ و ۶ حذف می‌شوند تا هر دو مهاجرت افزایشی آزمایش شوند.
     database.exec('ALTER TABLE journal_entries DROP COLUMN loan_id');
     database.exec('ALTER TABLE journal_entries DROP COLUMN loan_due_date');
@@ -167,7 +167,6 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(11);
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all();
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
@@ -190,6 +189,9 @@ describe('موتور حسابداری یکپارچه', () => {
     expect(database.prepare('SELECT id FROM chart_of_accounts WHERE code = ?').get('1109')?.id).toBe('account-1109');
     expect(database.prepare('SELECT id FROM chart_of_accounts WHERE code = ?').get('1203')?.id).toBe('account-1203');
     expect(database.prepare('SELECT account_id FROM account_mappings WHERE mapping_key = ?').get('short_term_loans')?.account_id).toBe('account-2106');
+    expect(database.prepare('SELECT account_id FROM account_mappings WHERE mapping_key = ?').get('long_term_loans')?.account_id).toBe('account-2201');
+    expect(database.prepare('SELECT account_id FROM account_mappings WHERE mapping_key = ?').get('short_term_loan_receivable')?.account_id).toBe('account-1109');
+    expect(database.prepare('SELECT account_id FROM account_mappings WHERE mapping_key = ?').get('long_term_loan_receivable')?.account_id).toBe('account-1203');
     expect(accountCount).toBeGreaterThanOrEqual(60);
     expect(mainCash).toMatchObject({ name: 'صندوق اصلی', currencyCode: 'AFN' });
     expect(publicSupplier?.id).toBe('system-party-public-supplier');
@@ -274,7 +276,7 @@ describe('موتور حسابداری یکپارچه', () => {
       WHERE id = ?
     `);
 
-    expect(migratedVersion).toBe(11);
+    expect(migratedVersion).toBe(SCHEMA_VERSION);
     expect(readPaymentFields.get('migration-v8-draft')).toMatchObject({
       status: 'draft',
       payment_account_id: 'account-1101',
