@@ -1615,6 +1615,7 @@ function saveProductPrices(
 
   const rawPrices = input.prices ?? [];
   const rawRemovals = input.removePrices ?? [];
+  const removeFuturePrices = input.removeFuturePrices === true;
 
   if (
     !Array.isArray(rawPrices) ||
@@ -1903,6 +1904,17 @@ function saveProductPrices(
 
     const changedPrices = [];
     const removedPrices = [];
+    let removedFuturePriceEventCount = 0;
+    const archiveFuturePrices = database.prepare(`
+      UPDATE product_prices
+      SET is_current = 0
+      WHERE product_id = ?
+        AND product_unit_id = ?
+        AND currency_code = ?
+        AND price_type = ?
+        AND is_current = 1
+        AND effective_at > ?
+    `);
 
     for (const price of preparedPrices) {
       const current = findPriceAt.get(
@@ -1974,6 +1986,18 @@ function saveProductPrices(
         effectiveAt,
         previousPriceScaled: Number(current.unit_price_scaled),
       });
+
+      // در حذف کامل قیمت اختصاصی، رویدادهای زمان‌بندی‌شده آینده نیز از حالت جاری خارج می‌شوند.
+      if (removeFuturePrices) {
+        const archived = archiveFuturePrices.run(
+          productId,
+          item.productUnitId,
+          item.currencyCode,
+          item.priceType,
+          effectiveAt
+        );
+        removedFuturePriceEventCount += Number(archived.changes || 0);
+      }
     }
 
     // ثبت رویداد حسابرسی فقط در صورت وقوع تغییر واقعی
@@ -1993,6 +2017,7 @@ function saveProductPrices(
           name: product.name,
           changedPrices,
           removedPrices,
+          removedFuturePriceEventCount,
           effectiveAt,
         },
         createdAt
