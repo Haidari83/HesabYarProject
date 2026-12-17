@@ -153,9 +153,11 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
   if (shouldCalculateFromCost) {
     // قیمت دستی فقط وقتی کنار گذاشته می‌شود که قاعده فعال این گروه واجد شرایط باشد.
     if (!productHasCustomMargin && applicableRule) {
-      for (const [currencyCode] of pricesByCurrency) {
-        if (currencyCode === baseCurrencyCode) pricesByCurrency.delete(currencyCode);
-      }
+      const manualBaseIndex = basePrices.findIndex(
+        (price) => price.currencyCode === baseCurrencyCode
+      );
+      if (manualBaseIndex >= 0) basePrices.splice(manualBaseIndex, 1);
+      if (unit.isBaseUnit) pricesByCurrency.delete(baseCurrencyCode);
     }
 
     let saleScaled;
@@ -232,16 +234,34 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
 // نمایش هزینه تهیه واقعی واحد پایه؛ هزینه خرید به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی.
 function ProductCostSummary({ product, currencies }) {
   const costs = product.unitCosts || [];
-  if (costs.length === 0) {
-    return <span className="product-price-empty">ثبت نشده</span>;
+  const legacyPurchasePrice = costs.length === 0
+    ? product.prices.find((price) =>
+      price.unitId === product.baseUnitId &&
+      price.priceType === 'purchase' &&
+      price.currencyCode === product.baseCurrencyCode
+    )
+    : null;
+  const displayCosts = costs.length > 0
+    ? costs
+    : legacyPurchasePrice
+      ? [{
+        currencyCode: legacyPurchasePrice.currencyCode,
+        unitCost: legacyPurchasePrice.unitPrice,
+        isLastKnown: true,
+        sourceLabel: 'آخرین قیمت خرید؛ هزینه‌های جانبی لحاظ نشده',
+      }]
+      : [];
+
+  if (displayCosts.length === 0) {
+    return <span className="product-price-empty">بهای تمام‌شده در دسترس نیست</span>;
   }
 
   return (
     <div
       className="product-price-list"
-      title="هزینه خرید هر واحد به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی خرید، مانند کرایه حمل."
+      title="بهای هر واحد شامل قیمت موجودی و سهم سرشکن‌شده هزینه‌های جانبی خرید است. برای موجودی اولیه نیز بهای ثبت‌شده در سند افتتاحیه مبنا قرار می‌گیرد."
     >
-      {costs.map((cost) => {
+      {displayCosts.map((cost) => {
         const currency = currencies.find(
           (item) => item.code === cost.currencyCode
         );
@@ -261,9 +281,9 @@ function ProductCostSummary({ product, currencies }) {
             </strong>
             {currency?.symbol && <small>{currency.symbol}</small>}
             <small className="product-price-source">
-              {cost.isLastKnown
-                ? 'آخرین هزینه ثبت‌شده؛ بدون موجودی'
-                : 'میانگین موزون موجودی FIFO'}
+              {cost.sourceLabel || (cost.isLastKnown
+                ? 'آخرین بهای ثبت‌شده؛ بدون موجودی'
+                : 'میانگین موزون موجودی FIFO')}
             </small>
           </div>
         );
