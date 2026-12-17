@@ -124,7 +124,6 @@ function CategoryPricingSettings() {
   const visibleRules = groupRules[activeGroup] || [];
   const productsWithCustomPrices = products
     .map((product) => {
-      const now = Date.now();
       const salePrices = new Map(
         (product.prices || [])
           .filter((price) => price.priceType === 'sale')
@@ -135,7 +134,7 @@ function CategoryPricingSettings() {
         if (
           price.priceType === 'sale' &&
           !price.isVoid &&
-          Date.parse(price.effectiveAt || '') > now
+          price.isFuture
         ) {
           const key = `${price.unitId}|${price.currencyCode}`;
           if (!salePrices.has(key)) salePrices.set(key, price);
