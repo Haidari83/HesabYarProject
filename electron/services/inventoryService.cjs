@@ -533,6 +533,99 @@ function getInventoryEntryFormOptions(
     }
   }
 
+  // فاکتورهای فروش ثبت‌شده و اقلامی که هنوز امکان برگشت دارند.
+  const salesReturnInvoices = documentType === 'sales-return'
+    ? database.prepare(`
+        SELECT
+          sale.id,
+          sale.document_number AS documentNumber,
+          sale.document_date AS documentDate,
+          sale.party_id AS partyId,
+          COALESCE(party.name, sale.source_party_name, 'مشتری عمومی') AS partyName,
+          sale.payment_amount_scaled AS paymentAmountScaled,
+          sale.payment_currency_code AS paymentCurrencyCode,
+          sale.money_location_id AS moneyLocationId,
+          sale.payment_base_amount_scaled AS paymentBaseAmountScaled
+        FROM inventory_documents AS sale
+        LEFT JOIN parties AS party ON party.id = sale.party_id
+        WHERE sale.document_type = 'sale'
+          AND sale.status = 'posted'
+          AND EXISTS (
+            SELECT 1
+            FROM inventory_document_items AS sold
+            WHERE sold.document_id = sale.id
+              AND sold.base_quantity_scaled > COALESCE((
+                SELECT SUM(returned.base_quantity_scaled)
+                FROM sales_return_details AS detail
+                JOIN inventory_documents AS return_doc
+                  ON return_doc.id = detail.return_document_id
+                 AND return_doc.status = 'posted'
+                JOIN inventory_document_items AS returned
+                  ON returned.document_id = return_doc.id
+                 AND returned.product_id = sold.product_id
+                WHERE detail.source_sale_document_id = sale.id
+              ), 0)
+          )
+        ORDER BY sale.document_date DESC, sale.created_at DESC
+        LIMIT 200
+      `).all().map((sale) => {
+        const items = database.prepare(`
+          SELECT
+            sold.id AS saleItemId,
+            sold.product_id AS productId,
+            sold.product_unit_id AS productUnitId,
+            sold.product_name_snapshot AS productName,
+            sold.product_code_snapshot AS productCode,
+            sold.unit_name_snapshot AS unitName,
+            sold.unit_symbol_snapshot AS unitSymbol,
+            sold.conversion_num AS conversionNum,
+            sold.conversion_den AS conversionDen,
+            sold.quantity_scaled AS soldQuantityScaled,
+            sold.base_quantity_scaled AS soldBaseQuantityScaled,
+            sold.unit_price_scaled AS unitPriceScaled,
+            sold.currency_code AS currencyCode,
+            sold.exchange_rate_num AS exchangeRateNum,
+            sold.exchange_rate_den AS exchangeRateDen,
+            COALESCE((
+              SELECT SUM(returned.base_quantity_scaled)
+              FROM sales_return_details AS detail
+              JOIN inventory_documents AS return_doc
+                ON return_doc.id = detail.return_document_id
+               AND return_doc.status = 'posted'
+              JOIN inventory_document_items AS returned
+                ON returned.document_id = return_doc.id
+               AND returned.product_id = sold.product_id
+              WHERE detail.source_sale_document_id = sale.id
+            ), 0) AS returnedBaseQuantityScaled
+          FROM inventory_document_items AS sold
+          WHERE sold.document_id = ?
+          ORDER BY sold.line_number ASC
+        `).all(sale.id).map((item) => {
+          const remainingBase = Math.max(
+            0,
+            Number(item.soldBaseQuantityScaled) - Number(item.returnedBaseQuantityScaled)
+          );
+          const remainingQuantity = remainingBase
+            * Number(item.conversionDen)
+            / Number(item.conversionNum)
+            / 1_000_000;
+          const product = products.find((candidate) => candidate.id === item.productId);
+          const baseUnit = product?.productUnits.find((unit) => unit.isBaseUnit);
+          return {
+            ...item,
+            remainingBaseQuantityScaled: remainingBase,
+            remainingQuantity,
+            returnProductUnitId: baseUnit?.productUnitId || item.productUnitId,
+            returnUnitName: baseUnit?.name || item.unitName,
+            returnUnitSymbol: baseUnit?.symbol || item.unitSymbol,
+            returnUnitPrice: Number(item.unitPriceScaled) / 1_000_000
+              * Number(item.conversionDen) / Number(item.conversionNum),
+          };
+        }).filter((item) => item.remainingBaseQuantityScaled > 0);
+        return { ...sale, items };
+      }).filter((sale) => sale.items.length > 0)
+    : [];
+
   // تحویل اطلاعات آماده‌شده به رابط کاربری
   return {
 
@@ -550,6 +643,7 @@ function getInventoryEntryFormOptions(
     paymentAccounts: paymentSources,
     canCreateParty,
     canCreateFinancialTransaction,
+    salesReturnInvoices,
 
   };
 
