@@ -369,7 +369,7 @@ function CategoryPricingSettings() {
               <tbody>
                 {visibleRules.map((rule) => (
                   <tr key={rule.id}>
-                    <td>
+                    <td data-label="از بهای تمام‌شده پایه">
                       <label className="category-pricing-input">
                         <input
                           type="text"
@@ -382,7 +382,7 @@ function CategoryPricingSettings() {
                         <small>{settings.baseCurrencyCode}</small>
                       </label>
                     </td>
-                    <td>
+                    <td data-label="نوع افزایش قیمت">
                       <select
                         value={rule.adjustmentType}
                         onChange={(event) => updateRule(rule.id, {
@@ -396,7 +396,7 @@ function CategoryPricingSettings() {
                         <option value="fixed">مبلغ ثابت</option>
                       </select>
                     </td>
-                    <td>
+                    <td data-label="مقدار افزایش">
                       <label className="category-pricing-input">
                         <input
                           type="text"
@@ -411,7 +411,7 @@ function CategoryPricingSettings() {
                         </small>
                       </label>
                     </td>
-                    <td>
+                    <td data-label="عملیات">
                       <button
                         type="button"
                         className="category-pricing-remove"
