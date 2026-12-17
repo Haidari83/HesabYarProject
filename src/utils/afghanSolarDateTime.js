@@ -84,7 +84,7 @@ export function toAfghanSolarDateTime(value) {
 export function fromAfghanSolarDateTime(value) {
   if (!value || typeof value.convert !== 'function') return null;
 
-  const date = value.convert(gregorian);
+  const date = new DateObject(value).convert(gregorian);
   const fields = {
     year: String(date.year),
     month: pad(date.month.number),
