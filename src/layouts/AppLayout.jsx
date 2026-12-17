@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import TopBar from '../components/navigation/TopBar';
 import Sidebar from '../components/navigation/Sidebar';
@@ -20,6 +20,19 @@ function AppLayout({
   onLogout = () => { },
   onUserUpdated,
 }) {
+
+  // مرجع ناحیه اسکرول اصلی برنامه
+  const mainContentRef = useRef(null);
+
+  // با تغییر صفحه، همیشه محتوای تازه از ابتدای صفحه نمایش داده شود.
+  // بدون این کار، scrollTop صفحه قبلی در main باقی می‌ماند و ممکن است
+  // بخش‌های بالایی صفحه جدید (از جمله قیمت‌گذاری گروهی) خارج از دید بمانند.
+  useLayoutEffect(() => {
+    if (mainContentRef.current) {
+      mainContentRef.current.scrollTop = 0;
+      mainContentRef.current.scrollLeft = 0;
+    }
+  }, [activeItem]);
 
   // وضعیت جمع‌شدن منوی کناری در دسکتاپ
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -167,7 +180,7 @@ function AppLayout({
 
 
         {/* فضای نمایش صفحه انتخاب‌شده */}
-        <main className="app-layout__main">
+        <main ref={mainContentRef} className="app-layout__main">
           {children}
         </main>
 
