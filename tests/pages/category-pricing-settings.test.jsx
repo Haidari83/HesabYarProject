@@ -146,7 +146,7 @@ describe('تنظیم گروهی قواعد سود و قیمت‌گذاری', () 
       name: 'ثبت قیمت اختصاصی برای کالاهای انتخاب‌شده',
     })).toBeInTheDocument();
     expect(screen.getByText('افغانی')).toBeInTheDocument();
-    expect(screen.getByLabelText('قیمت فروش واحد پایه')).toBeInTheDocument();
+    expect(screen.getByLabelText(/قیمت فروش واحد پایه/)).toBeInTheDocument();
   });
 
 
