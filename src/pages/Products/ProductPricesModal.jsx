@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
+import AfghanSolarDateTimePicker from '../../components/ui/AfghanSolarDateTimePicker';
 import { formatNumber } from '../../utils/numberFormat';
 
 import './product-form-modal.css';
@@ -112,29 +113,6 @@ function calculateDerivedPrice(basePrice, unit, baseUnit) {
   return Number(scaled) / Number(PRICE_SCALE);
 }
 
-function getKabulDateTimeInputValue(date = new Date()) {
-  const values = Object.fromEntries(
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kabul',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(date).map((part) => [part.type, part.value])
-  );
-  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
-}
-
-function parseKabulDateTime(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
-    return null;
-  }
-  const parsed = new Date(`${value}:00+04:30`);
-  return Number.isFinite(parsed.getTime()) ? parsed : null;
-}
-
 function getEffectiveSalePrice(product, unitId, currencyCode, effectiveAt) {
   const history = Array.isArray(product?.priceHistory)
     ? product.priceHistory
@@ -191,7 +169,7 @@ function ProductPricesModal({
     : productUnits;
 
   const [effectiveAtValue, setEffectiveAtValue] = useState(
-    () => getKabulDateTimeInputValue()
+    () => new Date().toISOString()
   );
 
   const [priceValues, setPriceValues] = useState(() =>
@@ -216,8 +194,8 @@ function ProductPricesModal({
 
   function handleEffectiveAtChange(value) {
     setEffectiveAtValue(value);
-    const parsed = parseKabulDateTime(value);
-    if (!parsed) {
+    const parsed = new Date(value);
+    if (!Number.isFinite(parsed.getTime())) {
       setFormError('تاریخ و ساعت شروع اعتبار معتبر نیست.');
       return;
     }
@@ -247,8 +225,8 @@ function ProductPricesModal({
       return;
     }
 
-    const effectiveDate = parseKabulDateTime(effectiveAtValue);
-    if (!effectiveDate) {
+    const effectiveDate = new Date(effectiveAtValue);
+    if (!Number.isFinite(effectiveDate.getTime())) {
       setFormError('تاریخ و ساعت شروع اعتبار معتبر نیست.');
       return;
     }
@@ -371,20 +349,18 @@ function ProductPricesModal({
               </small>
             </div>
 
-            <label className="product-prices-effective-field">
-              <span>تاریخ و ساعت شروع اعتبار (به وقت کابل)</span>
-              <input
-                type="datetime-local"
+            <div className="product-prices-effective-field">
+              <AfghanSolarDateTimePicker
+                id="product-prices-effective-at"
+                label="تاریخ و ساعت شروع اعتبار"
                 value={effectiveAtValue}
-                onChange={(event) => handleEffectiveAtChange(event.target.value)}
-                aria-label="تاریخ و ساعت شروع اعتبار"
-                required
+                onChange={handleEffectiveAtChange}
                 disabled={isSaving}
               />
               <small>
                 قیمت‌های واردشده از این زمان معتبر می‌شوند؛ قیمت قبلی تا پیش از آن حفظ خواهد شد.
               </small>
-            </label>
+            </div>
 
             {currencies.length === 0 && (
               <div className="product-prices-empty">
@@ -428,9 +404,7 @@ function ProductPricesModal({
                             onChange={(event) =>
                               updatePrice(currency.code, unit.unitId, event.target.value)
                             }
-                            onFocus={(event) => {
-                              updatePrice(currency.code, unit.unitId, normalizePriceInput(event.target.value));
-                            }}
+                            onFocus={(event) => event.currentTarget.select()}
                             onBlur={(event) => {
                               const key = `${currency.code}|${unit.unitId}`;
                               setPriceValues((previous) => ({
