@@ -3498,6 +3498,33 @@ function migrateVersion10To11(database) {
 function migrateVersion11To12(database) {
   database.exec('BEGIN IMMEDIATE');
   try {
+    const journalColumns = new Set(
+      database.prepare('PRAGMA table_info(journal_entries)').all()
+        .map((column) => column.name)
+    );
+    if (!journalColumns.has('loan_id')) {
+      database.exec('ALTER TABLE journal_entries ADD COLUMN loan_id TEXT');
+    }
+    if (!journalColumns.has('loan_due_date')) {
+      database.exec(`
+        ALTER TABLE journal_entries
+        ADD COLUMN loan_due_date TEXT CHECK (
+          loan_due_date IS NULL OR
+          (date(loan_due_date) IS NOT NULL AND date(loan_due_date) = loan_due_date)
+        )
+      `);
+    }
+
+    // نقش‌های قرض در دیتابیس‌های ساخته‌شده پیش از نسخه مالی نیز باید موجود باشند.
+    const loanRoleCreatedAt = new Date().toISOString();
+    const insertLoanRole = database.prepare(`
+      INSERT OR IGNORE INTO party_roles (
+        role_code, role_name, is_system_role, is_active, created_at
+      ) VALUES (?, ?, 1, 1, ?)
+    `);
+    insertLoanRole.run('loan_lender', 'قرض‌دهنده', loanRoleCreatedAt);
+    insertLoanRole.run('loan_borrower', 'قرض‌گیرنده', loanRoleCreatedAt);
+
     const inventoryColumns = new Set(
       database.prepare('PRAGMA table_info(inventory_documents)').all()
         .map((column) => column.name)
