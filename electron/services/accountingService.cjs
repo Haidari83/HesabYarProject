@@ -1187,10 +1187,8 @@ function postSalesDocumentAccounting(database, actor, document) {
     const unitPrice = BigInt(item.unit_price_scaled);
     const grossNativeAmount = (quantity * unitPrice + VALUE_SCALE / 2n) / VALUE_SCALE;
     const discountBasisPoints = BigInt(document.discount_basis_points || 0);
-    const nativeAmount = BigInt(roundRatio(
-      grossNativeAmount * (10000n - discountBasisPoints),
-      10000n
-    ));
+    const discountedNumerator = grossNativeAmount * (10000n - discountBasisPoints);
+    const nativeAmount = (discountedNumerator + 5000n) / 10000n;
 
     if (nativeAmount === 0n) continue;
     if (nativeAmount > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`مبلغ ردیف ${item.line_number} فروش خارج از محدوده مجاز است.`);
