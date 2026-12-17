@@ -540,11 +540,11 @@ function InventoryEntry() {
   // نمایش اعلان
   function showToast(type, message) {
 
-    setToast({
+    setToast((previous) => ({
       type,
       message,
-      id: Date.now(),
-    });
+      id: (previous?.id || 0) + 1,
+    }));
 
   }
 
