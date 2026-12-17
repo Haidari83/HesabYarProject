@@ -111,7 +111,6 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     const documentColumns = legacy.prepare('PRAGMA table_info(inventory_documents)').all().map((column) => column.name);
     const migratedCategory = legacy.prepare('SELECT name FROM categories WHERE id = ?').get(category.id);
     const migratedAdmin = legacy.prepare('SELECT username FROM users WHERE id = ?').get(admin.id);
-    legacy.close();
 
     expect(version).toBe(12);
     expect(productColumns).toEqual(expect.arrayContaining([
@@ -126,6 +125,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       .toBe('inventory_document_payments');
     expect(migratedCategory?.name).toBe('دسته پیش از مهاجرت');
     expect(migratedAdmin?.username).toBe('migration_admin');
+    legacy.close();
   });
 
   it('قیمت فروش را از تاریخ و ساعت اثرگذاری انتخاب می‌کند و قیمت قبلی را حفظ می‌کند', () => {
