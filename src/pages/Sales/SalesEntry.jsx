@@ -1717,6 +1717,15 @@ function SalesEntry({
       )}
 
 
+      {savedDraft && (
+        <header className="sales-entry__print-header">
+          <h1>فاکتور فروش</h1>
+          <strong>{savedDraft.documentNumber}</strong>
+          <span>تاریخ: {toPersianDigits(toPersianDate(documentDate)?.format('DD MMMM YYYY') || documentDate)}</span>
+          <span>مشتری: {customerName || 'مشتری عمومی'}</span>
+        </header>
+      )}
+
       <fieldset
         className="sales-entry__fieldset"
         disabled={Boolean(savedDraft) || isSaving || isPosting}
