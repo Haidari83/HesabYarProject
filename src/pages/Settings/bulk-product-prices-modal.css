@@ -1,0 +1,284 @@
+.bulk-prices-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  padding: 18px;
+  overflow: auto;
+  background: rgb(15 23 42 / 55%);
+}
+
+.bulk-prices-page {
+  display: flex;
+  flex-direction: column;
+  width: min(1040px, 100%);
+  max-height: 100%;
+  margin: auto;
+  padding: 22px;
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #f8fafc;
+  box-shadow: 0 24px 70px rgb(15 23 42 / 25%);
+  color: #1e293b;
+}
+
+.bulk-prices-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.bulk-prices-eyebrow {
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.bulk-prices-header h2 {
+  margin: 5px 0;
+  color: #172554;
+  font-size: 17px;
+}
+
+.bulk-prices-header p {
+  max-width: 720px;
+  margin: 0;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.9;
+}
+
+.bulk-prices-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 14px 0;
+  color: #475569;
+  font-size: 11px;
+}
+
+.bulk-prices-summary strong {
+  color: #0f172a;
+}
+
+.bulk-prices-success,
+.bulk-prices-status.success {
+  color: #047857;
+}
+
+.bulk-prices-effective {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #fff;
+  color: #475569;
+  font-size: 11px;
+}
+
+.bulk-prices-effective input {
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: #0f172a;
+  font: inherit;
+}
+
+.bulk-prices-product-list {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.bulk-prices-product-card {
+  padding: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.bulk-prices-product-card.is-saved {
+  border-color: #a7f3d0;
+  background: #f7fefb;
+}
+
+.bulk-prices-product-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.bulk-prices-product-heading > div {
+  display: grid;
+  gap: 4px;
+}
+
+.bulk-prices-product-heading strong {
+  color: #1e293b;
+  font-size: 12px;
+}
+
+.bulk-prices-product-heading small,
+.bulk-prices-unit-note {
+  color: #64748b;
+  font-size: 10px;
+}
+
+.bulk-prices-status {
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.bulk-prices-status.error,
+.bulk-prices-error-text {
+  color: #b91c1c;
+}
+
+.bulk-prices-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.bulk-prices-field {
+  display: grid;
+  gap: 6px;
+  color: #475569;
+  font-size: 10px;
+}
+
+.bulk-prices-field > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bulk-prices-field > span small {
+  color: #94a3b8;
+  direction: ltr;
+}
+
+.bulk-prices-field > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.bulk-prices-field > div:focus-within {
+  border-color: #64748b;
+  box-shadow: 0 0 0 3px rgb(100 116 139 / 12%);
+}
+
+.bulk-prices-field input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #0f172a;
+  font: inherit;
+  font-size: 13px;
+  direction: ltr;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.bulk-prices-field > div > small {
+  color: #64748b;
+  font-size: 10px;
+}
+
+.bulk-prices-unit-note {
+  display: block;
+  margin-top: 10px;
+}
+
+.bulk-prices-error-text {
+  margin: 8px 0 0;
+  font-size: 10px;
+}
+
+.bulk-prices-progress {
+  display: grid;
+  gap: 7px;
+  padding: 10px 0;
+  color: #475569;
+  font-size: 11px;
+}
+
+.bulk-prices-progress progress {
+  width: 100%;
+  height: 7px;
+  accent-color: #0f766e;
+}
+
+.bulk-prices-footer {
+  position: sticky;
+  bottom: -22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: auto -22px -22px;
+  padding: 14px 22px;
+  border-top: 1px solid #e2e8f0;
+  background: rgb(255 255 255 / 96%);
+  backdrop-filter: blur(8px);
+}
+
+.bulk-prices-footer > span {
+  max-width: 420px;
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.bulk-prices-footer > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 650px) {
+  .bulk-prices-backdrop { padding: 0; }
+  .bulk-prices-page {
+    min-height: 100%;
+    max-height: none;
+    padding: 15px;
+    border-radius: 0;
+  }
+  .bulk-prices-header,
+  .bulk-prices-effective,
+  .bulk-prices-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .bulk-prices-footer {
+    bottom: -15px;
+    margin: auto -15px -15px;
+    padding: 12px 15px;
+  }
+  .bulk-prices-footer > div {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}

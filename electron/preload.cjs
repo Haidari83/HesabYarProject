@@ -313,6 +313,8 @@ contextBridge.exposeInMainWorld('hesabyar', {
       ipcRenderer.invoke('category-pricing:get-settings'),
     saveSettings: (input) =>
       ipcRenderer.invoke('category-pricing:save-settings', input),
+    listProducts: () =>
+      ipcRenderer.invoke('category-pricing:products'),
   },
 
   // API مدیریت محصولات
