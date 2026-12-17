@@ -1614,12 +1614,20 @@ function createSalesDraft(
         ? input.paymentMoneyLocationId.trim()
         : '';
       const location = database.prepare(`
-        SELECT id, currency_code, account_id
-        FROM money_locations
-        WHERE id = ? AND is_active = 1
+        SELECT location.id, location.currency_code, location.account_id,
+          currency.minor_unit_digits AS minor_unit_digits
+        FROM money_locations AS location
+        JOIN currencies AS currency ON currency.code = location.currency_code
+        WHERE location.id = ? AND location.is_active = 1
         LIMIT 1
       `).get(requestedLocationId);
       if (!location) throw new Error('برای دریافت وجه، صندوق یا بانک فعال و معتبر انتخاب کن.');
+      parseSalesDecimal(
+        input.paymentAmount,
+        'مبلغ پرداخت‌شده',
+        Number(location.minor_unit_digits),
+        true
+      );
       paymentCurrencyCode = location.currency_code;
       paymentMoneyLocationId = location.id;
       paymentAccountId = location.account_id;
