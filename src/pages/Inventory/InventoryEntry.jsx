@@ -344,11 +344,8 @@ function InventoryEntry() {
         }
 
 
-        // اطلاعات محصولات و ارزها فقط یک بار ذخیره می‌شوند.
-        if (
-          isCurrent &&
-          !hasLoadedFormOptionsRef.current
-        ) {
+        // اطلاعات فرم باید متناسب با نوع سند انتخاب‌شده تازه‌سازی شوند.
+        if (isCurrent) {
 
           setFormOptions(result);
 
