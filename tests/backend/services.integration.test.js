@@ -64,6 +64,13 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
 
     expect(version).toBe(SCHEMA_VERSION)
     expect(SCHEMA_VERSION).toBe(15)
+    const returnTables = database.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sales_return_details', 'sales_return_item_links')"
+    ).all().map((row) => row.name)
+    expect(returnTables).toEqual(expect.arrayContaining([
+      'sales_return_details',
+      'sales_return_item_links',
+    ]))
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
