@@ -229,6 +229,7 @@ function InventoryEntry() {
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
   const [sourceSaleDocumentId, setSourceSaleDocumentId] = useState('');
   const [salesReturnInvoiceSearch, setSalesReturnInvoiceSearch] = useState('');
+  const [isSalesReturnInvoicePickerOpen, setIsSalesReturnInvoicePickerOpen] = useState(false);
   const [returnSettlementMethod, setReturnSettlementMethod] = useState('customer_credit');
   const [returnRefundAmount, setReturnRefundAmount] = useState('');
   const [returnMoneyLocationId, setReturnMoneyLocationId] = useState('');
@@ -1822,15 +1823,31 @@ function InventoryEntry() {
                   <input
                     type="search"
                     value={salesReturnInvoiceSearch}
-                    onChange={(event) => setSalesReturnInvoiceSearch(event.target.value)}
+                    onChange={(event) => {
+                      setSalesReturnInvoiceSearch(event.target.value);
+                      setIsSalesReturnInvoicePickerOpen(true);
+                    }}
+                    onFocus={() => setIsSalesReturnInvoicePickerOpen(true)}
+                    onBlur={() => setIsSalesReturnInvoicePickerOpen(false)}
                     placeholder="شماره فاکتور، نام مشتری یا تاریخ را جست‌وجو کن..."
                     disabled={Boolean(savedDraft)}
+                    autoComplete="off"
+                    aria-expanded={!sourceSaleDocumentId && isSalesReturnInvoicePickerOpen}
                   />
-                  {!sourceSaleDocumentId && (
+                  {!sourceSaleDocumentId && isSalesReturnInvoicePickerOpen && (
                     <div className="entry-return-invoice-results">
                       {filteredSalesReturnInvoices.length ? filteredSalesReturnInvoices.map((sale) => (
-                        <button type="button" key={sale.id} className="entry-return-invoice-option"
-                          onClick={() => handleSourceSaleChange(sale.id)} disabled={Boolean(savedDraft)}>
+                        <button
+                          type="button"
+                          key={sale.id}
+                          className="entry-return-invoice-option"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            handleSourceSaleChange(sale.id);
+                            setIsSalesReturnInvoicePickerOpen(false);
+                          }}
+                          disabled={Boolean(savedDraft)}
+                        >
                           <strong>{sale.documentNumber}</strong>
                           <span>{sale.partyName} — {sale.documentDate}</span>
                         </button>
