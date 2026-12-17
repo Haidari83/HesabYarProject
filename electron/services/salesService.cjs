@@ -1916,7 +1916,15 @@ function postSalesDocument(
         document_date,
         status,
         source_party_name,
-        party_id
+        party_id,
+        discount_basis_points,
+        payment_amount_scaled,
+        payment_currency_code,
+        money_location_id,
+        payment_account_id,
+        payment_exchange_rate_num,
+        payment_exchange_rate_den,
+        payment_base_amount_scaled
       FROM inventory_documents
       WHERE id = ?
       LIMIT 1
