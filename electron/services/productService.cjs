@@ -854,6 +854,25 @@ function selectProducts(database, productId = null) {
 }
 
 
+// دریافت حداقلی اطلاعات کالا برای مدیران قیمت‌گذاری، بدون نیاز به مجوز مشاهده کل فهرست کالاها
+function getProductsForPriceManagement(database, actor) {
+  assertPermission(database, actor, 'products.prices.manage');
+
+  return selectProducts(database)
+    .filter((product) => product.isActive)
+    .map((product) => ({
+      id: product.id,
+      code: product.code,
+      name: product.name,
+      categoryId: product.categoryId,
+      categoryName: product.categoryName,
+      isActive: product.isActive,
+      units: product.units,
+      prices: product.prices,
+      priceHistory: product.priceHistory,
+    }));
+}
+
 // دریافت فهرست محصولات
 function getProducts(database, actor) {
   assertPermission(
@@ -2140,6 +2159,7 @@ function setProductActive(
 
 module.exports = {
   getProducts,
+  getProductsForPriceManagement,
   getProductFormOptions,
   createProduct,
   createProducts,
