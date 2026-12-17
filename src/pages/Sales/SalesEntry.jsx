@@ -20,7 +20,6 @@ import ProductPicker from '../../components/ui/ProductPicker';
 import { formatNumber } from '../../utils/numberFormat';
 
 import {
-  normalizePersianText as normalizeSearch,
   toPersianDigits,
 } from '../../utils/persianText';
 
@@ -733,7 +732,6 @@ function SalesEntry({
         .sort((first, second) => first.name.localeCompare(second.name, 'fa')),
     }) : previous);
     setCustomerPartyId(customer.id);
-    setCustomerName(customer.name);
     handlePricingGroupChange(customer.pricingGroup);
     setIsCustomerCreateOpen(false);
     showToast('success', `مشتری «${customer.name}» به فاکتور افزوده شد.`);
@@ -1608,7 +1606,6 @@ function SalesEntry({
     setPaymentAmount('0');
     setPaymentMoneyLocationId(formOptions?.moneyLocations?.[0]?.id || '');
 
-    setSourceInvoiceNumber('');
 
     setNotes('');
 
