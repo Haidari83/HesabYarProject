@@ -1300,6 +1300,109 @@ function registerIpcHandlers() {
 
     }
   );
+  // تولید PDF فاکتور از اطلاعات ذخیره‌شده؛ فایل به رابط کاربری برای اشتراک‌گذاری امن تحویل می‌شود.
+  ipcMain.handle(
+    'sales:document:pdf',
+    async (event, documentId) => {
+      const actor = requireAuthenticatedSession(event);
+      const document = getSalesDocumentDetails(database, actor, documentId);
+      const baseCurrencyCode = database.prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'base_currency_code'"
+      ).get()?.setting_value || '';
+      const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      })[character]);
+      const number = (value, digits = 2) => new Intl.NumberFormat('fa-AF', {
+        maximumFractionDigits: digits,
+      }).format(Number(value || 0));
+      const currencyLabel = (currency) => currency?.symbol || currency?.code || '';
+      const grossByCurrency = new Map();
+      let grossBase = 0;
+      for (const item of document.items) {
+        const amount = Number(item.lineTotal || 0);
+        const code = item.currency.code;
+        const current = grossByCurrency.get(code) || {
+          code, name: item.currency.name, symbol: currencyLabel(item.currency), amount,
+          rateNum: item.exchangeRateNum, rateDen: item.exchangeRateDen,
+        };
+        current.amount += grossByCurrency.has(code) ? amount : 0;
+        grossByCurrency.set(code, current);
+        grossBase += amount * item.exchangeRateNum / item.exchangeRateDen;
+      }
+      const discountBase = document.discountType === 'amount'
+        ? Number(document.discountAmount || 0)
+        : grossBase * Number(document.discountBasisPoints || 0) / 10000;
+      const payableBase = Math.max(0, grossBase - discountBase);
+      const paidBase = Number(document.paymentBaseAmount || 0);
+      const balanceBase = Math.max(0, payableBase - paidBase);
+      const totalsRows = Array.from(grossByCurrency.values()).map((total) => {
+        const totalBase = total.amount * total.rateNum / total.rateDen;
+        const allocatedDiscountBase = grossBase > 0 ? discountBase * totalBase / grossBase : 0;
+        const discountNative = total.rateNum > 0 ? allocatedDiscountBase * total.rateDen / total.rateNum : 0;
+        return `<tr><td>${escapeHtml(total.name || total.code)}</td><td>${number(total.amount)}</td><td>${number(discountNative)}</td><td>${number(Math.max(0, total.amount - discountNative))} ${escapeHtml(total.symbol)}</td></tr>`;
+      }).join('');
+      const itemsRows = document.items.map((item) => `<tr>
+        <td>${number(item.lineNumber, 0)}</td>
+        <td>${escapeHtml(item.productName)}</td>
+        <td>${escapeHtml(item.unitName)} ${escapeHtml(item.unitSymbol)}</td>
+        <td>${number(item.quantity, 3)}</td>
+        <td>${number(item.unitPrice, item.currency.minorUnitDigits)} ${escapeHtml(currencyLabel(item.currency))}</td>
+        <td>${number(item.lineTotal, item.currency.minorUnitDigits)} ${escapeHtml(currencyLabel(item.currency))}</td>
+      </tr>`).join('');
+      const discountLabel = document.discountType === 'amount'
+        ? `${number(document.discountAmount)} ${escapeHtml(baseCurrencyCode)}`
+        : `${number(Number(document.discountBasisPoints || 0) / 100, 2)}٪`;
+      const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
+        <title>فاکتور فروش ${escapeHtml(document.documentNumber)}</title>
+        <style>
+          @page{size:A4;margin:16mm}*{box-sizing:border-box}body{font-family:Tahoma,"Noto Naskh Arabic",sans-serif;color:#111;font-size:12px;line-height:1.8}
+          h1{font-size:22px;margin:0 0 14px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;border:1px solid #bbb;padding:12px;margin-bottom:16px}
+          table{width:100%;border-collapse:collapse;margin:12px 0 18px}th,td{border:1px solid #bbb;padding:7px;text-align:right}th{background:#f1f1f1}
+          .summary{width:60%;margin-right:auto}.summary td:last-child{font-weight:bold}.notes{border:1px solid #bbb;padding:10px;white-space:pre-wrap}
+          .muted{color:#555;font-size:10px}
+        </style></head><body>
+        <h1>فاکتور فروش</h1>
+        <div class="meta">
+          <div>شماره فاکتور: <strong>${escapeHtml(document.documentNumber)}</strong></div>
+          <div>تاریخ: <strong>${escapeHtml(document.documentDate)}</strong></div>
+          <div>مشتری: <strong>${escapeHtml(document.customerName || 'مشتری عمومی')}</strong></div>
+          <div>وضعیت: <strong>${document.status === 'posted' ? 'ثبت نهایی‌شده' : 'پیش‌نویس'}</strong></div>
+          <div>شماره مرجع: <strong>${escapeHtml(document.sourceInvoiceNumber || '—')}</strong></div>
+        </div>
+        <table><thead><tr><th>ردیف</th><th>کالا</th><th>واحد</th><th>مقدار</th><th>قیمت واحد</th><th>مبلغ</th></tr></thead><tbody>${itemsRows}</tbody></table>
+        <table><thead><tr><th>ارز</th><th>جمع ناخالص</th><th>تخفیف</th><th>خالص</th></tr></thead><tbody>${totalsRows}</tbody></table>
+        <table class="summary"><tbody>
+          <tr><td>تخفیف فاکتور</td><td>${discountLabel}</td></tr>
+          <tr><td>جمع ناخالص به ارز مبنا</td><td>${number(grossBase)} ${escapeHtml(baseCurrencyCode)}</td></tr>
+          <tr><td>مبلغ قابل پرداخت</td><td>${number(payableBase)} ${escapeHtml(baseCurrencyCode)}</td></tr>
+          <tr><td>مبلغ دریافت‌شده</td><td>${number(document.paymentAmount)} ${escapeHtml(document.paymentCurrencyCode || '')}</td></tr>
+          <tr><td>مانده بدهی</td><td>${number(balanceBase)} ${escapeHtml(baseCurrencyCode)}</td></tr>
+        </tbody></table>
+        ${document.notes ? `<h3>توضیحات</h3><div class="notes">${escapeHtml(document.notes)}</div>` : ''}
+        <p class="muted">این فایل از اطلاعات ذخیره‌شده فاکتور در حساب‌یار تهیه شده است.</p>
+        </body></html>`;
+      const pdfWindow = new BrowserWindow({
+        show: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      });
+      try {
+        await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+        const pdf = await pdfWindow.webContents.printToPDF({
+          pageSize: 'A4',
+          printBackground: true,
+          margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 },
+        });
+        return {
+          fileName: `sales-${document.documentNumber}.pdf`,
+          mimeType: 'application/pdf',
+          base64: pdf.toString('base64'),
+        };
+      } finally {
+        if (!pdfWindow.isDestroyed()) pdfWindow.close();
+      }
+    }
+  );
+
   // دریافت اطلاعات لازم برای فرم ورود کالا
   ipcMain.handle(
     'inventory:entry:form-options',
