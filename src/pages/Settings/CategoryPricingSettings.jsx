@@ -88,13 +88,6 @@ function CategoryPricingSettings() {
     return () => clearTimeout(timeoutId);
   }, [toast]);
 
-  const selectedCategories = useMemo(
-    () => (settings?.categories || []).filter(
-      (category) => selectedCategoryIds.includes(category.id)
-    ),
-    [settings, selectedCategoryIds]
-  );
-
   const rulesTemplateCategory = useMemo(
     () => settings?.categories.find(
       (category) => category.id === rulesTemplateCategoryId
@@ -335,7 +328,7 @@ function CategoryPricingSettings() {
           <p>
             این مبلغ فقط قیمت خرید نیست؛ هزینه خرید کالا به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی خرید،
             مانند کرایه حمل است. برای موجودی باقی‌مانده، میانگین موزون لایه‌های FIFO محاسبه می‌شود.
-            اگر موجودی کالا صفر باشد، آخرین هزینه ثبت‌شده فقط به‌عنوان مرجع استفاده می‌شود.
+            اگر موجودی کالا صفر باشد، آخرین هزینه ثبت‌شده به‌عنوان مبنای تخمینی جایگزین می‌شود.
             آستانه‌ها با ارز مبنای سیستم سنجیده می‌شوند.
           </p>
         </div>
