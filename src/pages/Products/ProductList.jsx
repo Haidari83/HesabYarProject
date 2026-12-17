@@ -189,7 +189,7 @@ function getProductUnitPrices(product, unit, priceType) {
       .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
 
-  const conversion = getProductUnitConversion(unit, baseUnit);
+
   if (!conversion) {
     return Array.from(pricesByCurrency.values())
       .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
