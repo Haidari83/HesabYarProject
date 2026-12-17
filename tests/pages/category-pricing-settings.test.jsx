@@ -138,7 +138,16 @@ describe('تنظیم گروهی قواعد سود و قیمت‌گذاری', () 
 
     render(<CategoryPricingSettings />);
 
+    expect(await screen.findByRole('button', {
+      name: 'انتخاب کالاها برای قیمت‌گذاری گروهی',
+    })).toBeInTheDocument();
+    expect(screen.queryByText('کالای آزمایشی')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', {
+      name: 'انتخاب کالاها برای قیمت‌گذاری گروهی',
+    }));
     expect(await screen.findByText('کالای آزمایشی')).toBeInTheDocument();
+
     await user.click(screen.getByRole('checkbox', { name: /کالای آزمایشی/ }));
     await user.click(screen.getByRole('button', { name: 'ثبت قیمت برای کالاهای انتخاب‌شده' }));
 
