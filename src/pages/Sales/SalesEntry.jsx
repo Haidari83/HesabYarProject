@@ -431,6 +431,7 @@ function SalesEntry({
   // وضعیت ثبت نهایی
   const [isPosting, setIsPosting] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
+  const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState(draftId);
   const [isLoadingDraft, setIsLoadingDraft] = useState(Boolean(draftId));
   const loadedDraftIdRef = useRef(null);
@@ -1529,7 +1530,12 @@ function SalesEntry({
   // چاپ نسخه قابل مشاهده فاکتور ذخیره‌شده
   function handlePrintDocument() {
     if (!savedDraft?.id) return;
-    window.print();
+    setIsPrintPreviewOpen(true);
+  }
+
+  function confirmPrintDocument() {
+    setIsPrintPreviewOpen(false);
+    window.setTimeout(() => window.print(), 80);
   }
 
   // ساخت PDF از نسخه ذخیره‌شده و اشتراک‌گذاری فایل همراه متن فاکتور.
@@ -1768,7 +1774,7 @@ function SalesEntry({
           <h1>فاکتور فروش</h1>
           <strong>{savedDraft.documentNumber}</strong>
           <span>تاریخ: {toPersianDigits(toPersianDate(documentDate)?.format('DD MMMM YYYY') || documentDate)}</span>
-          <span>مشتری: {customerName || 'مشتری عمومی'}</span>
+          <span>طرف‌حساب: {formOptions?.customers?.find((party) => party.id === customerPartyId)?.name || 'مشتری عمومی'}</span>
         </header>
       )}
 
@@ -2683,6 +2689,65 @@ function SalesEntry({
 
       </section>
 
+
+      {isPrintPreviewOpen && savedDraft && (
+        <div className="sales-print-preview__backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setIsPrintPreviewOpen(false);
+        }}>
+          <section className="sales-print-preview" role="dialog" aria-modal="true" aria-labelledby="sales-print-preview-title">
+            <div className="sales-print-preview__toolbar">
+              <strong id="sales-print-preview-title">پیش‌نمایش فاکتور چاپی</strong>
+              <div>
+                <Button type="button" variant="secondary" onClick={() => setIsPrintPreviewOpen(false)}>بازگشت</Button>
+                <Button type="button" variant="primary" onClick={confirmPrintDocument}>چاپ فاکتور</Button>
+              </div>
+            </div>
+            <article className="sales-receipt" dir="rtl">
+              <header className="sales-receipt__header">
+                <div className="sales-receipt__brand">فاکتور فروش</div>
+                <h2>فاکتور فروش کالا</h2>
+                <div className="sales-receipt__meta">
+                  <span>شماره فاکتور: <b>{savedDraft.documentNumber}</b></span>
+                  <span>تاریخ: <b>{toPersianDigits(toPersianDate(documentDate)?.format('YYYY/MM/DD') || documentDate)}</b></span>
+                  <span>طرف‌حساب: <b>{formOptions?.customers?.find((party) => party.id === customerPartyId)?.name || 'مشتری عمومی'}</b></span>
+                </div>
+              </header>
+              <div className="sales-receipt__section-title">نام کالا</div>
+              <table className="sales-receipt__items">
+                <thead><tr><th>ردیف</th><th>نام کالا</th><th>تعداد</th><th>واحد</th><th>قیمت کالا</th><th>مبلغ کل</th></tr></thead>
+                <tbody>
+                  {items.map((item, index) => {
+                    const product = activeProducts.find((entry) => entry.id === item.productId);
+                    const unit = product?.productUnits?.find((entry) => entry.productUnitId === item.productUnitId);
+                    const lineAmount = calculateSalesLineAmount(item);
+                    const currency = currencies.find((entry) => entry.code === item.currencyCode);
+                    return <tr key={item.id}>
+                      <td>{toPersianDigits(index + 1)}</td>
+                      <td>{product?.name || item.productSearch || '—'}</td>
+                      <td>{toPersianDigits(formatNumber(Number(item.quantity || 0), SALES_NUMBER_OPTIONS))}</td>
+                      <td>{unit?.name || unit?.symbol || '—'}</td>
+                      <td>{formatSalesCurrency(Number(item.unitPrice || 0), currency)}</td>
+                      <td>{lineAmount === null ? '—' : formatSalesCurrency(lineAmount, currency)}</td>
+                    </tr>;
+                  })}
+                </tbody>
+              </table>
+              <section className="sales-receipt__totals">
+                <div><span>جمع کل اقلام</span><b>{discountedTotalsByCurrency.map((total) => formatSalesCurrency(total.total, total.currency)).join(' / ') || '—'}</b></div>
+                <div><span>تخفیف</span><b>{discountedTotalsByCurrency.map((total) => formatSalesCurrency(total.discount, total.currency)).join(' / ') || '—'}</b></div>
+                <div className="sales-receipt__payable"><span>مبلغ قابل پرداخت</span><b>{discountedTotalsByCurrency.map((total) => formatSalesCurrency(total.payable, total.currency)).join(' / ') || '—'}</b></div>
+                <div><span>مبلغ دریافت‌شده</span><b>{formatSalesCurrency(financialSummaryBase?.paidBase || 0, currencies.find((entry) => entry.code === formOptions?.baseCurrencyCode))}</b></div>
+                <div><span>مانده بدهی</span><b>{formatSalesCurrency(Math.max(0, financialSummaryBase?.balanceBase || 0), currencies.find((entry) => entry.code === formOptions?.baseCurrencyCode))}</b></div>
+              </section>
+              {notes ? <section className="sales-receipt__notes"><b>توضیحات:</b> {notes}</section> : null}
+              <footer className="sales-receipt__footer">
+                <strong>{financialSummaryBase?.balanceBase > 0 ? 'با سپاس از خرید شما' : 'از خرید شما سپاسگزاریم'}</strong>
+                <span>این فاکتور توسط سیستم حسابداری صادر شده است.</span>
+              </footer>
+            </article>
+          </section>
+        </div>
+      )}
 
       {isCustomerCreateOpen && (
         <PartyCreateModal
