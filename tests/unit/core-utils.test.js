@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { joinClasses } from '../../src/utils/joinClasses.js'
 import { createRows } from '../../src/utils/listHelpers.js'
 import { formatNumber } from '../../src/utils/numberFormat.js'
+import { formatDateInTimeZone, formatPersianDate, getTodayGregorianDate } from '../../src/utils/dateUtils.js'
 import {
   normalizePersianText,
   toEnglishDigits,
@@ -40,6 +41,23 @@ describe('توابع عمومی حساب‌یار', () => {
 
   it('ارقام ورودی را به ارقام فارسی تبدیل می‌کند', () => {
     expect(toPersianDigits('120 + 34')).toBe('۱۲۰ + ۳۴')
+  })
+
+  it('تاریخ میلادی را با نام ماه‌های شمسی افغانستان نمایش می‌دهد', () => {
+    expect(formatPersianDate('2026-12-17')).toContain('قوس')
+  })
+
+  it('تاریخ و روز هفته را بر اساس ساعت کابل و تقویم افغانستان نمایش می‌دهد', () => {
+    expect(formatDateInTimeZone('2026-12-17T00:00:00.000Z', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    })).toContain('قوس')
+  })
+
+  it('تاریخ امروز را بر اساس منطقه زمانی کابل استخراج می‌کند', () => {
+    expect(getTodayGregorianDate(new Date('2026-12-16T20:00:00.000Z'))).toBe('2026-12-17')
   })
 
   it('عدد را با locale و تنظیمات خواسته‌شده قالب‌بندی می‌کند', () => {

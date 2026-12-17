@@ -9,6 +9,7 @@ import DataTableShell from '../../components/ui/DataTableShell';
 
 // نمایش مشترک حالت خالی
 import EmptyState from '../../components/ui/EmptyState';
+import { formatDateInTimeZone } from '../../utils/dateUtils';
 
 import './user-management.css';
 
@@ -22,19 +23,13 @@ const INITIAL_FORM = {
   permissions: [],
 };
 
-// تبدیل تاریخ میلادی به تاریخ فارسی
+// نمایش تاریخ ایجاد و آخرین ورود بر اساس تقویم شمسی افغانستان و ساعت کابل
 function formatDate(value) {
-  if (!value) return '—';
-
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) return '—';
-
-  return new Intl.DateTimeFormat('fa-AF', {
+  return formatDateInTimeZone(value, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
-  }).format(date);
+  });
 }
 
 // نمایش نقش کاربر
