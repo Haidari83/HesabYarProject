@@ -344,11 +344,8 @@ function InventoryEntry() {
         }
 
 
-        // اطلاعات محصولات و ارزها فقط یک بار ذخیره می‌شوند.
-        if (
-          isCurrent &&
-          !hasLoadedFormOptionsRef.current
-        ) {
+        // اطلاعات فرم باید متناسب با نوع سند انتخاب‌شده تازه‌سازی شوند.
+        if (isCurrent) {
 
           setFormOptions(result);
 
@@ -1381,7 +1378,7 @@ function InventoryEntry() {
 
     setLoadError('');
 
-    // اگر اطلاعات اولیه دریافت شده‌اند، فقط مجوز بررسی می‌شود.
+    // اگر اطلاعات فرم قبلاً بارگذاری شده‌اند، درخواست تازه بدون صفحه بارگذاری اجرا می‌شود.
     if (hasLoadedFormOptionsRef.current) {
 
       setIsCheckingEntryType(true);

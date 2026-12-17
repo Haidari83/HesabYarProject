@@ -214,6 +214,58 @@ describe('آزمون اولیه بارگذاری صفحات حساب‌یار', 
     })
   })
 
+  it('پس از تغییر نوع سند به برگشت از فروش، فاکتورهای قابل برگشت را نمایش و جست‌وجو می‌کند', async () => {
+    const user = userEvent.setup()
+    const invoices = [
+      {
+        id: 'sale-document-test-1',
+        documentNumber: 'INV-1405-001',
+        partyName: 'مشتری آزمایشی اول',
+        documentDate: '1405-09-25',
+      },
+      {
+        id: 'sale-document-test-2',
+        documentNumber: 'INV-1405-002',
+        partyName: 'مشتری آزمایشی دوم',
+        documentDate: '1405-09-26',
+      },
+    ]
+
+    bridge.inventory.getEntryFormOptions.mockImplementation(async (documentType) => ({
+      products: [],
+      currencies: [],
+      baseCurrencyCode: 'AFN',
+      salesReturnInvoices: documentType === 'sales-return' ? invoices : [],
+    }))
+
+    render(<InventoryEntry />)
+
+    await waitFor(() => {
+      expect(bridge.inventory.getEntryFormOptions).toHaveBeenCalledWith('purchase')
+    })
+
+    await user.click(document.getElementById('entry-type-select'))
+    await user.click(
+      await screen.findByRole('option', { name: 'برگشت از فروش' })
+    )
+
+    await waitFor(() => {
+      expect(bridge.inventory.getEntryFormOptions).toHaveBeenCalledWith('sales-return')
+    })
+
+    expect(await screen.findByText('INV-1405-001')).toBeInTheDocument()
+    expect(screen.getByText('INV-1405-002')).toBeInTheDocument()
+
+    const searchInput = screen.getByPlaceholderText(
+      'شماره فاکتور، نام مشتری یا تاریخ را جست‌وجو کن...'
+    )
+
+    await user.type(searchInput, 'INV-1405-002')
+
+    expect(screen.getByText('INV-1405-002')).toBeInTheDocument()
+    expect(screen.queryByText('INV-1405-001')).not.toBeInTheDocument()
+  })
+
   it('فهرست اسناد انبار را با فیلترهای اولیه درخواست می‌کند', async () => {
     render(<InventoryDocuments />)
 
