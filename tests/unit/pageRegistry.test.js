@@ -37,6 +37,25 @@ describe('کنترل دسترسی صفحات', () => {
     expect(canAccessPage(adminUser, 'dashboard')).toBe(true)
   })
 
+  it('صفحات بدهکاران و بستانکاران را برای کاربر دارای مجوز امور مالی نمایش می‌دهد', () => {
+    const financeUser = {
+      id: 'finance-user',
+      role: 'user',
+      permissions: ['finance.overview.view'],
+    }
+
+    expect(canAccessPage(financeUser, 'debtors')).toBe(true)
+    expect(canAccessPage(financeUser, 'creditors')).toBe(true)
+
+    const accountsGroup = filterNavigationItems(navigationItems, financeUser)
+      .find((item) => item.id === 'accounts')
+
+    expect(accountsGroup?.children.map((item) => item.id)).toEqual([
+      'debtors',
+      'creditors',
+    ])
+  })
+
   it('منو را به صفحات دارای مجوز محدود می‌کند', () => {
     const filtered = filterNavigationItems(navigationItems, ordinaryUser)
     const productsGroup = filtered.find((item) => item.id === 'products')

@@ -88,12 +88,11 @@ function formatScaledProductPrice(value) {
 }
 
 // قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از واحد پایه محاسبه می‌شود.
-// قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از بهای تمام‌شده و سود هدف به دست می‌آید.
-function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail') {
+function getProductUnitPrices(product, unit, priceType) {
   if (!unit?.unitId) return [];
 
   const pricesByCurrency = new Map(
-    (product.prices || [])
+    product.prices
       .filter((price) =>
         price.unitId === unit.unitId &&
         price.priceType === priceType
@@ -101,18 +100,22 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
       .map((price) => [price.currencyCode, price])
   );
 
-  if (priceType !== 'sale') {
+  if (priceType !== 'sale' || unit.isBaseUnit) {
     return Array.from(pricesByCurrency.values())
       .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
 
-  const baseUnit = product.units.find((item) => item.isBaseUnit);
-  if (!baseUnit) {
+  const baseUnit = product.units.find(
+    (item) => item.isBaseUnit
+  );
+  const conversion = getProductUnitConversion(unit, baseUnit);
+
+  if (!conversion) {
     return Array.from(pricesByCurrency.values())
       .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
 
-  const basePrices = (product.prices || []).filter(
+  const basePrices = product.prices.filter(
     (price) =>
       price.unitId === product.baseUnitId &&
       price.priceType === 'sale'
@@ -288,6 +291,44 @@ function ProductPriceSummary({
     customerGroup
   );
 
+  for (const basePrice of basePrices) {
+    // قیمت مستقل این واحد و ارز، محاسبه خودکار را کنار می‌زند.
+    if (pricesByCurrency.has(basePrice.currencyCode)) continue;
+
+    const numerator =
+      BigInt(basePrice.unitPriceScaled) * conversion.numerator;
+    const scaled = (
+      numerator + conversion.denominator / 2n
+    ) / conversion.denominator;
+
+    if (scaled > BigInt(Number.MAX_SAFE_INTEGER)) continue;
+
+    pricesByCurrency.set(basePrice.currencyCode, {
+      ...basePrice,
+      unitId: unit.unitId,
+      unitPriceScaled: Number(scaled),
+      unitPrice: formatScaledProductPrice(scaled),
+      isDerived: true,
+    });
+  }
+
+  return Array.from(pricesByCurrency.values())
+    .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
+}
+
+// نمایش قیمت‌های ثبت‌شده یا محاسبه‌شده برای یک واحد
+function ProductPriceSummary({
+  product,
+  unit,
+  priceType,
+  currencies,
+}) {
+  const prices = getProductUnitPrices(
+    product,
+    unit,
+    priceType
+  );
+
   if (prices.length === 0) {
     return <span className="product-price-empty">ثبت نشده</span>;
   }
@@ -333,13 +374,6 @@ function ProductPriceSummary({
 }
 
 // نمایش قیمت فروش هر یک از واحدهای فرعی محصول
-const CUSTOMER_PRICE_GROUPS = [
-  { id: 'retail', label: 'خرده‌فروشی' },
-  { id: 'wholesale', label: 'عمده‌فروشی' },
-  { id: 'partner', label: 'همکار' },
-];
-
-// نمایش قیمت فروش هر واحد برای هر گروه مشتری.
 function ProductUnitSalePrices({ product, unit, currencies }) {
   return (
     <div className="product-sale-unit-price">
@@ -347,20 +381,13 @@ function ProductUnitSalePrices({ product, unit, currencies }) {
         <strong>{unit.unitName}</strong>
         {unit.unitSymbol && <small>{unit.unitSymbol}</small>}
       </div>
-      <div className="product-sale-group-list">
-        {CUSTOMER_PRICE_GROUPS.map((group) => (
-          <div className="product-sale-group-row" key={group.id}>
-            <span>{group.label}</span>
-            <ProductPriceSummary
-              product={product}
-              unit={unit}
-              priceType="sale"
-              currencies={currencies}
-              customerGroup={group.id}
-            />
-          </div>
-        ))}
-      </div>
+
+      <ProductPriceSummary
+        product={product}
+        unit={unit}
+        priceType="sale"
+        currencies={currencies}
+      />
     </div>
   );
 }
@@ -637,7 +664,7 @@ function ProductList({ currentUser }) {
 
     setProductToManagePrices(null);
     setCreateSuccessMessage(
-`قیمت‌ها و درصد سود هدف محصول «${updatedProduct.name}» با موفقیت به‌روزرسانی شد.`
+      `قیمت‌های فروش محصول «${updatedProduct.name}» با موفقیت به‌روزرسانی شد.`
     );
   }
 
@@ -1061,29 +1088,10 @@ function ProductList({ currentUser }) {
                       <td className="product-price-cell">
                         <ProductCostSummary
                           product={product}
+                          unit={baseUnit}
+                          priceType="sale"
                           currencies={currencies}
                         />
-                      </td>
-
-                      <td className="product-profit-margin-cell">
-                        <ProductProfitMargin product={product} />
-                      </td>
-
-                      <td className="product-price-cell product-group-price-cell">
-                        <div className="product-sale-group-list">
-                          {CUSTOMER_PRICE_GROUPS.map((group) => (
-                            <div className="product-sale-group-row" key={group.id}>
-                              <span>{group.label}</span>
-                              <ProductPriceSummary
-                                product={product}
-                                unit={baseUnit}
-                                priceType="sale"
-                                currencies={currencies}
-                                customerGroup={group.id}
-                              />
-                            </div>
-                          ))}
-                        </div>
                       </td>
 
                       <td className="product-price-cell product-other-unit-price-cell">

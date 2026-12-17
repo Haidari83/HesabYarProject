@@ -580,7 +580,7 @@ function SalesEntry({
 
 
   // همگام‌سازی نرخ‌های خودکار ردیف‌ها با قیمت‌های بازیابی‌شده برای تاریخ فاکتور.
-  const refreshAutoPricesFromOptions = useCallback((options, priceGroup) => {
+  function refreshAutoPricesFromOptions(options) {
     if (!Array.isArray(options?.products)) return;
 
     setItems((previous) => previous.map((item) => {
@@ -597,8 +597,7 @@ function SalesEntry({
       const preferredPrice = getPreferredSalePrice(
         selectedUnit,
         item.currencyCode,
-        options.baseCurrencyCode,
-        priceGroup
+        options.baseCurrencyCode
       );
 
       return {
@@ -607,7 +606,7 @@ function SalesEntry({
         currencyCode: preferredPrice?.currencyCode || options.baseCurrencyCode,
       };
     }));
-  }, []);
+  }
 
   function handleDocumentDateChange(value) {
     setDocumentDate(value);
@@ -667,7 +666,7 @@ function SalesEntry({
 
 
         setFormOptions(result);
-        refreshAutoPricesFromOptions(result, customerPriceGroup);
+        refreshAutoPricesFromOptions(result);
 
         setLoadError('');
 
@@ -701,7 +700,7 @@ function SalesEntry({
       isCurrent = false;
     };
 
-  }, [reloadToken, documentDate, customerPriceGroup, refreshAutoPricesFromOptions]);
+  }, [reloadToken, documentDate]);
 
 
   // حذف خودکار اعلان پس از سه ثانیه

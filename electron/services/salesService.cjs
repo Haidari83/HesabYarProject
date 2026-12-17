@@ -388,7 +388,6 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
     productRows.map((row) => row.category_id)
   );
 
-
   // دریافت قیمت فروش مؤثر در زمان فاکتور؛ قیمت‌های آینده زودتر فعال نمی‌شوند
   const priceRows = database.prepare(`
     WITH ranked_prices AS (
@@ -548,105 +547,48 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
   }
 
 
-  // ساخت قیمت مستقل برای هر گروه؛ قیمت ثبت‌شده دستی همچنان بر قواعد سود اولویت دارد.
-  const customerGroups = ['retail', 'wholesale', 'partner'];
+  // قیمت واحد پایه مرجع محاسبه قیمت سایر واحدها است.
+  // اگر قیمت مستقلی برای واحدی ثبت شده باشد، همان قیمت حفظ می‌شود.
   for (const product of productsById.values()) {
-    const baseUnit = product.productUnits.find((unit) => unit.isBaseUnit);
-    if (!baseUnit) continue;
-
-    const baseCurrencyCost = product.unitCosts.find(
-      (cost) => cost.currencyCode === baseCurrencyCode
+    const baseUnit = product.productUnits.find(
+      (unit) => unit.isBaseUnit
     );
-    const baseCurrency = currencies.find(
-      (currency) => currency.code === baseCurrencyCode
-    );
-    const manualBasePrices = [...baseUnit.salePrices];
 
-    for (const customerGroup of customerGroups) {
-      const groupBasePrices = [...manualBasePrices];
-      const hasBaseCurrencyManualPrice = manualBasePrices.some(
-        (price) => price.currencyCode === baseCurrencyCode
+    if (!baseUnit || baseUnit.salePrices.length === 0) {
+      continue;
+    }
+
+    for (const productUnit of product.productUnits) {
+      if (productUnit.isBaseUnit) continue;
+
+      const existingCurrencies = new Set(
+        productUnit.salePrices.map(
+          (price) => price.currencyCode
+        )
       );
 
-      if (!hasBaseCurrencyManualPrice && baseCurrencyCost) {
-        let unitPriceScaled;
-        let priceSource = 'product-margin';
-        if (product.hasCustomProfitMargin) {
-          unitPriceScaled = calculateSalePriceScaled(
-            baseCurrencyCost.unitCostScaled,
-            product.targetProfitMarginBasisPoints
-          );
-        } else {
-          const rule = getApplicableCategoryPricingRule(
-            product.categoryPricingRules,
-            customerGroup,
-            baseCurrencyCost.unitCostScaled
-          );
-          if (rule) {
-            unitPriceScaled = calculateCategorySalePriceScaled(
-              baseCurrencyCost.unitCostScaled,
-              rule
-            );
-            priceSource = rule.adjustmentType === 'fixed'
-              ? 'category-fixed'
-              : 'category-percentage';
-          } else {
-            unitPriceScaled = calculateSalePriceScaled(
-              baseCurrencyCost.unitCostScaled,
-              0
-            );
-          }
+      for (const basePrice of baseUnit.salePrices) {
+        if (existingCurrencies.has(basePrice.currencyCode)) {
+          continue;
         }
-        groupBasePrices.push({
-          currencyCode: baseCurrencyCode,
-          currencyName: baseCurrency?.name || baseCurrencyCode,
-          currencySymbol: baseCurrency?.symbol || '',
-          minorUnitDigits: baseCurrency?.minorUnitDigits ?? 2,
+
+        const unitPriceScaled = calculateConvertedSalePriceScaled(
+          basePrice.unitPriceScaled,
+          productUnit.conversionNum,
+          productUnit.conversionDen
+        );
+
+        productUnit.salePrices.push({
+          ...basePrice,
           unitPriceScaled,
           unitPrice: unitPriceScaled / Number(VALUE_SCALE),
           isDerived: true,
-          isCostBased: true,
-          priceSource,
         });
       }
 
-      for (const productUnit of product.productUnits) {
-        const manualUnitPrices = [...productUnit.salePrices];
-        // در واحد پایه، قیمت محاسبه‌شده همین گروه را نگه می‌داریم؛
-        // واحدهای فرعی در ادامه از قیمت پایه و ضریب تبدیل استفاده می‌کنند.
-        const unitPrices = productUnit.isBaseUnit
-          ? [...groupBasePrices]
-          : [...manualUnitPrices];
-        const existingCurrencies = new Set(
-          manualUnitPrices.map((price) => price.currencyCode)
-        );
-        if (!productUnit.isBaseUnit) {
-          for (const basePrice of groupBasePrices) {
-            if (existingCurrencies.has(basePrice.currencyCode)) continue;
-            const unitPriceScaled = calculateConvertedSalePriceScaled(
-              basePrice.unitPriceScaled,
-              productUnit.conversionNum,
-              productUnit.conversionDen
-            );
-            unitPrices.push({
-              ...basePrice,
-              unitPriceScaled,
-              unitPrice: unitPriceScaled / Number(VALUE_SCALE),
-              isDerived: true,
-            });
-          }
-        }
-        unitPrices.sort((first, second) =>
-          first.currencyCode.localeCompare(second.currencyCode)
-        );
-        if (!productUnit.salePricesByGroup) productUnit.salePricesByGroup = {};
-        productUnit.salePricesByGroup[customerGroup] = unitPrices;
-      }
-    }
-
-    // سازگاری با کدهای قدیمی فرم فروش؛ قیمت پیش‌فرض برابر خرده‌فروشی است.
-    for (const productUnit of product.productUnits) {
-      productUnit.salePrices = productUnit.salePricesByGroup?.retail || productUnit.salePrices;
+      productUnit.salePrices.sort((first, second) =>
+        first.currencyCode.localeCompare(second.currencyCode)
+      );
     }
   }
 

@@ -63,7 +63,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(9)
+    expect(SCHEMA_VERSION).toBe(11)
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
@@ -367,7 +367,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     database.prepare(
       'UPDATE product_prices SET is_current = 0 WHERE id = ?'
     ).run(purchasePriceRecord.id);
-    database.exec('PRAGMA user_version = 6');
+    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 1}`);
     database.close();
     database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
 

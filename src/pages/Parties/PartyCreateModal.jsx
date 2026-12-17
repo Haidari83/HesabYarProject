@@ -97,6 +97,7 @@ function PartyCreateModal({
   onClose,
   onCreated,
   initialRoles = [],
+  defaultRoles = [],
   fixedRoles = [],
 }) {
 
@@ -115,7 +116,7 @@ function PartyCreateModal({
   // نقش‌های قابل انتخاب از دیتابیس
   const [roleOptions, setRoleOptions] = useState([]);
 
-  const [selectedRoles, setSelectedRoles] = useState(() => [...initialRoles]);
+  const [selectedRoles, setSelectedRoles] = useState(() => [...(initialRoles.length ? initialRoles : defaultRoles)]);
 
   const [isLoadingRoles, setIsLoadingRoles] = useState(true);
 
@@ -236,9 +237,7 @@ function PartyCreateModal({
   // انتخاب یا لغو انتخاب نقش
   function handleRoleChange(roleCode, checked) {
 
-    if (fixedRoles.includes(roleCode) && !checked) {
-      return;
-    }
+    if (fixedRoles.includes(roleCode) && !checked) return;
 
     setSelectedRoles((previous) => {
 
@@ -784,7 +783,7 @@ function PartyCreateModal({
 
       <ModalShell.Header
 
-        title={initialRoles.includes('supplier') ? 'ایجاد تأمین‌کننده جدید' : 'ایجاد طرف‌حساب جدید'}
+        title={(initialRoles.includes('supplier') || defaultRoles.includes('supplier')) ? 'ایجاد تأمین‌کننده جدید' : 'ایجاد طرف‌حساب جدید'}
 
         titleId="party-create-modal-title"
 

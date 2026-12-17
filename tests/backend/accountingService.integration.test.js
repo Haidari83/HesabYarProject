@@ -23,8 +23,10 @@ const {
   createMoneyLocation,
   getAccounts,
   getFinancialReports,
+  getDashboardData,
   getJournalEntries,
   getMoneyLocations,
+  getMoneyLocationLedger,
   getOverview,
   reverseJournalEntry,
 } = accountingService;
@@ -124,7 +126,34 @@ function createTestProduct(name = 'کالای آزمون') {
 }
 
 describe('موتور حسابداری یکپارچه', () => {
-  it('مهاجرت نسخه ۲ را با ساختار حساب‌ها و صندوق اصلی ایجاد می‌کند', () => {
+  it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات تا نسخه ۶ مهاجرت می‌دهد', () => {
+    // ستون‌های نسخه‌های ۵ و ۶ حذف می‌شوند تا هر دو مهاجرت افزایشی آزمایش شوند.
+    database.exec('ALTER TABLE journal_entries DROP COLUMN loan_id');
+    database.exec('ALTER TABLE journal_entries DROP COLUMN loan_due_date');
+
+    // پایگاه داده آماده‌شده را از نظر ساختار داده به شکل یک نصب نسخه ۲ شبیه‌سازی می‌کنیم.
+    database.prepare(`
+      DELETE FROM account_mappings
+      WHERE mapping_key IN (
+        'short_term_loan_receivable',
+        'long_term_loan_receivable',
+        'short_term_loans',
+        'long_term_loans'
+      )
+    `).run();
+
+    // در نسخه ۲ نقش‌های ویژه قرض هنوز وجود نداشتند؛ محدودیت حذف فقط در fixture برداشته می‌شود.
+    database.exec('DROP TRIGGER IF EXISTS prevent_party_role_delete');
+    database.prepare(`
+      DELETE FROM party_roles
+      WHERE role_code IN ('loan_lender', 'loan_borrower')
+    `).run();
+
+    // حساب‌های سیستمی در شبیه‌سازی نسخه ۲ هم باقی می‌مانند.
+    database.exec('PRAGMA user_version = 2');
+    database.close();
+    database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
+
     const version = Number(database.prepare('PRAGMA user_version').get().user_version);
     const accountCount = Number(database.prepare('SELECT COUNT(*) AS count FROM chart_of_accounts').get().count);
     const mainCash = getMoneyLocations(database, admin).find((item) => item.id === 'money-location-main-afn');
@@ -138,9 +167,12 @@ describe('موتور حسابداری یکپارچه', () => {
     `).get();
 
     expect(version).toBe(SCHEMA_VERSION);
-    expect(version).toBe(SCHEMA_VERSION);
+    expect(version).toBe(11);
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all();
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
+      'payment_amount_scaled',
+      'payment_currency_code',
+      'money_location_id',
       'payment_account_id',
       'payment_exchange_rate_num',
       'payment_exchange_rate_den',
@@ -150,9 +182,131 @@ describe('موتور حسابداری یکپارچه', () => {
     expect(database.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_document_charges'"
     ).get()?.name).toBe('inventory_document_charges');
+    const journalColumns = database.prepare('PRAGMA table_info(journal_entries)').all();
+    expect(journalColumns.some((column) => column.name === 'loan_due_date')).toBe(true);
+    expect(journalColumns.some((column) => column.name === 'loan_id')).toBe(true);
+    expect(database.prepare("SELECT role_name FROM party_roles WHERE role_code = 'loan_lender'").get()?.role_name).toBe('قرض‌دهنده');
+    expect(database.prepare("SELECT role_name FROM party_roles WHERE role_code = 'loan_borrower'").get()?.role_name).toBe('قرض‌گیرنده');
+    expect(database.prepare('SELECT id FROM chart_of_accounts WHERE code = ?').get('1109')?.id).toBe('account-1109');
+    expect(database.prepare('SELECT id FROM chart_of_accounts WHERE code = ?').get('1203')?.id).toBe('account-1203');
+    expect(database.prepare('SELECT account_id FROM account_mappings WHERE mapping_key = ?').get('short_term_loans')?.account_id).toBe('account-2106');
     expect(accountCount).toBeGreaterThanOrEqual(60);
     expect(mainCash).toMatchObject({ name: 'صندوق اصلی', currencyCode: 'AFN' });
     expect(publicSupplier?.id).toBe('system-party-public-supplier');
+  });
+
+  it('مهاجرت نسخه ۷ به ۸ را بدون تغییر اسناد ثبت‌شده و لغوشده انجام می‌دهد', () => {
+    const now = new Date().toISOString();
+    const insertLegacyDocument = database.prepare(`
+      INSERT INTO inventory_documents (
+        id,
+        document_number,
+        document_type,
+        document_date,
+        status,
+        payment_amount_scaled,
+        payment_currency_code,
+        money_location_id,
+        created_at,
+        created_by_user_id,
+        posted_at,
+        posted_by_user_id,
+        cancelled_at,
+        cancelled_by_user_id
+      ) VALUES (
+        ?, ?, 'purchase', '2026-12-15', ?,
+        10000000, 'AFN', 'money-location-main-afn',
+        ?, ?, ?, ?, ?, ?
+      )
+    `);
+
+    insertLegacyDocument.run(
+      'migration-v8-draft',
+      'MIG-V8-DRAFT',
+      'draft',
+      now,
+      admin.id,
+      null,
+      null,
+      null,
+      null
+    );
+    insertLegacyDocument.run(
+      'migration-v8-posted',
+      'MIG-V8-POSTED',
+      'posted',
+      now,
+      admin.id,
+      now,
+      admin.id,
+      null,
+      null
+    );
+    insertLegacyDocument.run(
+      'migration-v8-cancelled',
+      'MIG-V8-CANCELLED',
+      'cancelled',
+      now,
+      admin.id,
+      null,
+      null,
+      now,
+      admin.id
+    );
+
+    // شبیه‌سازی دیتابیس نسخه ۷؛ ستون‌های نسخه ۸ در نصب واقعی هنوز وجود ندارند.
+    database.exec('PRAGMA user_version = 7');
+    database.close();
+    database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
+
+    const migratedVersion = Number(
+      database.prepare('PRAGMA user_version').get().user_version
+    );
+    const readPaymentFields = database.prepare(`
+      SELECT
+        status,
+        payment_account_id,
+        payment_exchange_rate_num,
+        payment_exchange_rate_den,
+        payment_base_amount_scaled,
+        has_outstanding_balance
+      FROM inventory_documents
+      WHERE id = ?
+    `);
+
+    expect(migratedVersion).toBe(11);
+    expect(readPaymentFields.get('migration-v8-draft')).toMatchObject({
+      status: 'draft',
+      payment_account_id: 'account-1101',
+      payment_exchange_rate_num: 1,
+      payment_exchange_rate_den: 1,
+      payment_base_amount_scaled: 10000000,
+      has_outstanding_balance: 1,
+    });
+    expect(readPaymentFields.get('migration-v8-posted')).toMatchObject({
+      status: 'posted',
+      payment_account_id: null,
+      payment_exchange_rate_num: null,
+      payment_exchange_rate_den: null,
+      payment_base_amount_scaled: 0,
+      has_outstanding_balance: 0,
+    });
+    expect(readPaymentFields.get('migration-v8-cancelled')).toMatchObject({
+      status: 'cancelled',
+      payment_account_id: null,
+      payment_exchange_rate_num: null,
+      payment_exchange_rate_den: null,
+      payment_base_amount_scaled: 0,
+      has_outstanding_balance: 0,
+    });
+
+    expect(() => database.prepare(`
+      UPDATE inventory_documents
+      SET notes = 'نباید تغییر کند'
+      WHERE id = ?
+    `).run('migration-v8-posted')).toThrow(
+      'Posted or cancelled inventory documents are immutable.'
+    );
   });
 
   it('سند هزینه را تراز می‌کند، مانده‌ها را محاسبه می‌کند و برگشت تکراری را نمی‌پذیرد', () => {
@@ -207,6 +361,331 @@ describe('موتور حسابداری یکپارچه', () => {
 
     const foreignKeyErrors = database.prepare('PRAGMA foreign_key_check').all();
     expect(foreignKeyErrors).toHaveLength(0);
+  });
+
+  it('قرض دریافتی، قرض پرداخت‌شده و بازپرداخت‌ها را مستقل از درآمد و هزینه ثبت می‌کند', () => {
+    addParty({ id: 'loan-lender', code: 'PTY-LOAN-01', name: 'قرض‌دهنده آزمون', role: 'loan_lender' });
+    addParty({ id: 'loan-borrower', code: 'PTY-LOAN-02', name: 'قرض‌گیرنده آزمون', role: 'loan_borrower' });
+    addParty({ id: 'loan-wrong-role', code: 'PTY-LOAN-03', name: 'مشتری بدون نقش قرض', role: 'customer' });
+    const cash = getMoneyLocations(database, admin)[0];
+
+    expect(() => createFinancialVoucher(database, admin, {
+      transactionType: 'loan_received',
+      dueDate: '2027-01-14',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-wrong-role',
+      amount: '10',
+      memo: 'نقش اشتباه برای قرض',
+    })).toThrow('نقش لازم را ندارد');
+
+    expect(() => createFinancialVoucher(database, admin, {
+      transactionType: 'loan_received',
+      dueDate: '2027-01-14',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'system-party-public-customer',
+      amount: '10',
+      memo: 'مشتری عمومی نباید قرض‌دهنده باشد',
+    })).toThrow('نقش لازم را ندارد');
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      amount: '1000',
+      memo: 'سرمایه اولیه آزمون قرض',
+    });
+    createFinancialVoucher(database, admin, {
+      transactionType: 'loan_received',
+      dueDate: '2027-01-14',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-lender',
+      amount: '300',
+      memo: 'دریافت قرض اول',
+    });
+    const firstBorrowedLoanId = database.prepare(
+      "SELECT loan_id FROM journal_entries WHERE memo = 'دریافت قرض اول'"
+    ).get()?.loan_id;
+    createFinancialVoucher(database, admin, {
+      transactionType: 'loan_received',
+      dueDate: '2027-01-14',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-lender',
+      amount: '80',
+      memo: 'دریافت قرض دوم با همان سررسید',
+    });
+    const secondBorrowedLoanId = database.prepare(
+      "SELECT loan_id FROM journal_entries WHERE memo = 'دریافت قرض دوم با همان سررسید'"
+    ).get()?.loan_id;
+    expect(firstBorrowedLoanId).toBeTruthy();
+    expect(secondBorrowedLoanId).toBeTruthy();
+    expect(firstBorrowedLoanId).not.toBe(secondBorrowedLoanId);
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'loan_repayment_made',
+      loanId: firstBorrowedLoanId,
+      loanDueDate: '2027-01-14',
+      loanAccountCode: '2106',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-lender',
+      amount: '100',
+      memo: 'بازپرداخت بخشی از قرض دریافتی',
+    });
+    createFinancialVoucher(database, admin, {
+      transactionType: 'loan_given',
+      dueDate: '2027-01-14',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-borrower',
+      amount: '200',
+      memo: 'پرداخت قرض به طرف‌حساب',
+    });
+    const lentLoanId = database.prepare(
+      "SELECT loan_id FROM journal_entries WHERE memo = 'پرداخت قرض به طرف‌حساب'"
+    ).get()?.loan_id;
+    createFinancialVoucher(database, admin, {
+      transactionType: 'loan_repayment_received',
+      loanId: lentLoanId,
+      loanDueDate: '2027-01-14',
+      loanAccountCode: '1109',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'loan-borrower',
+      amount: '50',
+      memo: 'دریافت بخشی از قرض پرداخت‌شده',
+    });
+
+    const dashboard = getDashboardData(database, admin, {
+      fromDate: '2026-01-01',
+      toDate: '2026-12-14',
+      groupBy: 'month',
+    });
+    const borrowedAccount = getAccounts(database, admin).find((account) => account.code === '2106');
+    const lentAccount = getAccounts(database, admin).find((account) => account.code === '1109');
+
+    expect(borrowedAccount.balanceBase).toBe(280);
+    expect(lentAccount.balanceBase).toBe(150);
+    expect(dashboard.position.cash).toBe(1130);
+    expect(dashboard.position.borrowedLoans).toBe(280);
+    expect(dashboard.position.lentLoans).toBe(150);
+    const openBorrowedLoans = dashboard.outstandingLoans.filter((loan) => loan.direction === 'borrowed');
+    expect(openBorrowedLoans).toHaveLength(2);
+    expect(openBorrowedLoans).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        loanId: firstBorrowedLoanId,
+        accountCode: '2106',
+        partyId: 'loan-lender',
+        loanDueDate: '2027-01-14',
+        balance: 200,
+      }),
+      expect.objectContaining({
+        loanId: secondBorrowedLoanId,
+        accountCode: '2106',
+        partyId: 'loan-lender',
+        loanDueDate: '2027-01-14',
+        balance: 80,
+      }),
+    ]));
+    expect(dashboard.outstandingLoans).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        direction: 'lent',
+        accountCode: '1109',
+        partyId: 'loan-borrower',
+        loanDueDate: '2027-01-14',
+        balance: 150,
+      }),
+    ]));
+    expect(dashboard.performance.revenue).toBe(0);
+    expect(dashboard.performance.expenses).toBe(0);
+    expect(dashboard.balanceSheet.difference).toBe(0);
+    expect(dashboard.transactionHistory.length).toBe(6);
+    expect(dashboard.trends.points).toHaveLength(12);
+  });
+
+  it('انتقال بین صندوق و بانک مانده هر محل را تغییر می‌دهد، نه درآمد یا جریان نقدی خالص را', () => {
+    const cash = getMoneyLocations(database, admin)[0];
+    const bank = createMoneyLocation(database, admin, {
+      name: 'بانک آزمون انتقال',
+      locationType: 'bank',
+      currencyCode: 'AFN',
+      bankName: 'بانک آزمون',
+    });
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      amount: '500',
+      memo: 'تأمین وجه آزمون انتقال',
+    });
+
+    const transfer = createFinancialVoucher(database, admin, {
+      transactionType: 'transfer',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      destinationMoneyLocationId: bank.id,
+      amount: '125',
+      memo: 'انتقال وجه از صندوق به بانک',
+    });
+
+    const dashboard = getDashboardData(database, admin, {
+      fromDate: '2026-01-01',
+      toDate: '2026-12-14',
+      groupBy: 'month',
+    });
+    const balances = getMoneyLocations(database, admin);
+    const cashBalance = balances.find((item) => item.id === cash.id);
+    const bankBalance = balances.find((item) => item.id === bank.id);
+    const sourceLedger = getMoneyLocationLedger(database, admin, {
+      moneyLocationId: cash.id,
+      toDate: '2026-12-14',
+    });
+    const destinationLedger = getMoneyLocationLedger(database, admin, {
+      moneyLocationId: bank.id,
+      toDate: '2026-12-14',
+    });
+
+    expect(transfer.entryNumber).toBeTruthy();
+    expect(cashBalance.balance).toBe(375);
+    expect(bankBalance.balance).toBe(125);
+    expect(dashboard.position.cash).toBe(500);
+    expect(dashboard.performance.revenue).toBe(0);
+    expect(dashboard.performance.expenses).toBe(0);
+    expect(dashboard.cashFlow.inflow).toBe(500);
+    expect(dashboard.cashFlow.outflow).toBe(0);
+    expect(dashboard.trends.totals.cashInflow).toBe(500);
+    expect(dashboard.trends.totals.cashOutflow).toBe(0);
+    expect(sourceLedger.transactions.some((row) =>
+      row.eventType === 'transfer' && row.side === 'credit'
+    )).toBe(true);
+    expect(destinationLedger.transactions.some((row) =>
+      row.eventType === 'transfer' && row.side === 'debit'
+    )).toBe(true);
+    expect(dashboard.balanceSheet.difference).toBe(0);
+  });
+
+  it('مبلغ اضافه در وصول مشتری را بدون تأیید به پیش‌دریافت تبدیل نمی‌کند', () => {
+    addParty({ id: 'customer-extra', code: 'CUS-EXTRA-01', name: 'مشتری اضافه‌پرداخت', role: 'customer' });
+    const cash = getMoneyLocations(database, admin)[0];
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      amount: '100',
+      memo: 'تأمین وجه آزمون پیش‌دریافت',
+    });
+
+    expect(() => createFinancialVoucher(database, admin, {
+      transactionType: 'customer_receipt',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'customer-extra',
+      amount: '20',
+      memo: 'دریافت بیشتر از طلب',
+    })).toThrow('تأیید کن');
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'customer_receipt',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'customer-extra',
+      amount: '20',
+      memo: 'دریافت بیشتر از طلب با تأیید',
+      confirmExcessAdvance: true,
+    });
+
+    const reports = getFinancialReports(database, admin, {
+      fromDate: '2026-01-01',
+      toDate: '2026-12-14',
+    });
+    expect(reports.partyBalances.find((row) => row.accountCode === '2102')?.balance).toBe(20);
+  });
+
+  it('پیش‌پرداخت تأمین‌کننده و پیش‌دریافت مشتری را هنگام ثبت فاکتور تخصیص می‌دهد', () => {
+    addParty({ id: 'supplier-prepay', code: 'SUP-PREPAY-01', name: 'تأمین‌کننده پیش‌پرداخت', role: 'supplier' });
+    addParty({ id: 'customer-advance', code: 'CUS-ADVANCE-01', name: 'مشتری پیش‌پرداخت', role: 'customer' });
+
+    const cash = getMoneyLocations(database, admin)[0];
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      amount: '500',
+      memo: 'سرمایه اولیه آزمون پیش‌پرداخت',
+    });
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'supplier_advance',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'supplier-prepay',
+      amount: '40',
+      memo: 'پیش‌پرداخت خرید کالا',
+    });
+
+    const { product, productUnitId } = createTestProduct('کالای دارای پیش‌پرداخت');
+    const purchase = createInventoryEntryDraft(database, admin, {
+      documentType: 'purchase',
+      documentDate: '2026-12-14',
+          hasOutstandingBalance: true,
+          paymentAmount: '0',
+          paymentCurrencyCode: 'AFN',
+          paymentAccountId: 'account-1101',
+      sourcePartyName: 'تأمین‌کننده پیش‌پرداخت',
+      items: [{
+        productId: product.id,
+        productUnitId,
+        quantity: '10',
+        unitPrice: '10',
+        currencyCode: 'AFN',
+      }],
+    });
+    postInventoryDocument(database, admin, purchase.id);
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'customer_advance',
+      entryDate: '2026-12-14',
+      moneyLocationId: cash.id,
+      partyId: 'customer-advance',
+      amount: '30',
+      memo: 'پیش‌دریافت بابت فروش آتی',
+    });
+
+    const sale = createSalesDraft(database, admin, {
+      documentDate: '2026-12-14',
+      customerName: 'مشتری پیش‌پرداخت',
+      items: [{
+        productId: product.id,
+        productUnitId,
+        quantity: '2',
+        unitPrice: '70',
+        currencyCode: 'AFN',
+      }],
+    });
+    postSalesDocument(database, admin, sale.id);
+
+    const reports = getFinancialReports(database, admin, {
+      fromDate: '2026-01-01',
+      toDate: '2026-12-14',
+    });
+    const partyBalance = (accountCode, partyId) =>
+      reports.partyBalances.find((row) =>
+        row.accountCode === accountCode && row.partyId === partyId
+      )?.balance || 0;
+
+    expect(partyBalance('2101', 'supplier-prepay')).toBe(60);
+    expect(partyBalance('1106', 'supplier-prepay')).toBe(0);
+    expect(partyBalance('1104', 'customer-advance')).toBe(110);
+    expect(partyBalance('2102', 'customer-advance')).toBe(0);
+    expect(reports.profitLoss.revenue).toBe(140);
+    expect(reports.profitLoss.expenses).toBe(20);
+    expect(reports.balanceSheet.difference).toBe(0);
+    expect(reports.trialBalance.difference).toBe(0);
   });
 
   it('خرید و فروش موجودی را در همان تراکنش با حسابداری و FIFO ثبت می‌کند', () => {
@@ -497,13 +976,12 @@ describe('موتور حسابداری یکپارچه', () => {
       memo: 'وجه اولیه آزمون پیش‌پرداخت',
     });
     createFinancialVoucher(database, admin, {
-      transactionType: 'supplier_payment',
+      transactionType: 'supplier_advance',
       entryDate: '2026-12-14',
       moneyLocationId: cash.id,
       partyId: 'supplier-split-pay',
       amount: '40',
       memo: 'پیش‌پرداخت تأمین‌کننده',
-      confirmExcessAdvance: true,
     });
 
     const { product, productUnitId } = createTestProduct('کالای تسویه با پیش‌پرداخت');

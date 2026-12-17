@@ -14,49 +14,13 @@ export const navigationItems = [
     requiredPermission: 'dashboard.view',
   },
 
-  // امور مالی و حسابداری یکپارچه
+  // مدیریت مالی به‌صورت مستقیم در منوی اصلی
   {
-    id: 'finance',
-    label: 'امور مالی',
+    id: 'finance-overview',
+    label: 'مدیریت مالی',
     icon: 'accounts',
-    children: [
-      {
-        id: 'finance-overview',
-        label: 'وضعیت مالی فروشگاه',
-        description: 'نمای کلی موجودی پول، مطالبات، بدهی‌ها، ارزش کالا و سود دوره.',
-        requiredPermission: 'finance.overview.view',
-      },
-      {
-        id: 'finance-accounts',
-        label: 'سرفصل‌های مالی',
-        description: 'مشاهده ساختار حساب‌ها و مانده هر حساب.',
-        requiredPermission: 'finance.accounts.view',
-      },
-      {
-        id: 'finance-journal',
-        label: 'اسناد حسابداری',
-        description: 'مشاهده ثبت‌های مالی خودکار و دستی.',
-        requiredPermission: 'finance.journal.view',
-      },
-      {
-        id: 'finance-money',
-        label: 'صندوق و بانک',
-        description: 'مدیریت محل‌های نگهداری پول و حساب‌های بانکی.',
-        requiredPermission: 'finance.money.view',
-      },
-      {
-        id: 'finance-vouchers',
-        label: 'ثبت دریافت و پرداخت',
-        description: 'ثبت درآمد، هزینه، دریافت از مشتری، پرداخت به تأمین‌کننده و انتقال وجه.',
-        requiredPermission: 'finance.transactions.create',
-      },
-      {
-        id: 'finance-reports',
-        label: 'گزارش‌های مالی',
-        description: 'صورت سود و زیان، وضعیت دارایی و بدهی، تراز آزمایشی، صندوق‌ها و تفصیلی اشخاص.',
-        requiredPermission: 'finance.reports.view',
-      },
-    ],
+    description: 'داشبورد یکپارچه دارایی، بدهی، صندوق‌ها، عملکرد و عملیات مالی.',
+    requiredPermission: 'finance.overview.view',
   },
 
   // محصولات و انبار
@@ -154,24 +118,25 @@ export const navigationItems = [
     requiredPermission: 'parties.view',
   },
 
-  // بدهکاری و طلبکاری
+  // مدیریت اشخاصی که به کسب‌وکار بدهکارند یا کسب‌وکار به آن‌ها بدهکار است
   {
     id: 'accounts',
-    label: 'بدهکاری و طلبکاری',
+    label: 'بدهکاران و بستانکاران',
     icon: 'accounts',
-    adminOnly: true,
     children: [
       {
-        id: 'debts',
-        label: 'بدهکاری‌ها',
-        description: 'مدیریت بدهی‌های اشخاص.'
+        id: 'debtors',
+        label: 'بدهکاران و مطالبات',
+        description: 'مطالبات از مشتریان، قرض‌های پرداخت‌شده و پیش‌پرداخت‌های قابل پیگیری.',
+        requiredPermission: 'finance.overview.view',
       },
       {
-        id: 'receivables',
-        label: 'طلبکاری‌ها',
-        description: 'مدیریت مطالبات و طلب‌ها.'
-      }
-    ]
+        id: 'creditors',
+        label: 'بستانکاران و بدهی‌ها',
+        description: 'بدهی به تأمین‌کنندگان، قرض‌های دریافتی و تعهدات پرداختنی.',
+        requiredPermission: 'finance.overview.view',
+      },
+    ],
   },
 
   // گزارش‌ها

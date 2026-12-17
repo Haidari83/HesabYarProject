@@ -254,6 +254,7 @@
 
 /* اسکرول داخلی بدنه؛ سربرگ و پایین مودال ثابت می‌مانند */
 .ui-modal__body--scroll {
+  min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
 
