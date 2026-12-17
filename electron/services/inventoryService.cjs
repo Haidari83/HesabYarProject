@@ -560,9 +560,9 @@ function getInventoryEntryFormOptions(
                 JOIN inventory_documents AS return_doc
                   ON return_doc.id = detail.return_document_id
                  AND return_doc.status = 'posted'
-                JOIN inventory_document_items AS returned
-                  ON returned.document_id = return_doc.id
-                 AND returned.product_id = sold.product_id
+                JOIN sales_return_item_links AS returned
+                  ON returned.return_item_id = return_doc.id
+                 AND returned.source_sale_item_id = sold.id
                 WHERE detail.source_sale_document_id = sale.id
               ), 0)
           )
@@ -587,14 +587,14 @@ function getInventoryEntryFormOptions(
             sold.exchange_rate_num AS exchangeRateNum,
             sold.exchange_rate_den AS exchangeRateDen,
             COALESCE((
-              SELECT SUM(returned.base_quantity_scaled)
+              SELECT SUM(returned.returned_base_quantity_scaled)
               FROM sales_return_details AS detail
               JOIN inventory_documents AS return_doc
                 ON return_doc.id = detail.return_document_id
                AND return_doc.status = 'posted'
-              JOIN inventory_document_items AS returned
-                ON returned.document_id = return_doc.id
-               AND returned.product_id = sold.product_id
+              JOIN sales_return_item_links AS returned
+                ON returned.return_item_id = return_doc.id
+               AND returned.source_sale_item_id = sold.id
               WHERE detail.source_sale_document_id = sale.id
             ), 0) AS returnedBaseQuantityScaled
           FROM inventory_document_items AS sold
@@ -2657,6 +2657,41 @@ function createInventoryEntryDraft(
 
     }
 
+
+    if (input.documentType === 'sales-return') {
+      database.prepare(`
+        INSERT INTO sales_return_details (
+          return_document_id, source_sale_document_id, settlement_method,
+          return_total_base_scaled, refund_amount_base_scaled,
+          money_location_id, created_at, created_by_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        documentId,
+        sourceSaleDocumentId,
+        returnSettlementMethod,
+        Number(returnTotalBaseScaled),
+        Number(returnRefundAmountBaseScaled),
+        returnMoneyLocationId,
+        createdAt,
+        actor.id
+      );
+      const insertReturnLink = database.prepare(`
+        INSERT INTO sales_return_item_links (
+          return_item_id, return_document_id, source_sale_document_id,
+          source_sale_item_id, product_id, returned_base_quantity_scaled
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of validatedItems) {
+        insertReturnLink.run(
+          item.id,
+          documentId,
+          sourceSaleDocumentId,
+          item.sourceSaleItemId,
+          item.productId,
+          item.baseQuantityScaled
+        );
+      }
+    }
 
     // ثبت هزینه‌های جانبی در جدول مستقل؛ فقط پیش‌نویس قابل ویرایش است.
     const insertAdditionalCost = database.prepare(`
