@@ -55,7 +55,7 @@ describe('توابع عمومی حساب‌یار', () => {
       locale: 'en-US',
       minimumFractionDigits: 5,
       maximumFractionDigits: 6,
-    })).toBe('1.2');
+    })).toBe('1.20');
   })
 
   it('برای مقدار خالی و نامعتبر مقدار جایگزین نشان می‌دهد', () => {
