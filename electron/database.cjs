@@ -3691,14 +3691,53 @@ function migrateVersion11To12(database) {
       END;
     `);
 
-    // بازسازی ارجاع حساب و نرخ اسناد قدیمی؛ فقط مقادیر خالی تکمیل می‌شوند.
+    // حساب‌های قرض اعطایی و نگاشت‌های استاندارد قرض را برای پایگاه‌های قدیمی تکمیل می‌کنیم.
+    const loanAccountCreatedAt = new Date().toISOString();
+    const insertLoanAccount = database.prepare(`
+      INSERT OR IGNORE INTO chart_of_accounts (
+        id, code, name, account_type, normal_side, parent_id,
+        is_postable, is_system, system_key, is_active, created_at
+      ) VALUES (?, ?, ?, 'asset', 'debit', ?, 1, 1, ?, 1, ?)
+    `);
+    for (const [code, name, parentId, systemKey] of [
+      ['1109', 'قرض‌های کوتاه‌مدت دریافتنی', 'account-1100', 'short_term_loan_receivable'],
+      ['1203', 'قرض‌های بلندمدت دریافتنی', 'account-1200', 'long_term_loan_receivable'],
+    ]) {
+      insertLoanAccount.run(
+        `account-${code}`, code, name, parentId, systemKey, loanAccountCreatedAt
+      );
+    }
+
+    const findLoanAccount = database.prepare(
+      'SELECT id FROM chart_of_accounts WHERE code = ? LIMIT 1'
+    );
+    const insertLoanMapping = database.prepare(`
+      INSERT OR IGNORE INTO account_mappings (mapping_key, account_id, updated_at)
+      VALUES (?, ?, ?)
+    `);
+    for (const [mappingKey, accountCode] of [
+      ['short_term_loan_receivable', '1109'],
+      ['long_term_loan_receivable', '1203'],
+      ['short_term_loans', '2106'],
+      ['long_term_loans', '2201'],
+    ]) {
+      const account = findLoanAccount.get(accountCode);
+      if (!account) {
+        throw new Error(`حساب استاندارد قرض با کد ${accountCode} تعریف نشده است.`);
+      }
+      insertLoanMapping.run(mappingKey, account.id, loanAccountCreatedAt);
+    }
+
+    // بازسازی ارجاع حساب و نرخ فقط برای پیش‌نویس‌ها؛ اسناد ثبت‌شده و لغوشده immutable هستند.
     database.exec(`
       UPDATE inventory_documents
       SET payment_account_id = (
         SELECT account_id FROM money_locations
         WHERE money_locations.id = inventory_documents.money_location_id
       )
-      WHERE payment_account_id IS NULL AND money_location_id IS NOT NULL;
+      WHERE payment_account_id IS NULL
+        AND money_location_id IS NOT NULL
+        AND status = 'draft';
 
       UPDATE inventory_documents
       SET
@@ -3712,14 +3751,18 @@ function migrateVersion11To12(database) {
           WHERE inventory_document_items.document_id = inventory_documents.id
           ORDER BY line_number ASC LIMIT 1
         ), 1)
-      WHERE payment_amount_scaled > 0 AND payment_exchange_rate_num IS NULL;
+      WHERE payment_amount_scaled > 0
+        AND payment_exchange_rate_num IS NULL
+        AND status = 'draft';
 
       UPDATE inventory_documents
       SET payment_base_amount_scaled = CAST((
         payment_amount_scaled * COALESCE(payment_exchange_rate_num, 1)
         + COALESCE(payment_exchange_rate_den, 1) / 2
       ) / COALESCE(payment_exchange_rate_den, 1) AS INTEGER)
-      WHERE payment_amount_scaled > 0 AND payment_base_amount_scaled = 0;
+      WHERE payment_amount_scaled > 0
+        AND payment_base_amount_scaled = 0
+        AND status = 'draft';
     `);
 
     database.exec('PRAGMA user_version = 12');
