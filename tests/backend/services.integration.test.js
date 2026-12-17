@@ -74,6 +74,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
       'payment_exchange_rate_den',
       'payment_base_amount_scaled',
       'has_outstanding_balance',
+      'discount_basis_points',
     ]))
     expect(database.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_document_charges'"
@@ -112,7 +113,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     const migratedCategory = legacy.prepare('SELECT name FROM categories WHERE id = ?').get(category.id);
     const migratedAdmin = legacy.prepare('SELECT username FROM users WHERE id = ?').get(admin.id);
 
-    expect(version).toBe(12);
+    expect(version).toBe(13);
     expect(productColumns).toEqual(expect.arrayContaining([
       'target_profit_margin_basis_points',
       'has_custom_profit_margin',
@@ -411,7 +412,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     database.prepare(
       'UPDATE product_prices SET is_current = 0 WHERE id = ?'
     ).run(purchasePriceRecord.id);
-    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 2}`);
+    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 3}`);
     database.close();
     database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
 
