@@ -22,12 +22,10 @@
   border-color: #2684c7;
   box-shadow: 0 0 0 3px rgba(38,132,199,.1);
 }
+/* فهرست کالا خارج از جدول و در لایه مستقل صفحه نمایش داده می‌شود تا بریده نشود. */
 .product-picker__options {
-  position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
-  left: 0;
-  z-index: 1000;
+  position: fixed;
+  z-index: 2000;
   max-height: min(280px, 55vh);
   overflow-y: auto;
   overscroll-behavior: contain;
