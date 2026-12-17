@@ -71,6 +71,7 @@ function CategoryPricingSettings() {
   const [showBulkPriceEditor, setShowBulkPriceEditor] = useState(false);
   const [bulkPricingProducts, setBulkPricingProducts] = useState([]);
   const [showCustomPricing, setShowCustomPricing] = useState(false);
+  const [showBulkPricingPanel, setShowBulkPricingPanel] = useState(false);
   const [productToEditPrices, setProductToEditPrices] = useState(null);
   const [deletingProductId, setDeletingProductId] = useState('');
 
@@ -435,89 +436,109 @@ function CategoryPricingSettings() {
           <div className="category-pricing-custom-heading">
             <div>
               <strong>ایجاد قیمت اختصاصی برای کالاهای دیگر</strong>
-              <p>کالاهایی را که هنوز قیمت فروش اختصاصی ندارند انتخاب کن و قیمت همه را در یک صفحه ثبت کن.</p>
+              <p>برای شروع، فهرست کالاهای فاقد قیمت اختصاصی را باز کن؛ سپس کالاها را انتخاب و قیمت همه را در یک صفحه ثبت کن.</p>
             </div>
-            <span className="category-pricing-available-count">{formatNumber(productsWithoutCustomPrices.length)} کالای بدون قیمت اختصاصی</span>
+            <div className="category-pricing-bulk-heading-actions">
+              <span className="category-pricing-available-count">
+                {formatNumber(productsWithoutCustomPrices.length)} کالای بدون قیمت اختصاصی
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                aria-expanded={showBulkPricingPanel}
+                aria-controls="category-pricing-bulk-products"
+                onClick={() => setShowBulkPricingPanel((value) => !value)}
+              >
+                {showBulkPricingPanel ? 'بستن فهرست کالاها' : 'انتخاب کالاها برای قیمت‌گذاری گروهی'}
+              </Button>
+            </div>
           </div>
-          {productsWithoutCustomPrices.length === 0 ? (
-            <div className="category-pricing-empty">همه کالاهای فعال دارای قیمت اختصاصی هستند یا واحد پایه ندارند.</div>
-          ) : (
-            <>
-              <div className="category-pricing-bulk-toolbar">
-                <input
-                  type="search"
-                  value={customProductSearch}
-                  onChange={(event) => setCustomProductSearch(event.target.value)}
-                  placeholder="جست‌وجوی نام یا کد کالا..."
-                  aria-label="جست‌وجوی کالاهای بدون قیمت اختصاصی"
-                />
-                <div className="category-pricing-selection-actions">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="small"
-                    onClick={() => setSelectedCustomProductIds((previous) => Array.from(new Set([
-                      ...previous,
-                      ...filteredUnpricedProducts.map((product) => product.id),
-                    ])))}
-                    disabled={filteredUnpricedProducts.length === 0 || allFilteredCustomProductsSelected}
-                  >
-                    انتخاب نتایج
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="small"
-                    onClick={() => setSelectedCustomProductIds([])}
-                    disabled={selectedCustomProductIds.length === 0}
-                  >
-                    پاک‌کردن انتخاب
-                  </Button>
+
+          {showBulkPricingPanel && (
+            <div className="category-pricing-bulk-content" id="category-pricing-bulk-products">
+              {productsWithoutCustomPrices.length === 0 ? (
+                <div className="category-pricing-empty">
+                  کالای فعالِ فاقد قیمت اختصاصی و دارای واحد پایه‌ای برای قیمت‌گذاری پیدا نشد.
                 </div>
-              </div>
-              <div className="category-pricing-unpriced-list">
-                {filteredUnpricedProducts.length === 0 ? (
-                  <div className="category-pricing-empty">کالایی با این عبارت پیدا نشد.</div>
-                ) : filteredUnpricedProducts.map((product) => (
-                  <label className="category-pricing-unpriced-item" key={product.id}>
+              ) : (
+                <>
+                  <div className="category-pricing-bulk-toolbar">
                     <input
-                      type="checkbox"
-                      checked={selectedCustomProductIds.includes(product.id)}
-                      onChange={(event) => setSelectedCustomProductIds((previous) =>
-                        event.target.checked
-                          ? [...previous, product.id]
-                          : previous.filter((id) => id !== product.id)
-                      )}
+                      type="search"
+                      value={customProductSearch}
+                      onChange={(event) => setCustomProductSearch(event.target.value)}
+                      placeholder="جست‌وجوی نام یا کد کالا..."
+                      aria-label="جست‌وجوی کالاهای بدون قیمت اختصاصی"
                     />
-                    <span>
-                      <strong>{product.name}</strong>
-                      <small>{product.code} · {product.categoryName || 'بدون دسته‌بندی'}</small>
-                    </span>
-                    <small>{product.units.find((unit) => unit.isBaseUnit)?.unitName || 'واحد پایه نامشخص'}</small>
-                  </label>
-                ))}
-              </div>
-              <div className="category-pricing-bulk-footer">
-                <span>{formatNumber(selectedCustomProductIds.length)} کالا انتخاب شده</span>
-                <Button
-                  type="button"
-                  onClick={() => {
-                    setBulkPricingProducts(productsWithoutCustomPrices.filter((product) =>
-                      selectedCustomProductIds.includes(product.id)
-                    ));
-                    setShowBulkPriceEditor(true);
-                  }}
-                  disabled={selectedCustomProductIds.length === 0 || currencies.length === 0}
-                >
-                  ثبت قیمت برای کالاهای انتخاب‌شده
-                </Button>
-              </div>
-              {currencies.length === 0 && (
-                <p className="category-pricing-currency-warning">
-                  ارز فعالی پیدا نشد. برای قیمت‌گذاری، ابتدا دست‌کم یک ارز را در تنظیمات ارزها فعال کن.
-                </p>
+                    <div className="category-pricing-selection-actions">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="small"
+                        onClick={() => setSelectedCustomProductIds((previous) => Array.from(new Set([
+                          ...previous,
+                          ...filteredUnpricedProducts.map((product) => product.id),
+                        ])))}
+                        disabled={filteredUnpricedProducts.length === 0 || allFilteredCustomProductsSelected}
+                      >
+                        انتخاب نتایج
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="small"
+                        onClick={() => setSelectedCustomProductIds([])}
+                        disabled={selectedCustomProductIds.length === 0}
+                      >
+                        پاک‌کردن انتخاب
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="category-pricing-unpriced-list">
+                    {filteredUnpricedProducts.length === 0 ? (
+                      <div className="category-pricing-empty">کالایی با این عبارت پیدا نشد.</div>
+                    ) : filteredUnpricedProducts.map((product) => (
+                      <label className="category-pricing-unpriced-item" key={product.id}>
+                        <input
+                          type="checkbox"
+                          checked={selectedCustomProductIds.includes(product.id)}
+                          onChange={(event) => setSelectedCustomProductIds((previous) =>
+                            event.target.checked
+                              ? [...previous, product.id]
+                              : previous.filter((id) => id !== product.id)
+                          )}
+                        />
+                        <span>
+                          <strong>{product.name}</strong>
+                          <small>{product.code} · {product.categoryName || 'بدون دسته‌بندی'}</small>
+                        </span>
+                        <small>{product.units.find((unit) => unit.isBaseUnit)?.unitName || 'واحد پایه نامشخص'}</small>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="category-pricing-bulk-footer">
+                    <span>{formatNumber(selectedCustomProductIds.length)} کالا انتخاب شده</span>
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        setBulkPricingProducts(productsWithoutCustomPrices.filter((product) =>
+                          selectedCustomProductIds.includes(product.id)
+                        ));
+                        setShowBulkPriceEditor(true);
+                      }}
+                      disabled={selectedCustomProductIds.length === 0 || currencies.length === 0}
+                    >
+                      ثبت قیمت برای کالاهای انتخاب‌شده
+                    </Button>
+                  </div>
+                  {currencies.length === 0 && (
+                    <p className="category-pricing-currency-warning">
+                      ارز فعالی پیدا نشد. برای قیمت‌گذاری، ابتدا دست‌کم یک ارز را در تنظیمات ارزها فعال کن.
+                    </p>
+                  )}
+                </>
               )}
-            </>
+            </div>
           )}
         </section>
 
@@ -656,7 +677,7 @@ function CategoryPricingSettings() {
                           inputMode="decimal"
                           value={rule.minimumCost}
                           onChange={(event) => updateRule(rule.id, { minimumCost: event.target.value.replace(/[,٬\s]/g, '') })}
-                          onFocus={(event) => { event.target.value = event.target.value.replace(/[,٬\s]/g, ''); }}
+                          onFocus={(event) => { event.currentTarget.value = event.currentTarget.value.replace(/[,٬\s]/g, ''); event.currentTarget.select(); }}
                           onBlur={(event) => {
                             const formatted = formatNumericInput(event.target.value);
                             if (formatted !== event.target.value) updateRule(rule.id, { minimumCost: formatted });
@@ -688,7 +709,7 @@ function CategoryPricingSettings() {
                           inputMode="decimal"
                           value={rule.adjustmentValue}
                           onChange={(event) => updateRule(rule.id, { adjustmentValue: event.target.value.replace(/[,٬\s]/g, '') })}
-                          onFocus={(event) => { event.target.value = event.target.value.replace(/[,٬\s]/g, ''); }}
+                          onFocus={(event) => { event.currentTarget.value = event.currentTarget.value.replace(/[,٬\s]/g, ''); event.currentTarget.select(); }}
                           onBlur={(event) => {
                             const formatted = formatNumericInput(event.target.value);
                             if (formatted !== event.target.value) updateRule(rule.id, { adjustmentValue: formatted });
