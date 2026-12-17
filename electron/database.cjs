@@ -3123,6 +3123,7 @@ function migrateVersion3To4(database) {
         ), 1)
       WHERE payment_amount_scaled > 0
         AND payment_exchange_rate_num IS NULL
+        AND status = 'draft'
     `);
 
     database.exec(`
@@ -3134,13 +3135,16 @@ function migrateVersion3To4(database) {
           + payment_exchange_rate_den / 2
         ) / payment_exchange_rate_den AS INTEGER)
       END
-      WHERE payment_base_amount_scaled = 0 AND payment_amount_scaled > 0
+      WHERE payment_base_amount_scaled = 0
+        AND payment_amount_scaled > 0
+        AND status = 'draft'
     `);
 
     database.exec(`
       UPDATE inventory_documents
       SET has_outstanding_balance = 1
       WHERE document_type = 'purchase'
+        AND status = 'draft'
     `);
 
     database.exec(`
