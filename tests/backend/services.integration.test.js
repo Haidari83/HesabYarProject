@@ -113,7 +113,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     const migratedCategory = legacy.prepare('SELECT name FROM categories WHERE id = ?').get(category.id);
     const migratedAdmin = legacy.prepare('SELECT username FROM users WHERE id = ?').get(admin.id);
 
-    expect(version).toBe(13);
+    expect(version).toBe(14);
     expect(productColumns).toEqual(expect.arrayContaining([
       'target_profit_margin_basis_points',
       'has_custom_profit_margin',
