@@ -20,7 +20,7 @@ import salesService from '../../electron/services/salesService.cjs';
 const { openDatabase } = databaseModule;
 const { createInitialAdmin } = authService;
 const { createCategory } = categoryService;
-const { createProduct } = productService;
+const { createProduct, getProducts } = productService;
 const { saveCategoryPricingSettings, getCategoryPricingSettings } = categoryPricingService;
 const { createInventoryEntryDraft, postInventoryDocument } = inventoryService;
 const { getSalesFormOptions, createSalesDraft } = salesService;
@@ -139,6 +139,75 @@ describe('قواعد سود پلکانی دسته‌بندی', () => {
       'SELECT customer_price_group FROM inventory_documents WHERE id = ?'
     ).get(saleDraft.id);
     expect(savedGroup.customer_price_group).toBe('partner');
+  });
+
+  it('بهای موجودی اولیه را مبنای قیمت‌گذاری قرار می‌دهد و قاعده دسته را بر قیمت دستی پایه مقدم می‌کند', () => {
+    const admin = createInitialAdmin(database, adminInput).user;
+    const category = createCategory(database, admin, {
+      name: 'دسته موجودی اولیه',
+      description: 'آزمون بهای موجودی افتتاحیه و قیمت‌گذاری',
+    });
+    const baseUnit = database.prepare(
+      "SELECT id FROM units WHERE code = 'KG' AND is_active = 1"
+    ).get();
+    const product = createProduct(database, admin, {
+      name: 'کالای موجودی اولیه با قیمت دستی',
+      categoryId: category.id,
+      baseUnitId: baseUnit.id,
+      unitOptions: [],
+      prices: [{
+        unitId: baseUnit.id,
+        currencyCode: 'AFN',
+        priceType: 'sale',
+        unitPrice: '30',
+      }],
+    });
+    const productBaseUnit = product.units.find((unit) => unit.isBaseUnit);
+
+    const draft = createInventoryEntryDraft(database, admin, {
+      documentType: 'opening',
+      documentDate: '2026-12-17',
+      reason: 'ثبت موجودی اول دوره',
+      items: [{
+        productId: product.id,
+        productUnitId: productBaseUnit.productUnitId,
+        quantity: '10',
+        unitPrice: '30',
+        currencyCode: 'AFN',
+      }],
+    });
+    postInventoryDocument(database, admin, draft.id);
+
+    saveCategoryPricingSettings(database, admin, {
+      categoryId: category.id,
+      rules: [
+        { customerGroup: 'retail', minimumCost: '20', adjustmentType: 'percentage', adjustmentValue: '20' },
+      ],
+    });
+
+    const products = getProducts(database, admin);
+    const listedProduct = products.find((item) => item.id === product.id);
+    expect(listedProduct.unitCosts).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        currencyCode: 'AFN',
+        unitCost: 30,
+        isWeightedAverage: true,
+      }),
+    ]));
+
+    const options = getSalesFormOptions(
+      database,
+      admin,
+      '2026-12-18T00:00:00.000Z'
+    );
+    const salesProduct = options.products.find((item) => item.id === product.id);
+    const listedBaseUnit = salesProduct.productUnits.find((unit) => unit.isBaseUnit);
+    const retailPrice = listedBaseUnit.salePricesByGroup.retail.find(
+      (price) => price.currencyCode === 'AFN'
+    );
+
+    expect(retailPrice.unitPrice).toBe(36);
+    expect(retailPrice.isCostBased).toBe(true);
   });
 
   it('یک مجموعه قاعده را هم‌زمان روی چند دسته‌بندی اعمال می‌کند', () => {
