@@ -47,6 +47,17 @@ const {
   getSalesDocumentDetails,
 } = salesService;
 
+function createSalesTestCustomer(admin, name) {
+  return createParty(database, admin, {
+    name,
+    partyType: 'person',
+    pricingGroup: 'retail',
+    roles: ['customer'],
+    contacts: [],
+  });
+}
+
+
 const adminInput = {
   displayName: 'مدیر فروش آزمایشی',
   username: 'salesadmin',
@@ -581,6 +592,7 @@ describe('سرویس فروش حساب‌یار', () => {
           documentDate: '2026-11-28',
 
           customerName: 'مشتری آزمایشی',
+          customerPartyId: createSalesTestCustomer(admin, 'مشتری آزمایشی').id,
 
           sourceInvoiceNumber: 'CUSTOMER-REF-001',
 
@@ -712,6 +724,9 @@ describe('سرویس فروش حساب‌یار', () => {
             documentDate: '2026-11-28',
 
             customerName: 'مشتری دوم',
+          customerPartyId: createSalesTestCustomer(admin, 'مشتری دوم').id,
+          customerPartyId: createSalesTestCustomer(admin, 'مشتری دوم').id,
+          customerPartyId: createSalesTestCustomer(admin, 'مشتری دوم').id,
 
             items: [
               {
@@ -909,6 +924,8 @@ describe('سرویس فروش حساب‌یار', () => {
         {
           documentDate: '2026-11-28',
           customerName: 'مشتری اول',
+          customerPartyId: createSalesTestCustomer(admin, 'مشتری اول').id,
+          customerPartyId: createSalesTestCustomer(admin, 'مشتری اول').id,
 
           items: [
             {
@@ -1209,6 +1226,7 @@ describe('سرویس فروش حساب‌یار', () => {
         {
           documentDate: '2026-11-28',
           customerName: 'مشتری آزمون',
+          customerPartyId: createSalesTestCustomer(admin, 'مشتری آزمون').id,
 
           items: [
             {
