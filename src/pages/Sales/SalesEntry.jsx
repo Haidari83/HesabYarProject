@@ -1543,7 +1543,7 @@ function SalesEntry({
         const unit = getItemUnit(item, product);
         return `${index + 1}. ${product?.name || 'کالا'} | ${item.quantity} ${unit?.symbol || unit?.name || ''} | ${item.unitPrice} ${item.currencyCode}`;
       }),
-      ...totalsByCurrency.map((total) => `جمع ${total.currency.name}: ${formatSalesCurrency(total.total, total.currency)}`),
+      ...discountedTotalsByCurrency.map((total) => `قابل پرداخت ${total.currency.name}: ${formatSalesCurrency(total.payable, total.currency)}`),
       notes ? `توضیحات: ${notes}` : '',
     ].filter(Boolean);
     const text = lines.join('\\n');
@@ -2364,7 +2364,7 @@ function SalesEntry({
                 aria-invalid={!discountIsValid}
               />
             </FormField>
-            <FormField className="sales-entry__field" label={`مبلغ دریافت‌شده (${formOptions?.baseCurrencyCode || ''})`}>
+            <FormField className="sales-entry__field" label={`مبلغ دریافت‌شده (${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''})`}>
               <input
                 type="number"
                 min="0"
