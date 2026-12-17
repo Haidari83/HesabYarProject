@@ -1358,7 +1358,7 @@ function SalesEntry({
     const discountBase = discountType === 'percent'
       ? grossBase * discountRate / 100
       : discountAmountValue;
-    if (discountBase > grossBase + 0.000001) return null;
+    const isDiscountOverGross = discountBase > grossBase + 0.000001;
     const payableBase = Math.max(0, grossBase - discountBase);
     const selectedLocation = (formOptions.moneyLocations || []).find(
       (location) => location.id === paymentMoneyLocationId
@@ -1402,6 +1402,7 @@ function SalesEntry({
   );
   const isSalesFinanciallyValid = Boolean(
     financialSummaryBase &&
+    !financialSummaryBase.isDiscountOverGross &&
     !financialSummaryBase.isOverpaid &&
     (!isPartyRequired || Boolean(customerPartyId))
   );
@@ -1559,7 +1560,6 @@ function SalesEntry({
 
 
       setEditingDraftId(null);
-      onDraftEditComplete?.();
       showToast(
         'success',
         result.updated
@@ -1660,7 +1660,7 @@ function SalesEntry({
     if (!savedDraft?.id) return;
     const lines = [
       `فاکتور فروش ${savedDraft.documentNumber}`, 
-      `تخفیف: ${discountPercent}%`,
+      `تخفیف: ${discountType === 'percent' ? `${discountPercent}%` : `${discountAmount} ${formOptions?.baseCurrencyCode || ''}`}`,
       `پرداخت‌شده: ${paymentAmount} ${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''}`, 
       `تاریخ: ${documentDate}`,
       `مشتری: ${customerName || 'مشتری عمومی'}`,
