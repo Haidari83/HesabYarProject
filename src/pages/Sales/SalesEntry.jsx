@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -580,7 +581,7 @@ function SalesEntry({
 
 
   // همگام‌سازی نرخ‌های خودکار ردیف‌ها با قیمت‌های بازیابی‌شده برای تاریخ فاکتور.
-  function refreshAutoPricesFromOptions(options) {
+  const refreshAutoPricesFromOptions = useCallback((options) => {
     if (!Array.isArray(options?.products)) return;
 
     setItems((previous) => previous.map((item) => {
@@ -607,7 +608,7 @@ function SalesEntry({
         currencyCode: preferredPrice?.currencyCode || options.baseCurrencyCode,
       };
     }));
-  }
+  }, [customerPricingGroup]);
 
   function handleDocumentDateChange(value) {
     setDocumentDate(value);
@@ -701,7 +702,7 @@ function SalesEntry({
       isCurrent = false;
     };
 
-  }, [reloadToken, documentDate]);
+  }, [reloadToken, documentDate, refreshAutoPricesFromOptions]);
 
 
   // حذف خودکار اعلان پس از سه ثانیه
