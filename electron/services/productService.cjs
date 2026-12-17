@@ -1960,32 +1960,33 @@ function saveProductPrices(
       const current = findPriceAt.get(
         productId, item.productUnitId, item.currencyCode, item.priceType, effectiveAt
       );
-      if (!current || current.is_void) continue;
 
-      const exact = findExactPrice.get(
-        productId, item.productUnitId, item.currencyCode, item.priceType, effectiveAt
-      );
-      if (exact) archiveExactPrice.run(exact.id);
+      if (current && !current.is_void) {
+        const exact = findExactPrice.get(
+          productId, item.productUnitId, item.currencyCode, item.priceType, effectiveAt
+        );
+        if (exact) archiveExactPrice.run(exact.id);
 
-      insertProductPrice(
-        database, actor, productId, item.productUnitId,
-        {
+        insertProductPrice(
+          database, actor, productId, item.productUnitId,
+          {
+            currencyCode: item.currencyCode,
+            priceType: item.priceType,
+            unitPriceScaled: 0,
+            effectiveAt,
+            isVoid: true,
+          },
+          createdAt
+        );
+
+        removedPrices.push({
+          unitId: item.unitId,
           currencyCode: item.currencyCode,
           priceType: item.priceType,
-          unitPriceScaled: 0,
           effectiveAt,
-          isVoid: true,
-        },
-        createdAt
-      );
-
-      removedPrices.push({
-        unitId: item.unitId,
-        currencyCode: item.currencyCode,
-        priceType: item.priceType,
-        effectiveAt,
-        previousPriceScaled: Number(current.unit_price_scaled),
-      });
+          previousPriceScaled: Number(current.unit_price_scaled),
+        });
+      }
 
       // در حذف کامل قیمت اختصاصی، رویدادهای زمان‌بندی‌شده آینده نیز از حالت جاری خارج می‌شوند.
       if (removeFuturePrices) {
@@ -2004,6 +2005,7 @@ function saveProductPrices(
     if (
       changedPrices.length > 0 ||
       removedPrices.length > 0 ||
+      removedFuturePriceEventCount > 0 ||
       profitMarginChanged ||
       customMarginStatusChanged
     ) {
