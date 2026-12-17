@@ -169,6 +169,7 @@ describe('تنظیم گروهی قواعد سود و قیمت‌گذاری', () 
             rules: initialRules,
           }),
           saveSettings,
+          listProducts: vi.fn().mockResolvedValue({ products: [], currencies: [] }),
         },
       },
     });
