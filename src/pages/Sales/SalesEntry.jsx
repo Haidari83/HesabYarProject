@@ -379,7 +379,6 @@ function SalesEntry({
     getLocalDate
   );
 
-  const [customerName, setCustomerName] = useState('');
   const [customerPartyId, setCustomerPartyId] = useState('');
   const [customerPricingGroup, setCustomerPricingGroup] = useState('retail');
   const [isCustomerCreateOpen, setIsCustomerCreateOpen] = useState(false);
@@ -595,7 +594,6 @@ function SalesEntry({
           throw new Error('فقط پیش‌نویس معتبر و ذخیره‌شده قابل ویرایش است.');
         }
         setDocumentDate(document.documentDate);
-        setCustomerName(document.customerName || '');
         setCustomerPartyId(document.customerPartyId || '');
         setCustomerPricingGroup(document.customerPricingGroup || 'retail');
         setDiscountType(document.discountType || 'amount');
@@ -706,7 +704,6 @@ function SalesEntry({
   function handleCustomerPartyChange(nextPartyId) {
     setCustomerPartyId(nextPartyId);
     if (!nextPartyId) {
-      setCustomerName('');
       handlePricingGroupChange('retail');
       return;
     }
@@ -714,7 +711,6 @@ function SalesEntry({
       (party) => party.id === nextPartyId
     );
     if (!customer) return;
-    setCustomerName(customer.name);
     handlePricingGroupChange(customer.pricingGroup || 'retail');
   }
 
@@ -1350,7 +1346,6 @@ function SalesEntry({
 
       documentDate,
 
-      customerName,
       customerPartyId: customerPartyId || null,
       customerPricingGroup,
       discountType,
@@ -1562,7 +1557,7 @@ function SalesEntry({
       const shareText = [
         `فاکتور فروش ${savedDraft.documentNumber}`,
         `تاریخ: ${documentDate}`,
-        `مشتری: ${customerName || 'مشتری عمومی'}`,
+        `طرف‌حساب: ${formOptions?.customers?.find((party) => party.id === customerPartyId)?.name || 'مشتری عمومی'}`,
         `تخفیف: ${discountType === 'percent' ? `${discountPercent}%` : `${discountAmount} ${formOptions?.baseCurrencyCode || ''}`}`,
         `پرداخت‌شده: ${paymentAmount} ${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''}`,
         ...discountedTotalsByCurrency.map((total) =>
@@ -1605,7 +1600,6 @@ function SalesEntry({
 
     setDocumentDate(getLocalDate());
 
-    setCustomerName('');
     setCustomerPartyId('');
     setCustomerPricingGroup('retail');
     setDiscountType('percent');
