@@ -1615,6 +1615,9 @@ function createSalesDraft(
     const discountBasisPoints = Number(
       roundSalesRatio(discountPercentScaled * 100n, VALUE_SCALE)
     );
+    if (grossBaseScaled > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error('مبلغ ناخالص فاکتور از محدوده مجاز محاسبات مالی بیشتر است.');
+    }
     const discountBaseScaled = roundSalesRatio(
       grossBaseScaled * BigInt(discountBasisPoints),
       10000n
@@ -1666,8 +1669,11 @@ function createSalesDraft(
         paymentAmountScaled * BigInt(paymentExchangeRateNum),
         BigInt(paymentExchangeRateDen)
       );
-      if (paymentBaseAmountScaled <= 0n) {
-        throw new Error('مبلغ دریافت‌شده پس از تبدیل ارز باید بزرگ‌تر از صفر باشد.');
+      if (
+        paymentBaseAmountScaled <= 0n
+        || paymentBaseAmountScaled > BigInt(Number.MAX_SAFE_INTEGER)
+      ) {
+        throw new Error('مبلغ دریافت‌شده پس از تبدیل ارز خارج از محدوده مجاز است.');
       }
       if (paymentBaseAmountScaled > payableBaseScaled) {
         throw new Error('مبلغ پرداخت‌شده نمی‌تواند از مبلغ قابل پرداخت بیشتر باشد.');
