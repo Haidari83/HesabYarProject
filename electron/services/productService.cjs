@@ -858,7 +858,7 @@ function selectProducts(database, productId = null) {
 function getProductsForPriceManagement(database, actor) {
   assertPermission(database, actor, 'products.prices.manage');
 
-  return selectProducts(database)
+  const products = selectProducts(database)
     .filter((product) => product.isActive)
     .map((product) => ({
       id: product.id,
@@ -871,6 +871,18 @@ function getProductsForPriceManagement(database, actor) {
       prices: product.prices,
       priceHistory: product.priceHistory,
     }));
+  const currencies = database.prepare(`
+    SELECT code, name, symbol, minor_unit_digits
+    FROM currencies
+    WHERE is_active = 1
+    ORDER BY code ASC
+  `).all().map((currency) => ({
+    code: currency.code,
+    name: currency.name,
+    symbol: currency.symbol || '',
+    minorUnitDigits: Number(currency.minor_unit_digits),
+  }));
+  return { products, currencies };
 }
 
 // دریافت فهرست محصولات
