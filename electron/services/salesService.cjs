@@ -2047,6 +2047,8 @@ function postSalesDocument(
         source_party_name,
         party_id,
         discount_basis_points,
+        discount_type,
+        discount_amount_scaled,
         payment_amount_scaled,
         payment_currency_code,
         money_location_id,
