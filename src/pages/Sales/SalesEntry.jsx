@@ -1277,6 +1277,23 @@ function SalesEntry({
   }, [items, currencies]);
 
 
+  // جمع مقدارها فقط برای واحدهای یکسان؛ واحدهای متفاوت با هم جمع نمی‌شوند.
+  const quantityTotalsByUnit = useMemo(() => {
+    const totals = new Map();
+    for (const item of items) {
+      const product = activeProducts.find((current) => current.id === item.productId);
+      const unit = product?.productUnits.find((current) => current.productUnitId === item.productUnitId);
+      const quantity = Number(item.quantity);
+      if (!unit || !Number.isFinite(quantity) || quantity <= 0) continue;
+      const key = `${unit.name}|${unit.symbol || ''}`;
+      const current = totals.get(key) || { name: unit.name, symbol: unit.symbol || '', quantity: 0 };
+      current.quantity += quantity;
+      totals.set(key, current);
+    }
+    return Array.from(totals.values());
+  }, [items, activeProducts]);
+
+
   // اجازه ذخیره فقط در صورت تکمیل فرم و کافی‌بودن موجودی
   const canSaveDraft = Boolean(
 
@@ -1481,6 +1498,43 @@ function SalesEntry({
 
     }
 
+  }
+
+
+  // چاپ نسخه قابل مشاهده فاکتور ذخیره‌شده
+  function handlePrintDocument() {
+    if (!savedDraft?.id) return;
+    window.print();
+  }
+
+  // اشتراک‌گذاری اطلاعات فاکتور از طریق پنجره اشتراک‌گذاری سیستم؛ در نبود آن، متن کپی می‌شود.
+  async function handleShareDocument() {
+    if (!savedDraft?.id) return;
+    const lines = [
+      `فاکتور فروش ${savedDraft.documentNumber}`,
+      `تاریخ: ${documentDate}`,
+      `مشتری: ${customerName || 'مشتری عمومی'}`,
+      ...items.map((item, index) => {
+        const product = getItemProduct(item);
+        const unit = getItemUnit(item, product);
+        return `${index + 1}. ${product?.name || 'کالا'} | ${item.quantity} ${unit?.symbol || unit?.name || ''} | ${item.unitPrice} ${item.currencyCode}`;
+      }),
+      ...totalsByCurrency.map((total) => `جمع ${total.currency.name}: ${formatSalesCurrency(total.total, total.currency)}`),
+      notes ? `توضیحات: ${notes}` : '',
+    ].filter(Boolean);
+    const text = lines.join('\\n');
+    try {
+      if (typeof navigator.share === 'function') {
+        await navigator.share({ title: `فاکتور ${savedDraft.documentNumber}`, text });
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        showToast('success', 'متن فاکتور کپی شد و آماده ارسال است.');
+      } else {
+        throw new Error('امکان اشتراک‌گذاری در این محیط فراهم نیست.');
+      }
+    } catch (error) {
+      if (error?.name !== 'AbortError') showToast('error', getSalesErrorMessage(error));
+    }
   }
 
 
@@ -2274,17 +2328,18 @@ function SalesEntry({
           <div className="sales-entry__summary">
 
             <div className="sales-entry__summary-item">
-
               <span>تعداد ردیف کالا</span>
-
-              <strong>
-                {formatNumber(
-                  items.length,
-                  SALES_NUMBER_OPTIONS
-                )}
-              </strong>
-
+              <strong>{formatNumber(items.length, SALES_NUMBER_OPTIONS)}</strong>
             </div>
+
+            {quantityTotalsByUnit.map((total) => (
+              <div className="sales-entry__summary-item" key={`${total.name}|${total.symbol}`}>
+                <span>مجموع مقدار ({total.name})</span>
+                <strong>
+                  {formatNumber(total.quantity, SALES_NUMBER_OPTIONS)} {total.symbol}
+                </strong>
+              </div>
+            ))}
 
 
             {totalsByCurrency.length > 0 ? (
@@ -2400,6 +2455,24 @@ function SalesEntry({
           ) : (
 
             <>
+
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isSaving || isPosting}
+                onClick={handlePrintDocument}
+              >
+                چاپ فاکتور
+              </Button>
+
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isSaving || isPosting}
+                onClick={handleShareDocument}
+              >
+                ارسال / اشتراک‌گذاری
+              </Button>
 
               {canPostSales ? (
 
