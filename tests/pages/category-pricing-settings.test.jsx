@@ -55,6 +55,7 @@ describe('تنظیم گروهی قواعد سود و قیمت‌گذاری', () 
             rules: initialRules,
           }),
           saveSettings,
+          listProducts: vi.fn().mockResolvedValue({ products: [], currencies: [] }),
         },
       },
     });
@@ -94,6 +95,60 @@ describe('تنظیم گروهی قواعد سود و قیمت‌گذاری', () 
       'قواعد قیمت‌گذاری برای ۳ دسته‌بندی ذخیره شد.'
     );
   });
+  it('کالاهای بدون قیمت اختصاصی را انتخاب می‌کند و ویرایشگر گروهی را با ارزهای فعال باز می‌کند', async () => {
+    const user = userEvent.setup();
+    const product = {
+      id: 'product-1',
+      code: 'P-001',
+      name: 'کالای آزمایشی',
+      categoryName: 'مواد غذایی',
+      isActive: true,
+      units: [{
+        unitId: 'unit-1',
+        unitName: 'عدد',
+        unitSymbol: 'عدد',
+        isBaseUnit: true,
+      }],
+      prices: [],
+      priceHistory: [],
+    };
+
+    Object.defineProperty(window, 'hesabyar', {
+      configurable: true,
+      writable: true,
+      value: {
+        categoryPricing: {
+          getSettings: vi.fn().mockResolvedValue({
+            baseCurrencyCode: 'AFN',
+            currencies: [{ code: 'AFN', name: 'افغانی', symbol: '؋' }],
+            categories,
+            rules: initialRules,
+          }),
+          saveSettings: vi.fn(),
+          listProducts: vi.fn().mockResolvedValue({
+            products: [product],
+            currencies: [{ code: 'AFN', name: 'افغانی', symbol: '؋' }],
+          }),
+        },
+        products: {
+          savePrices: vi.fn(),
+        },
+      },
+    });
+
+    render(<CategoryPricingSettings />);
+
+    expect(await screen.findByText('کالای آزمایشی')).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: /کالای آزمایشی/ }));
+    await user.click(screen.getByRole('button', { name: 'ثبت قیمت برای کالاهای انتخاب‌شده' }));
+
+    expect(await screen.findByRole('heading', {
+      name: 'ثبت قیمت اختصاصی برای کالاهای انتخاب‌شده',
+    })).toBeInTheDocument();
+    expect(screen.getByText('افغانی')).toBeInTheDocument();
+    expect(screen.getByLabelText('قیمت فروش واحد پایه')).toBeInTheDocument();
+  });
+
 
   it('انتخاب چند دسته‌بندی به‌صورت مستقل قابل انجام است', async () => {
     const user = userEvent.setup();
