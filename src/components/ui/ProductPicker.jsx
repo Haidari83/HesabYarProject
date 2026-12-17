@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { normalizePersianText } from '../../utils/persianText';
 import './ProductPicker.css';
 
@@ -14,6 +15,8 @@ export default function ProductPicker({
   isOptionDisabled,
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const inputRef = useRef(null);
+  const [popupStyle, setPopupStyle] = useState(null);
   const filteredProducts = useMemo(() => {
     const query = normalizePersianText(value || '');
     return products.filter((product) => (
@@ -23,9 +26,42 @@ export default function ProductPicker({
     )).slice(0, 10);
   }, [products, value]);
 
+  useEffect(() => {
+    if (!isOpen || disabled) return undefined;
+
+    const updatePopupPosition = () => {
+      const input = inputRef.current;
+      if (!input) return;
+      const rect = input.getBoundingClientRect();
+      const gap = 5;
+      const viewportPadding = 8;
+      const spaceBelow = window.innerHeight - rect.bottom - viewportPadding - gap;
+      const spaceAbove = rect.top - viewportPadding - gap;
+      const openAbove = spaceBelow < 190 && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(110, Math.min(280, (openAbove ? spaceAbove : spaceBelow)));
+      setPopupStyle({
+        position: 'fixed',
+        left: Math.max(viewportPadding, rect.left),
+        width: Math.min(rect.width, window.innerWidth - Math.max(viewportPadding, rect.left) - viewportPadding),
+        top: openAbove ? Math.max(viewportPadding, rect.top - gap - maxHeight) : rect.bottom + gap,
+        maxHeight,
+        zIndex: 2000,
+      });
+    };
+
+    updatePopupPosition();
+    window.addEventListener('resize', updatePopupPosition);
+    window.addEventListener('scroll', updatePopupPosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePopupPosition);
+      window.removeEventListener('scroll', updatePopupPosition, true);
+    };
+  }, [isOpen, disabled, filteredProducts.length]);
+
   return (
     <div className="product-picker">
       <input
+        ref={inputRef}
         type="search"
         value={value || ''}
         disabled={disabled}
@@ -40,13 +76,15 @@ export default function ProductPicker({
         aria-label={ariaLabel}
         aria-expanded={isOpen}
       />
-      {isOpen && !disabled && (
-        <div className="product-picker__options">
+      {isOpen && !disabled && popupStyle && typeof document !== 'undefined' && createPortal(
+        <div className="product-picker__options" style={popupStyle} role="listbox">
           {filteredProducts.length ? filteredProducts.map((product) => (
             <button
               type="button"
               className="product-picker__option"
               key={product.id}
+              role="option"
+              aria-selected="false"
               disabled={Boolean(isOptionDisabled?.(product))}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
@@ -65,7 +103,8 @@ export default function ProductPicker({
           )) : (
             <div className="product-picker__empty">کالایی با این مشخصات پیدا نشد.</div>
           )}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
