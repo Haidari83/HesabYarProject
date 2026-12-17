@@ -141,7 +141,7 @@ describe('قواعد سود پلکانی دسته‌بندی', () => {
     expect(savedGroup.customer_price_group).toBe('partner');
   });
 
-  it('بهای موجودی اولیه را مبنای قیمت‌گذاری قرار می‌دهد و قاعده دسته را بر قیمت دستی پایه مقدم می‌کند', () => {
+  it('بهای موجودی اولیه را محاسبه می‌کند اما قیمت اختصاصی دستی را بر قاعده دسته مقدم می‌داند', () => {
     const admin = createInitialAdmin(database, adminInput).user;
     const category = createCategory(database, admin, {
       name: 'دسته موجودی اولیه',
@@ -206,8 +206,9 @@ describe('قواعد سود پلکانی دسته‌بندی', () => {
       (price) => price.currencyCode === 'AFN'
     );
 
-    expect(retailPrice.unitPrice).toBe(36);
-    expect(retailPrice.isCostBased).toBe(true);
+    // قیمت اختصاصی ۳۰ افغانی باید از قاعده دسته (۳۶ افغانی) اولویت بالاتری داشته باشد.
+    expect(retailPrice.unitPrice).toBe(30);
+    expect(retailPrice.isCostBased).not.toBe(true);
   });
 
   it('یک مجموعه قاعده را هم‌زمان روی چند دسته‌بندی اعمال می‌کند', () => {

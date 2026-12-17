@@ -145,20 +145,10 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
           : first.minimumCostScaled > second.minimumCostScaled ? -1 : 1
       )[0];
 
-  const shouldCalculateFromCost = Boolean(baseCost) && (
-    !hasManualBasePrice ||
-    (!productHasCustomMargin && Boolean(applicableRule))
-  );
+  // قیمت اختصاصی ثبت‌شده برای کالا همیشه بر سود هدف و قواعد دسته‌بندی اولویت دارد.
+  const shouldCalculateFromCost = Boolean(baseCost) && !hasManualBasePrice;
 
   if (shouldCalculateFromCost) {
-    // قیمت دستی فقط وقتی کنار گذاشته می‌شود که قاعده فعال این گروه واجد شرایط باشد.
-    if (!productHasCustomMargin && applicableRule) {
-      const manualBaseIndex = basePrices.findIndex(
-        (price) => price.currencyCode === baseCurrencyCode
-      );
-      if (manualBaseIndex >= 0) basePrices.splice(manualBaseIndex, 1);
-      if (unit.isBaseUnit) pricesByCurrency.delete(baseCurrencyCode);
-    }
 
     let saleScaled;
     let priceSource = 'product-margin';

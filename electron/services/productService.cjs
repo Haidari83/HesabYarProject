@@ -826,6 +826,7 @@ function selectProducts(database, productId = null) {
       unitPrice: formatScaledPrice(scaled),
       effectiveAt: row.effective_at,
       isVoid: Boolean(row.is_void),
+      isFuture: row.effective_at > priceAsOf,
       createdAt: row.created_at,
     });
   }
@@ -1615,6 +1616,7 @@ function saveProductPrices(
 
   const rawPrices = input.prices ?? [];
   const rawRemovals = input.removePrices ?? [];
+  const removeFuturePrices = input.removeFuturePrices === true;
 
   if (
     !Array.isArray(rawPrices) ||
@@ -1903,6 +1905,17 @@ function saveProductPrices(
 
     const changedPrices = [];
     const removedPrices = [];
+    let removedFuturePriceEventCount = 0;
+    const archiveFuturePrices = database.prepare(`
+      UPDATE product_prices
+      SET is_current = 0
+      WHERE product_id = ?
+        AND product_unit_id = ?
+        AND currency_code = ?
+        AND price_type = ?
+        AND is_current = 1
+        AND effective_at > ?
+    `);
 
     for (const price of preparedPrices) {
       const current = findPriceAt.get(
@@ -1948,38 +1961,52 @@ function saveProductPrices(
       const current = findPriceAt.get(
         productId, item.productUnitId, item.currencyCode, item.priceType, effectiveAt
       );
-      if (!current || current.is_void) continue;
 
-      const exact = findExactPrice.get(
-        productId, item.productUnitId, item.currencyCode, item.priceType, effectiveAt
-      );
-      if (exact) archiveExactPrice.run(exact.id);
+      if (current && !current.is_void) {
+        const exact = findExactPrice.get(
+          productId, item.productUnitId, item.currencyCode, item.priceType, effectiveAt
+        );
+        if (exact) archiveExactPrice.run(exact.id);
 
-      insertProductPrice(
-        database, actor, productId, item.productUnitId,
-        {
+        insertProductPrice(
+          database, actor, productId, item.productUnitId,
+          {
+            currencyCode: item.currencyCode,
+            priceType: item.priceType,
+            unitPriceScaled: 0,
+            effectiveAt,
+            isVoid: true,
+          },
+          createdAt
+        );
+
+        removedPrices.push({
+          unitId: item.unitId,
           currencyCode: item.currencyCode,
           priceType: item.priceType,
-          unitPriceScaled: 0,
           effectiveAt,
-          isVoid: true,
-        },
-        createdAt
-      );
+          previousPriceScaled: Number(current.unit_price_scaled),
+        });
+      }
 
-      removedPrices.push({
-        unitId: item.unitId,
-        currencyCode: item.currencyCode,
-        priceType: item.priceType,
-        effectiveAt,
-        previousPriceScaled: Number(current.unit_price_scaled),
-      });
+      // در حذف کامل قیمت اختصاصی، رویدادهای زمان‌بندی‌شده آینده نیز از حالت جاری خارج می‌شوند.
+      if (removeFuturePrices) {
+        const archived = archiveFuturePrices.run(
+          productId,
+          item.productUnitId,
+          item.currencyCode,
+          item.priceType,
+          effectiveAt
+        );
+        removedFuturePriceEventCount += Number(archived.changes || 0);
+      }
     }
 
     // ثبت رویداد حسابرسی فقط در صورت وقوع تغییر واقعی
     if (
       changedPrices.length > 0 ||
       removedPrices.length > 0 ||
+      removedFuturePriceEventCount > 0 ||
       profitMarginChanged ||
       customMarginStatusChanged
     ) {
@@ -1993,6 +2020,7 @@ function saveProductPrices(
           name: product.name,
           changedPrices,
           removedPrices,
+          removedFuturePriceEventCount,
           effectiveAt,
         },
         createdAt

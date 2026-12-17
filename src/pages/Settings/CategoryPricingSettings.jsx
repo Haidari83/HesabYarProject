@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
+import ProductPricesModal from '../Products/ProductPricesModal';
 
 import { formatNumber } from '../../utils/numberFormat';
 
@@ -22,6 +23,18 @@ function createEmptyRule(group, index = 0) {
     adjustmentType: 'percentage',
     adjustmentValue: '',
   };
+}
+
+function formatNumericInput(value) {
+  const normalized = String(value ?? '')
+    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[٫]/g, '.')
+    .replace(/[٬,\s]/g, '');
+  if (!/^\d+(?:\.\d*)?$/.test(normalized)) return String(value ?? '');
+  const [whole, fraction] = normalized.split('.');
+  const grouped = Number(whole).toLocaleString('en-US');
+  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
 }
 
 function toGroupState(rules = []) {
@@ -50,6 +63,10 @@ function CategoryPricingSettings() {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
+  const [products, setProducts] = useState([]);
+  const [showCustomPricing, setShowCustomPricing] = useState(false);
+  const [productToEditPrices, setProductToEditPrices] = useState(null);
+  const [deletingProductId, setDeletingProductId] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -66,6 +83,15 @@ function CategoryPricingSettings() {
         if (!active) return;
 
         setSettings(result);
+        try {
+          const listProducts = window.hesabyar?.products?.list;
+          if (typeof listProducts === 'function') {
+            const productRows = await listProducts();
+            if (active && Array.isArray(productRows)) setProducts(productRows);
+          }
+        } catch {
+          // خطای فهرست محصولات نباید مانع نمایش قواعد دسته‌بندی شود.
+        }
         const firstCategoryId = result.categories[0]?.id || '';
         setSelectedCategoryIds(firstCategoryId ? [firstCategoryId] : []);
         setRulesTemplateCategoryId(firstCategoryId);
@@ -96,10 +122,78 @@ function CategoryPricingSettings() {
   );
 
   const visibleRules = groupRules[activeGroup] || [];
+  const productsWithCustomPrices = products
+    .map((product) => {
+      const salePrices = new Map(
+        (product.prices || [])
+          .filter((price) => price.priceType === 'sale')
+          .map((price) => [`${price.unitId}|${price.currencyCode}`, price])
+      );
+      // قیمت‌های زمان‌بندی‌شده آینده نیز قیمت اختصاصی محسوب می‌شوند.
+      for (const price of product.priceHistory || []) {
+        if (
+          price.priceType === 'sale' &&
+          !price.isVoid &&
+          price.isFuture
+        ) {
+          const key = `${price.unitId}|${price.currencyCode}`;
+          if (!salePrices.has(key)) salePrices.set(key, price);
+        }
+      }
+      return { ...product, customSalePrices: Array.from(salePrices.values()) };
+    })
+    .filter((product) => product.isActive && product.customSalePrices.length > 0)
+    .sort((first, second) => first.name.localeCompare(second.name, 'fa'));
   const allCategoriesSelected = Boolean(
     settings?.categories?.length &&
     selectedCategoryIds.length === settings.categories.length
   );
+
+  async function handleDeleteCustomPricing(product) {
+    const prices = product.customSalePrices || [];
+    if (!prices.length || deletingProductId) return;
+    const confirmed = window.confirm(
+      `تمام قیمت‌های اختصاصی کالا «${product.name}» حذف شود؟ پس از حذف، قیمت آن از قواعد سود و قیمت‌گذاری دسته‌بندی محاسبه می‌شود.`
+    );
+    if (!confirmed) return;
+
+    const savePrices = window.hesabyar?.products?.savePrices;
+    if (typeof savePrices !== 'function') {
+      setError('سرویس مدیریت قیمت محصولات در دسترس نیست.');
+      return;
+    }
+
+    setDeletingProductId(product.id);
+    setError('');
+    try {
+      const updatedProduct = await savePrices(product.id, {
+        effectiveAt: new Date().toISOString(),
+        prices: [],
+        removeFuturePrices: true,
+        removePrices: prices.map((price) => ({
+          unitId: price.unitId,
+          currencyCode: price.currencyCode,
+          priceType: 'sale',
+        })),
+      });
+      setProducts((previous) => previous.map((item) =>
+        item.id === product.id ? updatedProduct : item
+      ));
+      setToast(`قیمت اختصاصی «${product.name}» حذف شد؛ قواعد دسته‌بندی دوباره اعمال می‌شوند.`);
+    } catch (deleteError) {
+      setError(deleteError.message || 'حذف قیمت اختصاصی ناموفق بود.');
+    } finally {
+      setDeletingProductId('');
+    }
+  }
+
+  function handleCustomProductPricesSaved(updatedProduct) {
+    setProducts((previous) => previous.map((item) =>
+      item.id === updatedProduct.id ? updatedProduct : item
+    ));
+    setProductToEditPrices(null);
+    setToast(`قیمت اختصاصی «${updatedProduct.name}» به‌روز شد.`);
+  }
 
   function updateSelectedCategories(nextIds) {
     const orderedIds = (settings?.categories || [])
@@ -241,6 +335,61 @@ function CategoryPricingSettings() {
       </section>
 
       <section className="category-pricing-panel">
+        <section className="category-pricing-custom-panel">
+          <div className="category-pricing-custom-heading">
+            <div>
+              <strong>قیمت‌گذاری اختصاصی کالاها</strong>
+              <p>قیمت‌هایی که مستقیماً برای یک کالا ثبت شده‌اند، همیشه بر قواعد دسته‌بندی و سود هدف اولویت دارند.</p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowCustomPricing((value) => !value)}
+            >
+              {showCustomPricing ? 'بستن فهرست قیمت‌های اختصاصی' : 'مشاهده کالاهای دارای قیمت اختصاصی'}
+            </Button>
+          </div>
+          {showCustomPricing && (
+            <div className="category-pricing-custom-list">
+              {productsWithCustomPrices.length === 0 ? (
+                <div className="category-pricing-empty">
+                  کالایی با قیمت اختصاصی ثبت‌شده پیدا نشد.
+                </div>
+              ) : (
+                productsWithCustomPrices.map((product) => (
+                  <article className="category-pricing-custom-item" key={product.id}>
+                    <div className="category-pricing-custom-product">
+                      <strong>{product.name}</strong>
+                      <small>{product.code} · {product.categoryName || 'بدون دسته‌بندی'}</small>
+                      <span>{formatNumber(product.customSalePrices.length)} قیمت اختصاصی ثبت‌شده</span>
+                    </div>
+                    <div className="category-pricing-custom-actions">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="small"
+                        onClick={() => setProductToEditPrices(product)}
+                      >
+                        ویرایش قیمت‌ها
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="small"
+                        disabled={Boolean(deletingProductId)}
+                        loading={deletingProductId === product.id}
+                        onClick={() => handleDeleteCustomPricing(product)}
+                      >
+                        حذف کامل قیمت اختصاصی
+                      </Button>
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+          )}
+        </section>
+
         <div className="category-pricing-selection">
           <div className="category-pricing-selection-heading">
             <div>
@@ -375,7 +524,12 @@ function CategoryPricingSettings() {
                           type="text"
                           inputMode="decimal"
                           value={rule.minimumCost}
-                          onChange={(event) => updateRule(rule.id, { minimumCost: event.target.value })}
+                          onChange={(event) => updateRule(rule.id, { minimumCost: event.target.value.replace(/[,٬\s]/g, '') })}
+                          onFocus={(event) => { event.target.value = event.target.value.replace(/[,٬\s]/g, ''); }}
+                          onBlur={(event) => {
+                            const formatted = formatNumericInput(event.target.value);
+                            if (formatted !== event.target.value) updateRule(rule.id, { minimumCost: formatted });
+                          }}
                           aria-label="آستانه بهای تمام‌شده پایه"
                           disabled={isSaving}
                         />
@@ -402,7 +556,12 @@ function CategoryPricingSettings() {
                           type="text"
                           inputMode="decimal"
                           value={rule.adjustmentValue}
-                          onChange={(event) => updateRule(rule.id, { adjustmentValue: event.target.value })}
+                          onChange={(event) => updateRule(rule.id, { adjustmentValue: event.target.value.replace(/[,٬\s]/g, '') })}
+                          onFocus={(event) => { event.target.value = event.target.value.replace(/[,٬\s]/g, ''); }}
+                          onBlur={(event) => {
+                            const formatted = formatNumericInput(event.target.value);
+                            if (formatted !== event.target.value) updateRule(rule.id, { adjustmentValue: formatted });
+                          }}
                           aria-label="مقدار افزایش قیمت"
                           disabled={isSaving}
                         />
@@ -447,6 +606,15 @@ function CategoryPricingSettings() {
           </Button>
         </div>
       </section>
+
+      {productToEditPrices && (
+        <ProductPricesModal
+          product={productToEditPrices}
+          currencies={(settings.currencies || [])}
+          onClose={() => setProductToEditPrices(null)}
+          onSaved={handleCustomProductPricesSaved}
+        />
+      )}
 
       {toast && (
         <div className="category-pricing-toast" role="status">{toast}</div>

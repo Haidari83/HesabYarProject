@@ -53,8 +53,20 @@ function getCategoryPricingSettings(database, actor) {
     WHERE is_active = 1
     ORDER BY category_id, customer_group, minimum_cost_scaled ASC
   `).all();
+  const currencies = database.prepare(`
+    SELECT code, name, symbol, minor_unit_digits
+    FROM currencies
+    WHERE is_active = 1
+    ORDER BY code ASC
+  `).all().map((currency) => ({
+    code: currency.code,
+    name: currency.name,
+    symbol: currency.symbol || '',
+    minorUnitDigits: Number(currency.minor_unit_digits),
+  }));
   return {
     baseCurrencyCode: baseCurrency?.setting_value?.toUpperCase() || 'AFN',
+    currencies,
     categories: categories.map((item) => ({ id: item.id, name: item.name })),
     rules: rows.map((row) => ({
       id: row.id,
