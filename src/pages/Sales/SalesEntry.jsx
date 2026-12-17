@@ -1579,7 +1579,7 @@ function SalesEntry({
     const lines = [
       `فاکتور فروش ${savedDraft.documentNumber}`, 
       `تخفیف: ${discountPercent}%`,
-      `پرداخت‌شده: ${paymentAmount} ${formOptions?.baseCurrencyCode || ''}`, 
+      `پرداخت‌شده: ${paymentAmount} ${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''}`, 
       `تاریخ: ${documentDate}`,
       `مشتری: ${customerName || 'مشتری عمومی'}`,
       ...items.map((item, index) => {
