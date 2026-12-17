@@ -1231,7 +1231,7 @@ function postSalesDocumentAccounting(database, actor, document) {
   }
 
   // پیش‌دریافت مشتری، در صورت یکسان بودن ارز، هنگام ثبت فاکتور فروش مصرف می‌شود.
-  if (partyId) {
+  if (partyId && Number(document.payment_amount_scaled || 0) === 0) {
     const customerAdvanceCode = getMappedAccountCode(database, 'customer_advances');
 
     for (const [currencyCode, totals] of salesTotalsByCurrency) {
