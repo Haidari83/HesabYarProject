@@ -1149,7 +1149,7 @@ function InventoryEntry() {
       documentDate,
 
       sourcePartyName,
-      sourcePartyId: entryType === 'purchase' ? sourcePartyId || null : null,
+      sourcePartyId: (entryType === 'purchase' || entryType === 'sales-return') ? sourcePartyId || null : null,
       hasOutstandingBalance: entryType === 'purchase' && hasOutstandingBalance,
       paymentAllocations: entryType === 'purchase'
         ? paymentAllocations.map((allocation, index) => {
@@ -1854,8 +1854,7 @@ function InventoryEntry() {
               </>
             )}
 
-            {(entryType === 'purchase' ||
-              entryType === 'sales-return') && (
+            {entryType === 'purchase' && (
 
                 <>
                   <FormField
