@@ -123,10 +123,26 @@ function CategoryPricingSettings() {
 
   const visibleRules = groupRules[activeGroup] || [];
   const productsWithCustomPrices = products
-    .map((product) => ({
-      ...product,
-      customSalePrices: (product.prices || []).filter((price) => price.priceType === 'sale'),
-    }))
+    .map((product) => {
+      const now = Date.now();
+      const salePrices = new Map(
+        (product.prices || [])
+          .filter((price) => price.priceType === 'sale')
+          .map((price) => [`${price.unitId}|${price.currencyCode}`, price])
+      );
+      // قیمت‌های زمان‌بندی‌شده آینده نیز قیمت اختصاصی محسوب می‌شوند.
+      for (const price of product.priceHistory || []) {
+        if (
+          price.priceType === 'sale' &&
+          !price.isVoid &&
+          Date.parse(price.effectiveAt || '') > now
+        ) {
+          const key = `${price.unitId}|${price.currencyCode}`;
+          if (!salePrices.has(key)) salePrices.set(key, price);
+        }
+      }
+      return { ...product, customSalePrices: Array.from(salePrices.values()) };
+    })
     .filter((product) => product.customSalePrices.length > 0)
     .sort((first, second) => first.name.localeCompare(second.name, 'fa'));
   const allCategoriesSelected = Boolean(
@@ -154,6 +170,7 @@ function CategoryPricingSettings() {
       const updatedProduct = await savePrices(product.id, {
         effectiveAt: new Date().toISOString(),
         prices: [],
+        removeFuturePrices: true,
         removePrices: prices.map((price) => ({
           unitId: price.unitId,
           currencyCode: price.currencyCode,
