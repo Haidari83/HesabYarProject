@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import Login from './pages/Login/Login';
 import InitialSetup from './pages/Setup/InitialSetup';
@@ -52,6 +52,12 @@ function ApplicationShell({
   const [activePageId, setActivePageId] = useState(
     () => getFirstAccessiblePageId(currentUser)
   );
+  const navigationHistoryRef = useRef([]);
+  const activePageIdRef = useRef(activePageId);
+
+  useEffect(() => {
+    activePageIdRef.current = activePageId;
+  }, [activePageId]);
 
 
   // دریافت اطلاعات صفحه انتخاب‌شده
@@ -73,6 +79,52 @@ function ApplicationShell({
     activePageId
   );
 
+  useEffect(() => {
+    function handleBackspace(event) {
+      if (
+        event.key !== 'Backspace' ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.defaultPrevented ||
+        event.isComposing
+      ) return;
+
+      const target = event.target;
+      const isEditing = target instanceof HTMLElement && (
+        target.isContentEditable ||
+        target.matches('input, textarea, select, [role="textbox"], [role="combobox"]') ||
+        Boolean(target.closest('[contenteditable="true"]'))
+      );
+      const isInsideDialog = target instanceof HTMLElement &&
+        Boolean(target.closest('[role="dialog"][aria-modal="true"]'));
+      if (isEditing || isInsideDialog) return;
+
+      event.preventDefault();
+      const history = navigationHistoryRef.current;
+      let previousPageId = null;
+
+      while (history.length > 0 && !previousPageId) {
+        const candidate = history.pop();
+        if (
+          candidate &&
+          candidate !== activePageIdRef.current &&
+          canAccessPage(currentUser, candidate)
+        ) {
+          previousPageId = candidate;
+        }
+      }
+
+      if (!previousPageId) return;
+
+      activePageIdRef.current = previousPageId;
+      setActivePageId(previousPageId);
+    }
+
+    document.addEventListener('keydown', handleBackspace);
+    return () => document.removeEventListener('keydown', handleBackspace);
+  }, [currentUser]);
+
 
   /* =========================
      مدیریت تغییر صفحات
@@ -93,6 +145,15 @@ function ApplicationShell({
     }
 
 
+    const currentPageId = activePageIdRef.current;
+    if (pageId !== currentPageId && currentPageId) {
+      navigationHistoryRef.current.push(currentPageId);
+      if (navigationHistoryRef.current.length > 50) {
+        navigationHistoryRef.current.shift();
+      }
+    }
+
+    activePageIdRef.current = pageId;
     setActivePageId(pageId);
 
   }
@@ -157,10 +218,26 @@ function ApplicationShell({
               <UserManagement />
             ) : activePageId === 'category-pricing' ? (
               <CategoryPricingSettings />
+            ) : activePageId === 'debtors' ? (
+              <FinanceDashboard
+                key={activePageId}
+                currentUser={currentUser}
+                initialView="debtors"
+                onPageNavigate={handlePageSelect}
+              />
+            ) : activePageId === 'creditors' ? (
+              <FinanceDashboard
+                key={activePageId}
+                currentUser={currentUser}
+                initialView="creditors"
+                onPageNavigate={handlePageSelect}
+              />
             ) : activePageId?.startsWith('finance-') ? (
               <FinanceDashboard
+                key={activePageId}
                 currentUser={currentUser}
-                initialTab={activePageId.replace('finance-', '')}
+                initialView=""
+                onPageNavigate={handlePageSelect}
               />
             ) : (
               <div className="page-demo-content">

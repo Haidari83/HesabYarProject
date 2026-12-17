@@ -19,6 +19,12 @@ const PARTY_TYPE_OPTIONS = [
   { value: 'company', label: 'شرکت' },
 ];
 
+const PRICING_GROUP_OPTIONS = [
+  { value: 'retail', label: 'مشتری عادی و تکی' },
+  { value: 'wholesale', label: 'عمده‌فروش' },
+  { value: 'partner', label: 'همکار' },
+];
+
 
 // گزینه‌های نوع اطلاعات تماس
 const CONTACT_TYPE_OPTIONS = [
@@ -97,6 +103,7 @@ function PartyCreateModal({
   onClose,
   onCreated,
   initialRoles = [],
+  defaultRoles = [],
   fixedRoles = [],
 }) {
 
@@ -110,12 +117,13 @@ function PartyCreateModal({
   // اطلاعات هویتی
   const [name, setName] = useState('');
   const [partyType, setPartyType] = useState('person');
+  const [pricingGroup, setPricingGroup] = useState('retail');
 
 
   // نقش‌های قابل انتخاب از دیتابیس
   const [roleOptions, setRoleOptions] = useState([]);
 
-  const [selectedRoles, setSelectedRoles] = useState(() => [...initialRoles]);
+  const [selectedRoles, setSelectedRoles] = useState(() => [...(initialRoles.length ? initialRoles : defaultRoles)]);
 
   const [isLoadingRoles, setIsLoadingRoles] = useState(true);
 
@@ -236,9 +244,7 @@ function PartyCreateModal({
   // انتخاب یا لغو انتخاب نقش
   function handleRoleChange(roleCode, checked) {
 
-    if (fixedRoles.includes(roleCode) && !checked) {
-      return;
-    }
+    if (fixedRoles.includes(roleCode) && !checked) return;
 
     setSelectedRoles((previous) => {
 
@@ -460,6 +466,7 @@ function PartyCreateModal({
     return {
       name: normalizedName,
       partyType,
+      pricingGroup,
       roles: selectedRoles,
       contacts: contactPayload,
     };
@@ -784,7 +791,7 @@ function PartyCreateModal({
 
       <ModalShell.Header
 
-        title={initialRoles.includes('supplier') ? 'ایجاد تأمین‌کننده جدید' : 'ایجاد طرف‌حساب جدید'}
+        title={(initialRoles.includes('supplier') || defaultRoles.includes('supplier')) ? 'ایجاد تأمین‌کننده جدید' : 'ایجاد طرف‌حساب جدید'}
 
         titleId="party-create-modal-title"
 
@@ -917,6 +924,23 @@ function PartyCreateModal({
 
               </section>
 
+
+              {selectedRoles.includes('customer') && (
+                <section className="party-create-section">
+                  <div className="party-create-section__heading">
+                    <h3>گروه قیمت‌گذاری مشتری</h3>
+                    <p>گروه پیش‌فرض قیمت فروش این مشتری را مشخص کنید.</p>
+                  </div>
+                  <FormField label="گروه قیمت‌گذاری">
+                    <KeyboardSelect
+                      value={pricingGroup}
+                      options={PRICING_GROUP_OPTIONS}
+                      onChange={setPricingGroup}
+                      disabled={isWorking}
+                    />
+                  </FormField>
+                </section>
+              )}
 
               {/* نقش‌های طرف‌حساب */}
               <section className="party-create-section">

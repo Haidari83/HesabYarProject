@@ -98,6 +98,9 @@ const {
   reverseJournalEntry: reverseAccountingJournalEntry,
   getAccountLedger: getAccountingAccountLedger,
   getDashboardAnalytics: getAccountingDashboardAnalytics,
+  getDashboardData: getAccountingDashboardData,
+  getPartyAccountLedger: getAccountingPartyAccountLedger,
+  getMoneyLocationLedger: getAccountingMoneyLocationLedger,
   getMoneyLocations,
   getAccountingOptions,
   createMoneyLocation,
@@ -120,6 +123,7 @@ const {
   getPartyRoleOptions,
   savePartyDetails,
 } = require('./services/partyService.cjs');
+
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -1199,6 +1203,7 @@ function registerIpcHandlers() {
       );
     }
   );
+
   // دریافت اطلاعات لازم برای فرم ثبت فروش
   ipcMain.handle(
     'sales:form-options',
@@ -1393,6 +1398,21 @@ function registerIpcHandlers() {
   ipcMain.handle('finance:overview:get', (event) => {
     const actor = requireAuthenticatedSession(event);
     return getAccountingOverview(database, actor);
+  });
+
+  ipcMain.handle('finance:dashboard:data:get', (event, filters) => {
+    const actor = requireAuthenticatedSession(event);
+    return getAccountingDashboardData(database, actor, filters);
+  });
+
+  ipcMain.handle('finance:party-ledger:get', (event, filters) => {
+    const actor = requireAuthenticatedSession(event);
+    return getAccountingPartyAccountLedger(database, actor, filters);
+  });
+
+  ipcMain.handle('finance:money-location-ledger:get', (event, filters) => {
+    const actor = requireAuthenticatedSession(event);
+    return getAccountingMoneyLocationLedger(database, actor, filters);
   });
 
   ipcMain.handle(

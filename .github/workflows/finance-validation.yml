@@ -3,7 +3,6 @@ name: Finance integration validation
 on:
   push:
     branches:
-      - main
       - feature/finance-unified-dashboard
   pull_request:
     branches:

@@ -413,7 +413,7 @@ function getInventoryEntryFormOptions(
     );
 
 
-  // تأمین‌کنندگان فعال برای اتصال مانده خرید به دفتر تفصیلی
+  // تأمین‌کنندگان فعال برای اتصال بدهی خرید به دفتر تفصیلی
   const suppliers = database.prepare(`
     SELECT party.id, party.name
     FROM parties AS party
@@ -1253,7 +1253,7 @@ function createInventoryEntryDraft(
 
   if (sourcePartyId) {
     const selectedSupplier = database.prepare(`
-      SELECT party.id
+      SELECT party.id, party.name
       FROM parties AS party
       JOIN party_role_assignments AS assignment
         ON assignment.party_id = party.id
@@ -2995,11 +2995,10 @@ function postInventoryDocument(
     }
 
 
-    // ثبت قیمت خرید/ارزش اولیه کالا از اسناد ورودی دارای قیمت.
-    // برگشت از فروش قیمت خرید جدید ایجاد نمی‌کند؛ خرید، موجودی افتتاحیه و ورود متفرقه
-    // قیمت خام ورودی را در ارز سند و بر مبنای واحد پایه ثبت می‌کنند.
-    // هزینه‌های جانبی در این قیمت خام وارد نمی‌شوند و جداگانه در بهای FIFO می‌آیند.
-    if (['purchase', 'opening', 'other'].includes(document.document_type)) {
+    // ثبت قیمت خرید کالا در سابقه قیمت محصول.
+    // قیمت فاکتور به ارز خودش و بر مبنای واحد پایه ذخیره می‌شود؛
+    // هزینه‌های جانبی فقط در لایه FIFO سرمایه‌ای می‌شوند و در این قیمت وارد نمی‌شوند.
+    if (document.document_type === 'purchase') {
       const purchasePriceGroups = new Map();
 
       for (const item of validatedItems) {

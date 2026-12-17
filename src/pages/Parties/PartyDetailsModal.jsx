@@ -16,6 +16,12 @@ const CONTACT_TYPE_OPTIONS = [
   { value: 'other', label: 'سایر' },
 ];
 
+const PRICING_GROUP_OPTIONS = [
+  { value: 'retail', label: 'مشتری عادی و تکی' },
+  { value: 'wholesale', label: 'عمده‌فروش' },
+  { value: 'partner', label: 'همکار' },
+];
+
 
 function hasPermission(user, permission) {
   return (
@@ -28,6 +34,7 @@ function createDraft(party) {
   return {
     name: party.name,
     isActive: party.isActive,
+    pricingGroup: party.pricingGroup || 'retail',
 
     roles: party.roles
       .filter((role) => role.isActive)
@@ -380,6 +387,7 @@ function PartyDetailsModal({
         name,
 
         isActive: draft.isActive,
+        pricingGroup: draft.pricingGroup,
 
         roles: draft.roles,
 
@@ -649,6 +657,23 @@ function PartyDetailsModal({
                   </strong>
                 </div>
               </div>
+
+              {draft.roles.includes('customer') && (
+                <FormField label="گروه قیمت‌گذاری مشتری">
+                  <KeyboardSelect
+                    value={draft.pricingGroup}
+                    options={PRICING_GROUP_OPTIONS}
+                    disabled={
+                      isSaving ||
+                      !canUpdate ||
+                      party.partyType === 'system'
+                    }
+                    onChange={(value) =>
+                      updateDraftField('pricingGroup', value)
+                    }
+                  />
+                </FormField>
+              )}
 
               {canDeactivate &&
                 party.partyType !== 'system' && (

@@ -195,6 +195,8 @@ describe('فرم ایجاد طرف‌حساب', () => {
 
           partyType: 'person',
 
+          pricingGroup: 'retail',
+
           roles: [],
 
           contacts: [

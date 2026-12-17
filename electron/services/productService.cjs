@@ -1191,7 +1191,7 @@ function syncProductPrices(database, actor, productId, prices, updatedAt) {
   const activeUnits = database.prepare(`
     SELECT id, unit_id FROM product_units
     WHERE product_id = ? AND is_active = 1
-  `).all(productId);
+  `).all();
   const productUnitByUnitId = new Map(activeUnits.map((row) => [row.unit_id, row.id]));
   const desiredByKey = new Map();
   for (const price of prices) {
@@ -1994,14 +1994,6 @@ function saveProductPrices(
           changedPrices,
           removedPrices,
           effectiveAt,
-          targetProfitMarginChange: profitMarginChanged || customMarginStatusChanged
-            ? {
-                previousBasisPoints: previousProfitMarginBasisPoints,
-                newBasisPoints: targetProfitMarginBasisPoints,
-                previousCustomStatus: previousHasCustomProfitMargin,
-                newCustomStatus: nextHasCustomProfitMargin,
-              }
-            : null,
         },
         createdAt
       );

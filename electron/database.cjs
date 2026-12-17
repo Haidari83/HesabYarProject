@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 12;
 
 
 /* =========================================
@@ -987,6 +987,9 @@ function createInitialSchema(database) {
 
         normalized_name TEXT NOT NULL
           CHECK (length(trim(normalized_name)) > 0),
+
+        pricing_group TEXT NOT NULL DEFAULT 'retail'
+          CHECK (pricing_group IN ('retail', 'wholesale', 'partner')),
 
         system_code TEXT,
 
@@ -2252,6 +2255,8 @@ function createInitialSchema(database) {
       { code: 'landlord', name: 'صاحب‌ملک' },
       { code: 'service_provider', name: 'ارائه‌دهنده خدمات' },
       { code: 'other', name: 'سایر' },
+      { code: 'loan_lender', name: 'قرض‌دهنده' },
+      { code: 'loan_borrower', name: 'قرض‌گیرنده' },
     ];
 
     const insertRole = database.prepare(`
@@ -2478,6 +2483,11 @@ function migrateVersion1To2(database) {
         id TEXT PRIMARY KEY,
         entry_number TEXT NOT NULL UNIQUE,
         entry_date TEXT NOT NULL CHECK (date(entry_date) IS NOT NULL AND date(entry_date) = entry_date),
+        loan_due_date TEXT CHECK (
+          loan_due_date IS NULL OR
+          (date(loan_due_date) IS NOT NULL AND date(loan_due_date) = loan_due_date)
+        ),
+        loan_id TEXT,
         memo TEXT NOT NULL CHECK (length(trim(memo)) > 0),
         source_type TEXT NOT NULL,
         source_id TEXT NOT NULL,
@@ -2652,6 +2662,9 @@ function migrateVersion1To2(database) {
 
 }
 
+/* =========================================
+   مهاجرت نسخه ۲ به نسخه ۳؛ حساب‌های قرض
+========================================= */
 // شناسه مدیر اولیه برای ثبت مالکیت صندوق پیش‌فرض در زمان مهاجرت.
 // اگر پایگاه داده هنوز مدیر نداشته باشد (اجرای نصب اولیه)، ایجاد صندوق به پس از setup موکول نمی‌شود؛
 // به همین دلیل ستون مالک ایجادکننده برای صندوق پیش‌فرض در نسخه ۲ اختیاری باقی می‌ماند.
@@ -2755,6 +2768,7 @@ function migrateVersion3To4(database) {
         ), 1)
       WHERE payment_amount_scaled > 0
         AND payment_exchange_rate_num IS NULL
+        AND status = 'draft'
     `);
 
     database.exec(`
@@ -2766,13 +2780,16 @@ function migrateVersion3To4(database) {
           + payment_exchange_rate_den / 2
         ) / payment_exchange_rate_den AS INTEGER)
       END
-      WHERE payment_base_amount_scaled = 0 AND payment_amount_scaled > 0
+      WHERE payment_base_amount_scaled = 0
+        AND payment_amount_scaled > 0
+        AND status = 'draft'
     `);
 
     database.exec(`
       UPDATE inventory_documents
       SET has_outstanding_balance = 1
       WHERE document_type = 'purchase'
+        AND status = 'draft'
     `);
 
     database.exec(`
@@ -3173,50 +3190,398 @@ function migrateVersion7To8(database) {
 
 
 
-/* =========================================
-   اتصال به پایگاه داده یا ایجاد آن
-========================================= */
-
-/* =========================================
-   اتصال به پایگاه داده یا ایجاد آن
-========================================= */
 
 
 
 /* =========================================
-   مهاجرت نسخه ۸ به ۹؛ قواعد سود دسته‌بندی و گروه قیمت مشتری
+   مهاجرت نسخه 8 به 9؛ ثبت چندمنبعی پرداخت خرید
 ========================================= */
 function migrateVersion8To9(database) {
   database.exec('BEGIN IMMEDIATE');
+
   try {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS inventory_document_payments (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL,
+        line_number INTEGER NOT NULL CHECK (line_number > 0),
+        source_type TEXT NOT NULL
+          CHECK (source_type IN ('money_location', 'supplier_advance')),
+        account_id TEXT NOT NULL,
+        money_location_id TEXT,
+        amount_scaled INTEGER NOT NULL
+          CHECK (typeof(amount_scaled) = 'integer' AND amount_scaled >= 0),
+        currency_code TEXT NOT NULL,
+        exchange_rate_num INTEGER NOT NULL CHECK (exchange_rate_num > 0),
+        exchange_rate_den INTEGER NOT NULL CHECK (exchange_rate_den > 0),
+        base_amount_scaled INTEGER NOT NULL
+          CHECK (typeof(base_amount_scaled) = 'integer' AND base_amount_scaled >= 0),
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT NOT NULL,
+        UNIQUE (document_id, line_number),
+        CHECK (
+          (source_type = 'money_location' AND money_location_id IS NOT NULL)
+          OR
+          (source_type = 'supplier_advance' AND money_location_id IS NULL)
+        ),
+        FOREIGN KEY (document_id) REFERENCES inventory_documents(id) ON DELETE CASCADE,
+        FOREIGN KEY (account_id) REFERENCES chart_of_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (money_location_id) REFERENCES money_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (currency_code) REFERENCES currencies(code) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_inventory_document_payments_document
+        ON inventory_document_payments(document_id, line_number);
+
+      CREATE TRIGGER IF NOT EXISTS validate_inventory_document_payment_insert
+      BEFORE INSERT ON inventory_document_payments
+      WHEN NOT EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = NEW.document_id
+          AND document_type = 'purchase'
+          AND status = 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Purchase payment rows can only be added to a purchase draft.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_inventory_document_payment_update
+      BEFORE UPDATE ON inventory_document_payments
+      WHEN EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = OLD.document_id AND status <> 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted purchase payments are immutable.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_inventory_document_payment_delete
+      BEFORE DELETE ON inventory_document_payments
+      WHEN EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = OLD.document_id AND status <> 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted purchase payments cannot be deleted.');
+      END;
+    `);
+
+    database.exec('PRAGMA user_version = 9');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
+
+
+/* =========================================
+   مهاجرت نسخه 9 به 10؛ قیمت‌گذاری با تاریخ اثرگذاری
+========================================= */
+function migrateVersion9To10(database) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    // مهاجرت در پایگاه‌هایی که نسخه فعلی را دارند نیز باید امن و قابل تکرار باشد.
+    const existingPriceColumns = new Set(
+      database.prepare('PRAGMA table_info(product_prices)').all()
+        .map((column) => column.name)
+    );
+    if (!existingPriceColumns.has('effective_at')) {
+      database.exec('ALTER TABLE product_prices ADD COLUMN effective_at TEXT');
+    }
+    if (!existingPriceColumns.has('is_void')) {
+      database.exec(
+        'ALTER TABLE product_prices ADD COLUMN is_void INTEGER NOT NULL DEFAULT 0 CHECK (is_void IN (0, 1))'
+      );
+    }
+
+    database.exec(`
+      UPDATE product_prices
+      SET effective_at = created_at
+      WHERE effective_at IS NULL OR trim(effective_at) = '';
+      DROP INDEX IF EXISTS ux_product_prices_current;
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_product_prices_effective
+        ON product_prices(product_id, product_unit_id, currency_code, price_type, effective_at)
+        WHERE is_current = 1;
+      CREATE INDEX IF NOT EXISTS idx_product_prices_effective_lookup
+        ON product_prices(product_id, product_unit_id, price_type, currency_code, effective_at DESC);
+      DROP TRIGGER IF EXISTS trg_product_prices_immutable_fields;
+      CREATE TRIGGER trg_product_prices_immutable_fields
+      BEFORE UPDATE OF
+        id, product_id, product_unit_id, currency_code, price_type,
+        unit_price_scaled, effective_at, is_void, created_at,
+        created_by_user_id, note
+      ON product_prices
+      BEGIN
+        SELECT RAISE(ABORT, 'Price history is immutable; create a new price record instead.');
+      END;
+    `);
+    database.exec('PRAGMA user_version = 10');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
+
+
+/* =========================================
+   مهاجرت نسخه 10To11؛ بازسازی قیمت خرید از اسناد ثبت‌شده
+========================================= */
+function migrateVersion10To11(database) {
+  database.exec('BEGIN IMMEDIATE');
+
+  try {
+    const purchaseRows = database.prepare(`
+      SELECT
+        document.document_date AS documentDate,
+        document.posted_at AS postedAt,
+        COALESCE(document.posted_by_user_id, document.created_by_user_id) AS actorId,
+        item.product_id AS productId,
+        item.quantity_scaled AS quantityScaled,
+        item.base_quantity_scaled AS baseQuantityScaled,
+        item.unit_price_scaled AS unitPriceScaled,
+        item.currency_code AS currencyCode,
+        base_unit.id AS baseProductUnitId
+      FROM inventory_document_items AS item
+      JOIN inventory_documents AS document
+        ON document.id = item.document_id
+      JOIN products AS product
+        ON product.id = item.product_id
+        AND product.is_active = 1
+      JOIN product_units AS base_unit
+        ON base_unit.product_id = item.product_id
+        AND base_unit.is_active = 1
+        AND base_unit.is_base_unit = 1
+      JOIN currencies AS currency
+        ON currency.code = item.currency_code
+        AND currency.is_active = 1
+      WHERE document.document_type = 'purchase'
+        AND document.status = 'posted'
+      ORDER BY
+        document.document_date ASC,
+        document.posted_at ASC,
+        item.line_number ASC
+    `).all();
+
+    // در هر روز، برای هر کالا و ارز یک میانگین موزون بر مبنای واحد پایه می‌سازیم.
+    const groups = new Map();
+    for (const row of purchaseRows) {
+      const key = `${row.productId}|${row.currencyCode}|${row.documentDate}`;
+      let group = groups.get(key);
+
+      if (!group) {
+        group = {
+          productId: row.productId,
+          baseProductUnitId: row.baseProductUnitId,
+          currencyCode: row.currencyCode,
+          documentDate: row.documentDate,
+          purchaseValueNumerator: 0n,
+          baseQuantityScaled: 0n,
+          postedAt: row.postedAt,
+          actorId: row.actorId,
+        };
+        groups.set(key, group);
+      }
+
+      group.purchaseValueNumerator +=
+        BigInt(row.quantityScaled) * BigInt(row.unitPriceScaled);
+      group.baseQuantityScaled += BigInt(row.baseQuantityScaled);
+
+      if (row.postedAt > group.postedAt) {
+        group.postedAt = row.postedAt;
+        group.actorId = row.actorId;
+      }
+    }
+
+    const findExisting = database.prepare(`
+      SELECT id
+      FROM product_prices
+      WHERE product_id = ?
+        AND product_unit_id = ?
+        AND currency_code = ?
+        AND price_type = 'purchase'
+        AND effective_at = ?
+        AND is_current = 1
+      LIMIT 1
+    `);
+
+    const insertPrice = database.prepare(`
+      INSERT INTO product_prices (
+        id,
+        product_id,
+        product_unit_id,
+        currency_code,
+        price_type,
+        unit_price_scaled,
+        is_current,
+        effective_at,
+        is_void,
+        created_at,
+        created_by_user_id,
+        note
+      )
+      VALUES (?, ?, ?, ?, 'purchase', ?, 1, ?, 0, ?, ?, ?)
+    `);
+
+    for (const group of groups.values()) {
+      if (group.baseQuantityScaled <= 0n) continue;
+
+      const priceScaled = (
+        group.purchaseValueNumerator +
+        group.baseQuantityScaled / 2n
+      ) / group.baseQuantityScaled;
+
+      if (
+        priceScaled < 0n ||
+        priceScaled > BigInt(Number.MAX_SAFE_INTEGER)
+      ) {
+        throw new Error('قیمت خرید بازسازی‌شده از محدوده مجاز خارج است.');
+      }
+
+      // تاریخ سند با نیمه‌شب به وقت کابل مبنای اعتبار قیمت است.
+      const effectiveAt = new Date(
+        `${group.documentDate}T00:00:00.000+04:30`
+      ).toISOString();
+
+      // اگر قیمت دستی دقیقاً در همان لحظه ثبت شده باشد، آن قیمت مقدم است.
+      if (findExisting.get(
+        group.productId,
+        group.baseProductUnitId,
+        group.currencyCode,
+        effectiveAt
+      )) {
+        continue;
+      }
+
+      insertPrice.run(
+        randomUUID(),
+        group.productId,
+        group.baseProductUnitId,
+        group.currencyCode,
+        Number(priceScaled),
+        effectiveAt,
+        group.postedAt || new Date().toISOString(),
+        group.actorId,
+        'بازسازی‌شده از اسناد خرید ثبت‌شده'
+      );
+    }
+
+    database.exec('PRAGMA user_version = 11');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
+
+/* =========================================
+   اتصال به پایگاه داده یا ایجاد آن
+========================================= */
+
+/* =========================================
+   اتصال به پایگاه داده یا ایجاد آن
+========================================= */
+
+
+
+
+/* =========================================
+   مهاجرت نسخه ۱۱ به ۱۲؛ یکپارچه‌سازی شاخه‌های مالی و قیمت‌گذاری
+   این مهاجرت برای پایگاه‌های نسخه ۹ شاخه اصلی و نسخه ۱۱ شاخه مالی
+   به‌صورت افزایشی و بدون حذف اطلاعات اجرا می‌شود.
+========================================= */
+function migrateVersion11To12(database) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const journalColumns = new Set(
+      database.prepare('PRAGMA table_info(journal_entries)').all()
+        .map((column) => column.name)
+    );
+    if (!journalColumns.has('loan_id')) {
+      database.exec('ALTER TABLE journal_entries ADD COLUMN loan_id TEXT');
+    }
+    if (!journalColumns.has('loan_due_date')) {
+      database.exec(`
+        ALTER TABLE journal_entries
+        ADD COLUMN loan_due_date TEXT CHECK (
+          loan_due_date IS NULL OR
+          (date(loan_due_date) IS NOT NULL AND date(loan_due_date) = loan_due_date)
+        )
+      `);
+    }
+
+    // نقش‌های قرض در دیتابیس‌های ساخته‌شده پیش از نسخه مالی نیز باید موجود باشند.
+    const loanRoleCreatedAt = new Date().toISOString();
+    const insertLoanRole = database.prepare(`
+      INSERT OR IGNORE INTO party_roles (
+        role_code, role_name, is_system_role, is_active, created_at
+      ) VALUES (?, ?, 1, 1, ?)
+    `);
+    insertLoanRole.run('loan_lender', 'قرض‌دهنده', loanRoleCreatedAt);
+    insertLoanRole.run('loan_borrower', 'قرض‌گیرنده', loanRoleCreatedAt);
+
+    const inventoryColumns = new Set(
+      database.prepare('PRAGMA table_info(inventory_documents)').all()
+        .map((column) => column.name)
+    );
+    const inventoryAdditions = [
+      ['payment_amount_scaled', 'INTEGER NOT NULL DEFAULT 0 CHECK (payment_amount_scaled >= 0)'],
+      ['payment_currency_code', 'TEXT REFERENCES currencies(code) ON DELETE RESTRICT'],
+      ['money_location_id', 'TEXT REFERENCES money_locations(id) ON DELETE RESTRICT'],
+      ['payment_account_id', 'TEXT REFERENCES chart_of_accounts(id) ON DELETE RESTRICT'],
+      ['payment_exchange_rate_num', 'INTEGER'],
+      ['payment_exchange_rate_den', 'INTEGER'],
+      ['payment_base_amount_scaled', 'INTEGER NOT NULL DEFAULT 0 CHECK (payment_base_amount_scaled >= 0)'],
+      ['has_outstanding_balance', 'INTEGER NOT NULL DEFAULT 0 CHECK (has_outstanding_balance IN (0, 1))'],
+      ['customer_price_group', "TEXT NOT NULL DEFAULT 'retail' CHECK (customer_price_group IN ('retail', 'wholesale', 'partner'))"],
+    ];
+    for (const [name, definition] of inventoryAdditions) {
+      if (!inventoryColumns.has(name)) {
+        database.exec(`ALTER TABLE inventory_documents ADD COLUMN ${name} ${definition}`);
+      }
+    }
+
     const productColumns = new Set(
       database.prepare('PRAGMA table_info(products)').all()
         .map((column) => column.name)
     );
+    if (!productColumns.has('target_profit_margin_basis_points')) {
+      database.exec(`
+        ALTER TABLE products
+        ADD COLUMN target_profit_margin_basis_points INTEGER NOT NULL DEFAULT 0
+          CHECK (
+            typeof(target_profit_margin_basis_points) = 'integer'
+            AND target_profit_margin_basis_points BETWEEN 0 AND 100000
+          )
+      `);
+    }
     if (!productColumns.has('has_custom_profit_margin')) {
       database.exec(`
         ALTER TABLE products
         ADD COLUMN has_custom_profit_margin INTEGER NOT NULL DEFAULT 0
           CHECK (has_custom_profit_margin IN (0, 1))
       `);
+      database.exec(`
+        UPDATE products
+        SET has_custom_profit_margin = 1
+        WHERE target_profit_margin_basis_points > 0
+      `);
     }
 
-    // درصدهای غیرصفر نسخه قبلی، تنظیم اختصاصی همان کالا بوده‌اند.
-    database.exec(`
-      UPDATE products
-      SET has_custom_profit_margin = 1
-      WHERE target_profit_margin_basis_points > 0
-    `);
-
-    const documentColumns = new Set(
-      database.prepare('PRAGMA table_info(inventory_documents)').all()
+    const partyColumns = new Set(
+      database.prepare('PRAGMA table_info(parties)').all()
         .map((column) => column.name)
     );
-    if (!documentColumns.has('customer_price_group')) {
+    if (!partyColumns.has('pricing_group')) {
       database.exec(`
-        ALTER TABLE inventory_documents
-        ADD COLUMN customer_price_group TEXT NOT NULL DEFAULT 'retail'
-          CHECK (customer_price_group IN ('retail', 'wholesale', 'partner'))
+        ALTER TABLE parties
+        ADD COLUMN pricing_group TEXT NOT NULL DEFAULT 'retail'
+          CHECK (pricing_group IN ('retail', 'wholesale', 'partner'))
       `);
     }
 
@@ -3231,18 +3596,20 @@ function migrateVersion8To9(database) {
         adjustment_type TEXT NOT NULL
           CHECK (adjustment_type IN ('percentage', 'fixed')),
         adjustment_value INTEGER NOT NULL
-          CHECK (typeof(adjustment_value) = 'integer' AND adjustment_value >= 0),
+          CHECK (
+            typeof(adjustment_value) = 'integer'
+            AND (
+              (adjustment_type = 'percentage' AND adjustment_value BETWEEN 0 AND 100000)
+              OR
+              (adjustment_type = 'fixed' AND adjustment_value BETWEEN 0 AND 9007199254740991)
+            )
+          ),
         is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
         created_at TEXT NOT NULL,
         created_by_user_id TEXT NOT NULL,
         updated_at TEXT,
         updated_by_user_id TEXT,
         UNIQUE (category_id, customer_group, minimum_cost_scaled),
-        CHECK (
-          (adjustment_type = 'percentage' AND adjustment_value BETWEEN 0 AND 100000)
-          OR
-          (adjustment_type = 'fixed' AND adjustment_value <= 9007199254740991)
-        ),
         FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT,
         FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT,
         FOREIGN KEY (updated_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
@@ -3250,16 +3617,188 @@ function migrateVersion8To9(database) {
       CREATE INDEX IF NOT EXISTS idx_category_profit_rules_lookup
         ON category_profit_rules(category_id, customer_group, minimum_cost_scaled DESC)
         WHERE is_active = 1;
+
+      CREATE TABLE IF NOT EXISTS inventory_document_charges (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL,
+        line_number INTEGER NOT NULL CHECK (line_number > 0),
+        description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+        amount_scaled INTEGER NOT NULL CHECK (typeof(amount_scaled) = 'integer' AND amount_scaled > 0),
+        currency_code TEXT NOT NULL,
+        exchange_rate_num INTEGER NOT NULL CHECK (exchange_rate_num > 0),
+        exchange_rate_den INTEGER NOT NULL CHECK (exchange_rate_den > 0),
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT NOT NULL,
+        UNIQUE (document_id, line_number),
+        FOREIGN KEY (document_id) REFERENCES inventory_documents(id) ON DELETE CASCADE,
+        FOREIGN KEY (currency_code) REFERENCES currencies(code) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_inventory_document_charges_document
+        ON inventory_document_charges(document_id, line_number);
+
+      CREATE TABLE IF NOT EXISTS inventory_document_payments (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL,
+        line_number INTEGER NOT NULL CHECK (line_number > 0),
+        source_type TEXT NOT NULL CHECK (source_type IN ('money_location', 'supplier_advance')),
+        account_id TEXT NOT NULL,
+        money_location_id TEXT,
+        amount_scaled INTEGER NOT NULL CHECK (typeof(amount_scaled) = 'integer' AND amount_scaled >= 0),
+        currency_code TEXT NOT NULL,
+        exchange_rate_num INTEGER NOT NULL CHECK (exchange_rate_num > 0),
+        exchange_rate_den INTEGER NOT NULL CHECK (exchange_rate_den > 0),
+        base_amount_scaled INTEGER NOT NULL CHECK (typeof(base_amount_scaled) = 'integer' AND base_amount_scaled >= 0),
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT NOT NULL,
+        UNIQUE (document_id, line_number),
+        CHECK (
+          (source_type = 'money_location' AND money_location_id IS NOT NULL)
+          OR (source_type = 'supplier_advance' AND money_location_id IS NULL)
+        ),
+        FOREIGN KEY (document_id) REFERENCES inventory_documents(id) ON DELETE CASCADE,
+        FOREIGN KEY (account_id) REFERENCES chart_of_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (money_location_id) REFERENCES money_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (currency_code) REFERENCES currencies(code) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_inventory_document_payments_document
+        ON inventory_document_payments(document_id, line_number);
+
+      CREATE TRIGGER IF NOT EXISTS validate_inventory_document_payment_insert
+      BEFORE INSERT ON inventory_document_payments
+      WHEN NOT EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = NEW.document_id AND document_type = 'purchase' AND status = 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Purchase payment rows can only be added to a purchase draft.');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_inventory_document_payment_update
+      BEFORE UPDATE ON inventory_document_payments
+      WHEN EXISTS (
+        SELECT 1 FROM inventory_documents WHERE id = OLD.document_id AND status <> 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted purchase payments are immutable.');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_inventory_document_payment_delete
+      BEFORE DELETE ON inventory_document_payments
+      WHEN EXISTS (
+        SELECT 1 FROM inventory_documents WHERE id = OLD.document_id AND status <> 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted purchase payments cannot be deleted.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS validate_inventory_document_charge_insert
+      BEFORE INSERT ON inventory_document_charges
+      WHEN NOT EXISTS (
+        SELECT 1 FROM inventory_documents
+        WHERE id = NEW.document_id AND document_type = 'purchase' AND status = 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Additional purchase costs can only be added to a purchase draft.');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_inventory_document_charge_update
+      BEFORE UPDATE ON inventory_document_charges
+      WHEN EXISTS (
+        SELECT 1 FROM inventory_documents WHERE id = OLD.document_id AND status <> 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted purchase costs are immutable.');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_inventory_document_charge_delete
+      BEFORE DELETE ON inventory_document_charges
+      WHEN EXISTS (
+        SELECT 1 FROM inventory_documents WHERE id = OLD.document_id AND status <> 'draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted purchase costs cannot be deleted.');
+      END;
     `);
 
-    database.exec('PRAGMA user_version = 9');
+    // حساب‌های قرض اعطایی و نگاشت‌های استاندارد قرض را برای پایگاه‌های قدیمی تکمیل می‌کنیم.
+    const loanAccountCreatedAt = new Date().toISOString();
+    const insertLoanAccount = database.prepare(`
+      INSERT OR IGNORE INTO chart_of_accounts (
+        id, code, name, account_type, normal_side, parent_id,
+        is_postable, is_system, system_key, is_active, created_at
+      ) VALUES (?, ?, ?, 'asset', 'debit', ?, 1, 1, ?, 1, ?)
+    `);
+    for (const [code, name, parentId, systemKey] of [
+      ['1109', 'قرض‌های کوتاه‌مدت دریافتنی', 'account-1100', 'short_term_loan_receivable'],
+      ['1203', 'قرض‌های بلندمدت دریافتنی', 'account-1200', 'long_term_loan_receivable'],
+    ]) {
+      insertLoanAccount.run(
+        `account-${code}`, code, name, parentId, systemKey, loanAccountCreatedAt
+      );
+    }
+
+    const findLoanAccount = database.prepare(
+      'SELECT id FROM chart_of_accounts WHERE code = ? LIMIT 1'
+    );
+    const insertLoanMapping = database.prepare(`
+      INSERT OR IGNORE INTO account_mappings (mapping_key, account_id, updated_at)
+      VALUES (?, ?, ?)
+    `);
+    for (const [mappingKey, accountCode] of [
+      ['short_term_loan_receivable', '1109'],
+      ['long_term_loan_receivable', '1203'],
+      ['short_term_loans', '2106'],
+      ['long_term_loans', '2201'],
+    ]) {
+      const account = findLoanAccount.get(accountCode);
+      if (!account) {
+        throw new Error(`حساب استاندارد قرض با کد ${accountCode} تعریف نشده است.`);
+      }
+      insertLoanMapping.run(mappingKey, account.id, loanAccountCreatedAt);
+    }
+
+    // بازسازی ارجاع حساب و نرخ فقط برای پیش‌نویس‌ها؛ اسناد ثبت‌شده و لغوشده immutable هستند.
+    database.exec(`
+      UPDATE inventory_documents
+      SET payment_account_id = (
+        SELECT account_id FROM money_locations
+        WHERE money_locations.id = inventory_documents.money_location_id
+      )
+      WHERE payment_account_id IS NULL
+        AND money_location_id IS NOT NULL
+        AND status = 'draft';
+
+      UPDATE inventory_documents
+      SET
+        payment_exchange_rate_num = COALESCE((
+          SELECT exchange_rate_num FROM inventory_document_items
+          WHERE inventory_document_items.document_id = inventory_documents.id
+          ORDER BY line_number ASC LIMIT 1
+        ), 1),
+        payment_exchange_rate_den = COALESCE((
+          SELECT exchange_rate_den FROM inventory_document_items
+          WHERE inventory_document_items.document_id = inventory_documents.id
+          ORDER BY line_number ASC LIMIT 1
+        ), 1)
+      WHERE payment_amount_scaled > 0
+        AND payment_exchange_rate_num IS NULL
+        AND status = 'draft';
+
+      UPDATE inventory_documents
+      SET payment_base_amount_scaled = CAST((
+        payment_amount_scaled * COALESCE(payment_exchange_rate_num, 1)
+        + COALESCE(payment_exchange_rate_den, 1) / 2
+      ) / COALESCE(payment_exchange_rate_den, 1) AS INTEGER)
+      WHERE payment_amount_scaled > 0
+        AND payment_base_amount_scaled = 0
+        AND status = 'draft';
+    `);
+
+    database.exec('PRAGMA user_version = 12');
     database.exec('COMMIT');
   } catch (error) {
-    try { database.exec('ROLLBACK'); } catch { /* بازگشت تراکنش در صورت شکست */ }
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
     throw error;
   }
 }
-
 
 function openDatabase(databasePath) {
 
@@ -3329,6 +3868,15 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 8) {
         migrateVersion8To9(database);
         appliedVersion = 9;
+      } else if (appliedVersion === 9) {
+        migrateVersion9To10(database);
+        appliedVersion = 10;
+      } else if (appliedVersion === 10) {
+        migrateVersion10To11(database);
+        appliedVersion = 11;
+      } else if (appliedVersion === 11) {
+        migrateVersion11To12(database);
+        appliedVersion = 12;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`

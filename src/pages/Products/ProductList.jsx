@@ -88,12 +88,11 @@ function formatScaledProductPrice(value) {
 }
 
 // قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از واحد پایه محاسبه می‌شود.
-// قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از بهای تمام‌شده و سود هدف به دست می‌آید.
 function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail') {
   if (!unit?.unitId) return [];
 
   const pricesByCurrency = new Map(
-    (product.prices || [])
+    product.prices
       .filter((price) =>
         price.unitId === unit.unitId &&
         price.priceType === priceType
@@ -106,13 +105,17 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
       .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
 
-  const baseUnit = product.units.find((item) => item.isBaseUnit);
-  if (!baseUnit) {
+  const baseUnit = product.units.find(
+    (item) => item.isBaseUnit
+  );
+  const conversion = getProductUnitConversion(unit, baseUnit);
+
+  if (!conversion) {
     return Array.from(pricesByCurrency.values())
       .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
 
-  const basePrices = (product.prices || []).filter(
+  const basePrices = product.prices.filter(
     (price) =>
       price.unitId === product.baseUnitId &&
       price.priceType === 'sale'
@@ -175,6 +178,7 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
     }
   }
 
+  // برای واحد پایه، قیمت دستی یا محاسبه‌شده مستقیماً نمایش داده می‌شود.
   if (unit.isBaseUnit) {
     for (const basePrice of basePrices) {
       if (!pricesByCurrency.has(basePrice.currencyCode)) {
@@ -182,12 +186,6 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
       }
     }
 
-    return Array.from(pricesByCurrency.values())
-      .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
-  }
-
-  const conversion = getProductUnitConversion(unit, baseUnit);
-  if (!conversion) {
     return Array.from(pricesByCurrency.values())
       .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
@@ -281,12 +279,7 @@ function ProductPriceSummary({
   currencies,
   customerGroup = 'retail',
 }) {
-  const prices = getProductUnitPrices(
-    product,
-    unit,
-    priceType,
-    customerGroup
-  );
+  const prices = getProductUnitPrices(product, unit, priceType, customerGroup);
 
   if (prices.length === 0) {
     return <span className="product-price-empty">ثبت نشده</span>;
@@ -332,14 +325,31 @@ function ProductPriceSummary({
   );
 }
 
-// نمایش قیمت فروش هر یک از واحدهای فرعی محصول
-const CUSTOMER_PRICE_GROUPS = [
-  { id: 'retail', label: 'خرده‌فروشی' },
-  { id: 'wholesale', label: 'عمده‌فروشی' },
-  { id: 'partner', label: 'همکار' },
+const PRODUCT_CUSTOMER_GROUPS = [
+  { code: 'retail', label: 'عادی و تکی' },
+  { code: 'wholesale', label: 'عمده' },
+  { code: 'partner', label: 'همکار' },
 ];
 
-// نمایش قیمت فروش هر واحد برای هر گروه مشتری.
+function ProductGroupedSalePrices({ product, unit, currencies }) {
+  return (
+    <div className="product-sale-group-list">
+      {PRODUCT_CUSTOMER_GROUPS.map((group) => (
+        <div className="product-sale-group" key={group.code}>
+          <span>{group.label}</span>
+          <ProductPriceSummary
+            product={product}
+            unit={unit}
+            priceType="sale"
+            currencies={currencies}
+            customerGroup={group.code}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ProductUnitSalePrices({ product, unit, currencies }) {
   return (
     <div className="product-sale-unit-price">
@@ -347,20 +357,7 @@ function ProductUnitSalePrices({ product, unit, currencies }) {
         <strong>{unit.unitName}</strong>
         {unit.unitSymbol && <small>{unit.unitSymbol}</small>}
       </div>
-      <div className="product-sale-group-list">
-        {CUSTOMER_PRICE_GROUPS.map((group) => (
-          <div className="product-sale-group-row" key={group.id}>
-            <span>{group.label}</span>
-            <ProductPriceSummary
-              product={product}
-              unit={unit}
-              priceType="sale"
-              currencies={currencies}
-              customerGroup={group.id}
-            />
-          </div>
-        ))}
-      </div>
+      <ProductGroupedSalePrices product={product} unit={unit} currencies={currencies} />
     </div>
   );
 }
@@ -637,7 +634,7 @@ function ProductList({ currentUser }) {
 
     setProductToManagePrices(null);
     setCreateSuccessMessage(
-`قیمت‌ها و درصد سود هدف محصول «${updatedProduct.name}» با موفقیت به‌روزرسانی شد.`
+      `قیمت‌های فروش محصول «${updatedProduct.name}» با موفقیت به‌روزرسانی شد.`
     );
   }
 
@@ -984,8 +981,8 @@ function ProductList({ currentUser }) {
                   <th>قیمت خرید پایه</th>
                   <th>بهای تمام‌شده پایه</th>
                   <th>سود هدف</th>
-                  <th>قیمت فروش پایه</th>
-                  <th>قیمت فروش واحدهای دیگر</th>
+                  <th>قیمت فروش واحد پایه (سه گروه)</th>
+                  <th>قیمت فروش واحدهای دیگر (سه گروه)</th>
                   <th>وضعیت</th>
                   <th>عملیات</th>
                 </tr>
@@ -1061,29 +1058,22 @@ function ProductList({ currentUser }) {
                       <td className="product-price-cell">
                         <ProductCostSummary
                           product={product}
+                          unit={baseUnit}
+                          priceType="sale"
                           currencies={currencies}
                         />
                       </td>
 
-                      <td className="product-profit-margin-cell">
+                      <td className="product-price-cell">
                         <ProductProfitMargin product={product} />
                       </td>
 
-                      <td className="product-price-cell product-group-price-cell">
-                        <div className="product-sale-group-list">
-                          {CUSTOMER_PRICE_GROUPS.map((group) => (
-                            <div className="product-sale-group-row" key={group.id}>
-                              <span>{group.label}</span>
-                              <ProductPriceSummary
-                                product={product}
-                                unit={baseUnit}
-                                priceType="sale"
-                                currencies={currencies}
-                                customerGroup={group.id}
-                              />
-                            </div>
-                          ))}
-                        </div>
+                      <td className="product-price-cell">
+                        <ProductGroupedSalePrices
+                          product={product}
+                          unit={baseUnit}
+                          currencies={currencies}
+                        />
                       </td>
 
                       <td className="product-price-cell product-other-unit-price-cell">
