@@ -4,6 +4,7 @@ import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
 import ProductPricesModal from '../Products/ProductPricesModal';
+import BulkProductPricesModal from './BulkProductPricesModal';
 
 import { formatNumber } from '../../utils/numberFormat';
 
@@ -64,6 +65,10 @@ function CategoryPricingSettings() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [products, setProducts] = useState([]);
+  const [currencies, setCurrencies] = useState([]);
+  const [customProductSearch, setCustomProductSearch] = useState('');
+  const [selectedCustomProductIds, setSelectedCustomProductIds] = useState([]);
+  const [showBulkPriceEditor, setShowBulkPriceEditor] = useState(false);
   const [showCustomPricing, setShowCustomPricing] = useState(false);
   const [productToEditPrices, setProductToEditPrices] = useState(null);
   const [deletingProductId, setDeletingProductId] = useState('');
@@ -83,14 +88,22 @@ function CategoryPricingSettings() {
         if (!active) return;
 
         setSettings(result);
+        setCurrencies(Array.isArray(result.currencies) ? result.currencies : []);
         try {
-          const listProducts = window.hesabyar?.products?.list;
-          if (typeof listProducts === 'function') {
-            const productRows = await listProducts();
-            if (active && Array.isArray(productRows)) setProducts(productRows);
+          const listProducts = window.hesabyar?.categoryPricing?.listProducts;
+          if (typeof listProducts !== 'function') {
+            throw new Error('سرویس فهرست کالاهای قابل قیمت‌گذاری در دسترس نیست.');
           }
-        } catch {
-          // خطای فهرست محصولات نباید مانع نمایش قواعد دسته‌بندی شود.
+          const productData = await listProducts();
+          if (!productData || !Array.isArray(productData.products)) {
+            throw new Error('اطلاعات کالاهای قابل قیمت‌گذاری معتبر نیست.');
+          }
+          if (active) {
+            setProducts(productData.products);
+            if (Array.isArray(productData.currencies)) setCurrencies(productData.currencies);
+          }
+        } catch (productLoadError) {
+          if (active) setError(productLoadError.message || 'دریافت کالاهای قابل قیمت‌گذاری ناموفق بود.');
         }
         const firstCategoryId = result.categories[0]?.id || '';
         setSelectedCategoryIds(firstCategoryId ? [firstCategoryId] : []);
@@ -144,6 +157,24 @@ function CategoryPricingSettings() {
     })
     .filter((product) => product.isActive && product.customSalePrices.length > 0)
     .sort((first, second) => first.name.localeCompare(second.name, 'fa'));
+  const productsWithoutCustomPrices = products
+    .filter((product) => {
+      const hasCurrentSalePrice = (product.prices || []).some((price) => price.priceType === 'sale');
+      const hasFutureSalePrice = (product.priceHistory || []).some((price) =>
+        price.priceType === 'sale' && !price.isVoid && price.isFuture
+      );
+      return product.isActive && !hasCurrentSalePrice && !hasFutureSalePrice &&
+        product.units?.some((unit) => unit.isBaseUnit);
+    })
+    .sort((first, second) => first.name.localeCompare(second.name, 'fa'));
+  const filteredUnpricedProducts = productsWithoutCustomPrices.filter((product) => {
+    const query = customProductSearch.trim().toLocaleLowerCase('fa');
+    return !query || [product.name, product.code, product.categoryName || '']
+      .some((value) => String(value).toLocaleLowerCase('fa').includes(query));
+  });
+  const allFilteredCustomProductsSelected = filteredUnpricedProducts.length > 0 &&
+    filteredUnpricedProducts.every((product) => selectedCustomProductIds.includes(product.id));
+
   const allCategoriesSelected = Boolean(
     settings?.categories?.length &&
     selectedCategoryIds.length === settings.categories.length
@@ -191,8 +222,16 @@ function CategoryPricingSettings() {
     setProducts((previous) => previous.map((item) =>
       item.id === updatedProduct.id ? updatedProduct : item
     ));
+    setSelectedCustomProductIds((previous) => previous.filter((id) => id !== updatedProduct.id));
     setProductToEditPrices(null);
     setToast(`قیمت اختصاصی «${updatedProduct.name}» به‌روز شد.`);
+  }
+
+  function handleBulkProductSaved(updatedProduct) {
+    setProducts((previous) => previous.map((item) =>
+      item.id === updatedProduct.id ? updatedProduct : item
+    ));
+    setSelectedCustomProductIds((previous) => previous.filter((id) => id !== updatedProduct.id));
   }
 
   function updateSelectedCategories(nextIds) {
@@ -387,6 +426,91 @@ function CategoryPricingSettings() {
                 ))
               )}
             </div>
+          )}
+        </section>
+
+        <section className="category-pricing-bulk-panel">
+          <div className="category-pricing-custom-heading">
+            <div>
+              <strong>ایجاد قیمت اختصاصی برای کالاهای دیگر</strong>
+              <p>کالاهایی را که هنوز قیمت فروش اختصاصی ندارند انتخاب کن و قیمت همه را در یک صفحه ثبت کن.</p>
+            </div>
+            <span className="category-pricing-available-count">{formatNumber(productsWithoutCustomPrices.length)} کالای بدون قیمت اختصاصی</span>
+          </div>
+          {productsWithoutCustomPrices.length === 0 ? (
+            <div className="category-pricing-empty">همه کالاهای فعال دارای قیمت اختصاصی هستند یا واحد پایه ندارند.</div>
+          ) : (
+            <>
+              <div className="category-pricing-bulk-toolbar">
+                <input
+                  type="search"
+                  value={customProductSearch}
+                  onChange={(event) => setCustomProductSearch(event.target.value)}
+                  placeholder="جست‌وجوی نام یا کد کالا..."
+                  aria-label="جست‌وجوی کالاهای بدون قیمت اختصاصی"
+                />
+                <div className="category-pricing-selection-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    onClick={() => setSelectedCustomProductIds((previous) => Array.from(new Set([
+                      ...previous,
+                      ...filteredUnpricedProducts.map((product) => product.id),
+                    ])))}
+                    disabled={filteredUnpricedProducts.length === 0 || allFilteredCustomProductsSelected}
+                  >
+                    انتخاب نتایج
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    onClick={() => setSelectedCustomProductIds([])}
+                    disabled={selectedCustomProductIds.length === 0}
+                  >
+                    پاک‌کردن انتخاب
+                  </Button>
+                </div>
+              </div>
+              <div className="category-pricing-unpriced-list">
+                {filteredUnpricedProducts.length === 0 ? (
+                  <div className="category-pricing-empty">کالایی با این عبارت پیدا نشد.</div>
+                ) : filteredUnpricedProducts.map((product) => (
+                  <label className="category-pricing-unpriced-item" key={product.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedCustomProductIds.includes(product.id)}
+                      onChange={(event) => setSelectedCustomProductIds((previous) =>
+                        event.target.checked
+                          ? [...previous, product.id]
+                          : previous.filter((id) => id !== product.id)
+                      )}
+                    />
+                    <span>
+                      <strong>{product.name}</strong>
+                      <small>{product.code} · {product.categoryName || 'بدون دسته‌بندی'}</small>
+                    </span>
+                    <small>{product.units.find((unit) => unit.isBaseUnit)?.unitName || 'واحد پایه نامشخص'}</small>
+                  </label>
+                ))}
+              </div>
+              <div className="category-pricing-bulk-footer">
+                <span>{formatNumber(selectedCustomProductIds.length)} کالا انتخاب شده</span>
+                <Button
+                  type="button"
+                  onClick={() => setShowBulkPriceEditor(true)}
+                  disabled={selectedCustomProductIds.length === 0 || currencies.length === 0}
+                >
+                  ثبت قیمت برای کالاهای انتخاب‌شده
+                </Button>
+              </div>
+              {currencies.length === 0 && (
+                <p className="category-pricing-currency-warning">
+                  ارز فعالی پیدا نشد. برای قیمت‌گذاری، ابتدا دست‌کم یک ارز را در تنظیمات ارزها فعال کن.
+                </p>
+              )}
+            </>
           )}
         </section>
 
@@ -607,10 +731,19 @@ function CategoryPricingSettings() {
         </div>
       </section>
 
+      {showBulkPriceEditor && (
+        <BulkProductPricesModal
+          products={productsWithoutCustomPrices.filter((product) => selectedCustomProductIds.includes(product.id))}
+          currencies={currencies}
+          onClose={() => setShowBulkPriceEditor(false)}
+          onSaved={handleBulkProductSaved}
+        />
+      )}
+
       {productToEditPrices && (
         <ProductPricesModal
           product={productToEditPrices}
-          currencies={(settings.currencies || [])}
+          currencies={currencies}
           onClose={() => setProductToEditPrices(null)}
           onSaved={handleCustomProductPricesSaved}
         />
