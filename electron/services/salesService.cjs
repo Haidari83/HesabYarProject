@@ -660,12 +660,34 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
     pricingGroup: party.pricingGroup || 'retail',
   }));
 
+  // فهرست صندوق‌ها و بانک‌های مجاز برای دریافت وجه فروش
+  let moneyLocations = [];
+  let canReceivePayments = false;
+  try {
+    assertPermission(database, actor, 'finance.transactions.create');
+    canReceivePayments = true;
+    moneyLocations = database.prepare(`
+      SELECT location.id, location.name, location.location_type AS locationType,
+        location.currency_code AS currencyCode, currency.name AS currencyName,
+        currency.symbol AS currencySymbol, location.account_id AS accountId
+      FROM money_locations AS location
+      JOIN currencies AS currency ON currency.code = location.currency_code
+      JOIN chart_of_accounts AS account ON account.id = location.account_id
+      WHERE location.is_active = 1 AND account.is_active = 1 AND account.is_postable = 1
+      ORDER BY location.location_type, location.name
+    `).all();
+  } catch {
+    // مشاهده کالا و قیمت برای کاربری که مجوز دریافت وجه ندارد همچنان ممکن است.
+  }
+
   // تحویل اطلاعات مرتب‌شده به رابط کاربری
   return {
     baseCurrencyCode,
     currencies,
     customers,
     products: Array.from(productsById.values()),
+    moneyLocations,
+    canReceivePayments,
   };
 
 }
@@ -1538,6 +1560,98 @@ function createSalesDraft(
     }
 
 
+    // محاسبه ارزش ناخالص فاکتور به ارز مبنا با دقت صحیح
+    const roundSalesRatio = (numerator, denominator) => {
+      if (denominator <= 0n) throw new Error('مخرج محاسبه مبلغ معتبر نیست.');
+      return (numerator + denominator / 2n) / denominator;
+    };
+    let grossBaseScaled = 0n;
+    for (const item of validatedItems) {
+      const nativeAmount = roundSalesRatio(
+        BigInt(item.quantityScaled) * BigInt(item.unitPriceScaled),
+        VALUE_SCALE
+      );
+      grossBaseScaled += roundSalesRatio(
+        nativeAmount * BigInt(item.exchangeRateNum),
+        BigInt(item.exchangeRateDen)
+      );
+    }
+
+    // تخفیف درصدی در سطح فاکتور؛ مقدار در بازه صفر تا صد و با دقت دو رقم اعشار
+    const discountPercentScaled = input.discountPercent === undefined
+      || input.discountPercent === null
+      || String(input.discountPercent).trim() === ''
+      ? 0n
+      : parseSalesDecimal(input.discountPercent, 'درصد تخفیف', 2, true);
+    if (discountPercentScaled > 100n * VALUE_SCALE) {
+      throw new Error('درصد تخفیف نمی‌تواند بیشتر از ۱۰۰ باشد.');
+    }
+    const discountBasisPoints = Number(
+      roundSalesRatio(discountPercentScaled * 100n, VALUE_SCALE)
+    );
+    const discountBaseScaled = roundSalesRatio(
+      grossBaseScaled * BigInt(discountBasisPoints),
+      10000n
+    );
+    const payableBaseScaled = grossBaseScaled - discountBaseScaled;
+
+    // اعتبارسنجی دریافت وجه از صندوق یا بانک انتخاب‌شده
+    const paymentAmountScaled = input.paymentAmount === undefined
+      || input.paymentAmount === null
+      || String(input.paymentAmount).trim() === ''
+      ? 0n
+      : parseSalesDecimal(input.paymentAmount, 'مبلغ پرداخت‌شده', 6, true);
+    let paymentCurrencyCode = null;
+    let paymentMoneyLocationId = null;
+    let paymentAccountId = null;
+    let paymentExchangeRateNum = null;
+    let paymentExchangeRateDen = null;
+    let paymentBaseAmountScaled = 0n;
+
+    if (paymentAmountScaled > 0n) {
+      assertPermission(database, actor, 'finance.transactions.create');
+      const requestedLocationId = typeof input.paymentMoneyLocationId === 'string'
+        ? input.paymentMoneyLocationId.trim()
+        : '';
+      const location = database.prepare(`
+        SELECT id, currency_code, account_id
+        FROM money_locations
+        WHERE id = ? AND is_active = 1
+        LIMIT 1
+      `).get(requestedLocationId);
+      if (!location) throw new Error('برای دریافت وجه، صندوق یا بانک فعال و معتبر انتخاب کن.');
+      paymentCurrencyCode = location.currency_code;
+      paymentMoneyLocationId = location.id;
+      paymentAccountId = location.account_id;
+      const paymentRate = getSalesExchangeRate(
+        database, paymentCurrencyCode, baseCurrencyCode, documentDate
+      );
+      paymentExchangeRateNum = paymentRate.rateNum;
+      paymentExchangeRateDen = paymentRate.rateDen;
+      paymentBaseAmountScaled = roundSalesRatio(
+        paymentAmountScaled * BigInt(paymentExchangeRateNum),
+        BigInt(paymentExchangeRateDen)
+      );
+      if (paymentBaseAmountScaled > payableBaseScaled) {
+        throw new Error('مبلغ پرداخت‌شده نمی‌تواند از مبلغ قابل پرداخت بیشتر باشد.');
+      }
+    }
+
+    const hasOutstandingBalance = paymentBaseAmountScaled < payableBaseScaled;
+    if (hasOutstandingBalance && !linkedCustomer) {
+      throw new Error('برای فاکتور دارای مانده بدهی، انتخاب مشتری یا طرف‌حساب الزامی است.');
+    }
+
+    // فروش نقدی بدون مشتری مشخص به طرف‌حساب عمومی متصل می‌شود.
+    const resolvedCustomerPartyId = linkedCustomer?.id
+      || (!hasOutstandingBalance ? 'system-party-public-customer' : null);
+    if (resolvedCustomerPartyId === 'system-party-public-customer') {
+      const publicCustomer = database.prepare(
+        'SELECT id FROM parties WHERE id = ? AND is_active = 1 LIMIT 1'
+      ).get(resolvedCustomerPartyId);
+      if (!publicCustomer) throw new Error('طرف‌حساب عمومی مشتری در سیستم تعریف نشده است.');
+    }
+
     // تولید شناسه و شماره یکتای فاکتور فروش
     const documentId = crypto.randomUUID();
 
@@ -1557,6 +1671,15 @@ function createSalesDraft(
         document_date,
         status,
         party_id,
+        discount_basis_points,
+        payment_amount_scaled,
+        payment_currency_code,
+        money_location_id,
+        payment_account_id,
+        payment_exchange_rate_num,
+        payment_exchange_rate_den,
+        payment_base_amount_scaled,
+        has_outstanding_balance,
 
         source_party_type,
         source_party_name,
@@ -1572,6 +1695,7 @@ function createSalesDraft(
 
       VALUES (
         ?, ?, 'sale', ?, 'draft', ?,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?,
         'customer', ?, ?, NULL, ?, ?,
         ?, ?
       )
@@ -1580,7 +1704,16 @@ function createSalesDraft(
       documentId,
       documentNumber,
       documentDate,
-      linkedCustomer?.id ?? null,
+      resolvedCustomerPartyId,
+      discountBasisPoints,
+      Number(paymentAmountScaled),
+      paymentCurrencyCode,
+      paymentMoneyLocationId,
+      paymentAccountId,
+      paymentExchangeRateNum,
+      paymentExchangeRateDen,
+      Number(paymentBaseAmountScaled),
+      hasOutstandingBalance ? 1 : 0,
 
       customerName,
       sourceInvoiceNumber,
