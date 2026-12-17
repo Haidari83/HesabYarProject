@@ -890,3 +890,25 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+.sales-entry__print-header {
+  display: none;
+}
+
+@media print {
+  .sales-entry__print-header {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #999;
+    color: #000;
+  }
+
+  .sales-entry__print-header h1 {
+    margin: 0;
+    font-size: 20px;
+  }
+}
