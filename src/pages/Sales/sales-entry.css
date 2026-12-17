@@ -830,3 +830,49 @@
     flex-direction: column;
   }
 }
+
+
+@media print {
+  .sales-entry__actions,
+  .sales-entry__section-actions,
+  .sales-entry__add-footer,
+  .sales-entry__remove-button,
+  .sales-entry__toast,
+  .sales-entry > .ui-alert {
+    display: none !important;
+  }
+
+  .sales-entry,
+  .sales-entry__section,
+  .sales-entry__fieldset {
+    gap: 8px;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .sales-entry__section {
+    break-inside: avoid;
+    padding: 10px 0;
+  }
+
+  .sales-entry__table-scroll {
+    overflow: visible;
+  }
+
+  .sales-entry__items-table {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .sales-entry__items-table input,
+  .sales-entry__items-table select,
+  .sales-entry__field input,
+  .sales-entry__field textarea,
+  .sales-entry__field select {
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+    appearance: none;
+    color: #000;
+  }
+}
