@@ -116,8 +116,8 @@ describe('قیمت فروش در فهرست محصولات', () => {
     );
 
     expect(await screen.findByText('برنج آزمایشی')).toBeInTheDocument();
-    expect(screen.getByText('۱۰')).toBeInTheDocument();
-    expect(screen.getByText('۱۲۰')).toBeInTheDocument();
+    expect(screen.getAllByText('۱۰')).toHaveLength(3);
+    expect(screen.getAllByText('۱۲۰')).toHaveLength(3);
 
     await user.click(screen.getByRole('button', { name: 'قیمت‌گذاری' }));
 
@@ -230,8 +230,8 @@ describe('قیمت فروش خودکار بر اساس بهای تمام‌شد�
     // بهای خرید از سند ورود مستقل از بهای تمام‌شده و قیمت فروش محاسبه‌شده نمایش داده می‌شود.
     expect(screen.getByText('۱۸۰')).toBeInTheDocument();
     expect(screen.getByText('۲۰۰')).toBeInTheDocument();
-    expect(screen.getByText('۲۳۰')).toBeInTheDocument();
-    expect(screen.getByText('۲٬۷۶۰')).toBeInTheDocument();
+    expect(screen.getAllByText('۲۳۰')).toHaveLength(3);
+    expect(screen.getAllByText('۲٬۷۶۰')).toHaveLength(3);
     expect(screen.getByText('۱۵٪')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'قیمت‌گذاری' }));

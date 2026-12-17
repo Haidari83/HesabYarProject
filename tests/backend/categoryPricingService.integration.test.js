@@ -103,8 +103,16 @@ describe('قواعد سود پلکانی دسته‌بندی', () => {
     expect(settings.rules).toHaveLength(5);
     expect(settings.baseCurrencyCode).toBe('AFN');
 
-    const options = getSalesFormOptions(database, admin);
+    // قیمت‌گذاری تا روز پس از ورود کالا، مستقل از ساعت اجرای CI بررسی می‌شود.
+    const options = getSalesFormOptions(
+      database,
+      admin,
+      '2026-12-18T00:00:00.000Z'
+    );
     const listedProduct = options.products.find((item) => item.id === product.id);
+    expect(listedProduct.unitCosts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ currencyCode: 'AFN', unitCost: 100 }),
+    ]));
     const listedBaseUnit = listedProduct.productUnits.find((unit) => unit.isBaseUnit);
 
     const retailPrice = listedBaseUnit.salePricesByGroup.retail.find((price) => price.currencyCode === 'AFN');
