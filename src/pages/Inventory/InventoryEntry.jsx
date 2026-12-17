@@ -975,7 +975,7 @@ function InventoryEntry() {
 
     const totals = {};
 
-    for (const item of items) {
+    for (const item of itemsForValidation) {
 
       const lineAmount = getLineAmount(item);
 
@@ -999,7 +999,7 @@ function InventoryEntry() {
       })
     );
 
-  }, [allItemsComplete, items, currencies]);
+  }, [allItemsComplete, itemsForValidation, currencies]);
 
   // هزینه جانبی نیمه‌کاره نباید در پیش‌نویس ذخیره شود.
   const allAdditionalCostsComplete = additionalCosts.every((cost) => {
@@ -2359,7 +2359,7 @@ function InventoryEntry() {
                               }}
                             >
 
-                              <Button
+                              {entryType !== 'sales-return' && <Button
                                 type="button"
                                 variant="danger"
                                 size="small"
@@ -2370,7 +2370,7 @@ function InventoryEntry() {
                                 aria-label={`حذف ردیف $DIL3`}
                               >
                                 ×
-                              </Button>
+                              </Button>}
 
                             </td>
 
@@ -2388,7 +2388,7 @@ function InventoryEntry() {
 
 
                 {/* دکمه دوم افزودن کالا در انتهای فهرست */}
-                <div className="entry-add-item-footer">
+                {entryType !== 'sales-return' && <div className="entry-add-item-footer">
 
                   <p>
                     برای افزودن ردیف دیگری، از دکمه زیر استفاده کن.
@@ -2403,7 +2403,7 @@ function InventoryEntry() {
                     افزودن کالای دیگر
                   </Button>
 
-                </div>
+                </div>}
 
               </>
 
