@@ -2008,6 +2008,7 @@ function InventoryEntry() {
                                     selectedProduct
                                   )
                                 }
+                                renderMeta={(product) => product.categoryName || 'بدون دسته‌بندی'}
                               />
 
 
