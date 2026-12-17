@@ -1874,6 +1874,18 @@ function createInventoryEntryDraft(
         if (!refundLocation || refundLocation.currencyCode !== baseCurrencyCode) {
           throw new Error('محل استرداد باید صندوق یا بانک فعال با ارز مبنای حساب‌یار باشد.');
         }
+        const availableRefundBalance = database.prepare(`
+          SELECT COALESCE(SUM(
+            CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END
+          ), 0) AS balanceScaled
+          FROM journal_lines AS line
+          JOIN journal_entries AS entry
+            ON entry.id = line.journal_entry_id AND entry.status = 'posted'
+          WHERE line.money_location_id = ? AND line.currency_code = ?
+        `).get(returnMoneyLocationId, baseCurrencyCode);
+        if (returnRefundAmountBaseScaled > BigInt(availableRefundBalance?.balanceScaled || 0)) {
+          throw new Error('موجودی صندوق یا بانک برای استرداد این مبلغ کافی نیست.');
+        }
         assertPermission(database, actor, 'finance.transactions.create');
       }
     }
