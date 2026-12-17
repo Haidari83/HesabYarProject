@@ -1792,4 +1792,105 @@ describe('سرویس فروش حساب‌یار', () => {
     }
   );
 
+  it(
+    'تخفیف و دریافت نقدی را ثبت می‌کند و فروش کاملاً پرداخت‌شده را به مشتری عمومی متصل می‌سازد',
+    () => {
+      const admin = createInitialAdmin(database, adminInput).user;
+      const category = createCategory(database, admin, {
+        name: 'کالاهای آزمون تخفیف فروش',
+        description: 'آزمون تخفیف و دریافت نقدی',
+      });
+      const unit = database.prepare(
+        "SELECT id FROM units WHERE code = 'KG' AND is_active = 1 LIMIT 1"
+      ).get();
+      const product = createProduct(database, admin, {
+        name: 'کالای آزمون تخفیف',
+        categoryId: category.id,
+        baseUnitId: unit.id,
+        unitOptions: [],
+        prices: [
+          { unitId: unit.id, currencyCode: 'AFN', priceType: 'purchase', unitPrice: '40' },
+          { unitId: unit.id, currencyCode: 'AFN', priceType: 'sale', unitPrice: '65' },
+        ],
+      });
+      const productUnit = product.units.find((item) => item.isBaseUnit);
+      const entryDraft = createInventoryEntryDraft(database, admin, {
+        documentType: 'purchase',
+        documentDate: '2026-11-28',
+        hasOutstandingBalance: true,
+        paymentAmount: '0',
+        paymentCurrencyCode: 'AFN',
+        paymentAccountId: 'account-1101',
+        items: [{
+          productId: product.id,
+          productUnitId: productUnit.productUnitId,
+          quantity: '2',
+          unitPrice: '40',
+          currencyCode: 'AFN',
+        }],
+      });
+      postInventoryDocument(database, admin, entryDraft.id);
+
+      expect(() => createSalesDraft(database, admin, {
+        documentDate: '2026-11-28',
+        items: [{
+          productId: product.id,
+          productUnitId: productUnit.productUnitId,
+          quantity: '1',
+          unitPrice: '65',
+          currencyCode: 'AFN',
+        }],
+      })).toThrow('انتخاب مشتری یا طرف‌حساب الزامی است');
+
+      const salesDraft = createSalesDraft(database, admin, {
+        documentDate: '2026-11-28',
+        discountPercent: '10',
+        paymentAmount: '58.5',
+        paymentMoneyLocationId: 'money-location-main-afn',
+        items: [{
+          productId: product.id,
+          productUnitId: productUnit.productUnitId,
+          quantity: '1',
+          unitPrice: '65',
+          currencyCode: 'AFN',
+        }],
+      });
+
+      const saved = database.prepare(`
+        SELECT party_id, discount_basis_points, payment_amount_scaled,
+          payment_currency_code, money_location_id, payment_base_amount_scaled,
+          has_outstanding_balance
+        FROM inventory_documents WHERE id = ?
+      `).get(salesDraft.id);
+      expect(saved).toMatchObject({
+        party_id: 'system-party-public-customer',
+        discount_basis_points: 1000,
+        payment_amount_scaled: 58_500_000,
+        payment_currency_code: 'AFN',
+        money_location_id: 'money-location-main-afn',
+        payment_base_amount_scaled: 58_500_000,
+        has_outstanding_balance: 0,
+      });
+
+      postSalesDocument(database, admin, salesDraft.id);
+      const journal = database.prepare(`
+        SELECT id FROM journal_entries
+        WHERE source_type = 'sales_document' AND source_id = ?
+          AND event_type = 'sales.invoice'
+      `).get(salesDraft.id);
+      expect(journal).toBeDefined();
+      const receiptLine = database.prepare(`
+        SELECT amount_scaled, side, money_location_id
+        FROM journal_lines
+        WHERE journal_entry_id = ? AND money_location_id = ?
+      `).get(journal.id, 'money-location-main-afn');
+      expect(receiptLine).toMatchObject({
+        amount_scaled: 58_500_000,
+        side: 'debit',
+        money_location_id: 'money-location-main-afn',
+      });
+    }
+  );
+
+
 });
