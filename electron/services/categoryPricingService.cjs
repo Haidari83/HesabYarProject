@@ -116,7 +116,7 @@ function saveCategoryPricingSettings(database, actor, input) {
     if (!['percentage', 'fixed'].includes(item.adjustmentType)) {
       throw new Error(`نوع افزایش قیمت در قاعده شماره ${index + 1} معتبر نیست.`);
     }
-    const minimumCostScaled = parseScaledAmount(item.minimumCost, 'آستانه بهای تمام‌شده');
+    const minimumCostScaled = parseScaledAmount(item.minimumCost, 'آستانه هزینه تهیه هر واحد');
     const adjustmentValue = item.adjustmentType === 'percentage'
       ? parsePercentage(item.adjustmentValue)
       : parseScaledAmount(item.adjustmentValue, 'مبلغ افزایش');
