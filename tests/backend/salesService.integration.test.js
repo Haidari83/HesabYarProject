@@ -1856,8 +1856,31 @@ describe('سرویس فروش حساب‌یار', () => {
         }],
       });
 
+      const updatedDraft = createSalesDraft(database, admin, {
+        documentId: salesDraft.id,
+        documentDate: '2026-11-28',
+        discountType: 'amount',
+        discountAmount: '6.5',
+        paymentAmount: '58.5',
+        paymentMoneyLocationId: 'money-location-main-afn',
+        items: [{
+          productId: product.id,
+          productUnitId: productUnit.productUnitId,
+          quantity: '1',
+          unitPrice: '65',
+          currencyCode: 'AFN',
+        }],
+      });
+      expect(updatedDraft).toMatchObject({
+        id: salesDraft.id,
+        documentNumber: salesDraft.documentNumber,
+        status: 'draft',
+        updated: true,
+      });
+
       const saved = database.prepare(`
-        SELECT party_id, discount_basis_points, payment_amount_scaled,
+        SELECT party_id, discount_basis_points, discount_type,
+          discount_amount_scaled, payment_amount_scaled,
           payment_currency_code, money_location_id, payment_base_amount_scaled,
           has_outstanding_balance
         FROM inventory_documents WHERE id = ?
@@ -1865,6 +1888,8 @@ describe('سرویس فروش حساب‌یار', () => {
       expect(saved).toMatchObject({
         party_id: 'system-party-public-customer',
         discount_basis_points: 1000,
+        discount_type: 'amount',
+        discount_amount_scaled: 6_500_000,
         payment_amount_scaled: 58_500_000,
         payment_currency_code: 'AFN',
         money_location_id: 'money-location-main-afn',
