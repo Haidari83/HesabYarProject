@@ -533,6 +533,112 @@ function getInventoryEntryFormOptions(
     }
   }
 
+  // فاکتورهای فروش ثبت‌شده و اقلامی که هنوز امکان برگشت دارند.
+  const salesReturnInvoices = documentType === 'sales-return'
+    ? database.prepare(`
+        SELECT
+          sale.id,
+          sale.document_number AS documentNumber,
+          sale.document_date AS documentDate,
+          sale.party_id AS partyId,
+          COALESCE(party.name, sale.source_party_name, 'مشتری عمومی') AS partyName,
+          sale.payment_amount_scaled AS paymentAmountScaled,
+          sale.payment_currency_code AS paymentCurrencyCode,
+          sale.money_location_id AS moneyLocationId,
+          sale.payment_base_amount_scaled AS paymentBaseAmountScaled,
+          sale.discount_type AS discountType,
+          sale.discount_amount_scaled AS discountAmountScaled,
+          sale.discount_basis_points AS discountBasisPoints
+        FROM inventory_documents AS sale
+        LEFT JOIN parties AS party ON party.id = sale.party_id
+        WHERE sale.document_type = 'sale'
+          AND sale.status = 'posted'
+          AND EXISTS (
+            SELECT 1
+            FROM inventory_document_items AS sold
+            WHERE sold.document_id = sale.id
+              AND sold.base_quantity_scaled > COALESCE((
+                SELECT SUM(returned.returned_base_quantity_scaled)
+                FROM sales_return_details AS detail
+                JOIN inventory_documents AS return_doc
+                  ON return_doc.id = detail.return_document_id
+                 AND return_doc.status = 'posted'
+                JOIN sales_return_item_links AS returned
+                  ON returned.return_document_id = return_doc.id
+                 AND returned.source_sale_item_id = sold.id
+                WHERE detail.source_sale_document_id = sale.id
+              ), 0)
+          )
+        ORDER BY sale.document_date DESC, sale.created_at DESC
+        LIMIT 200
+      `).all().map((sale) => {
+        const items = database.prepare(`
+          SELECT
+            sold.id AS saleItemId,
+            sold.product_id AS productId,
+            sold.product_unit_id AS productUnitId,
+            sold.product_name_snapshot AS productName,
+            sold.product_code_snapshot AS productCode,
+            sold.unit_name_snapshot AS unitName,
+            sold.unit_symbol_snapshot AS unitSymbol,
+            sold.conversion_num AS conversionNum,
+            sold.conversion_den AS conversionDen,
+            sold.quantity_scaled AS soldQuantityScaled,
+            sold.base_quantity_scaled AS soldBaseQuantityScaled,
+            sold.unit_price_scaled AS unitPriceScaled,
+            sold.currency_code AS currencyCode,
+            sold.exchange_rate_num AS exchangeRateNum,
+            sold.exchange_rate_den AS exchangeRateDen,
+            COALESCE((
+              SELECT SUM(returned.returned_base_quantity_scaled)
+              FROM sales_return_details AS detail
+              JOIN inventory_documents AS return_doc
+                ON return_doc.id = detail.return_document_id
+               AND return_doc.status = 'posted'
+              JOIN sales_return_item_links AS returned
+                ON returned.return_document_id = return_doc.id
+               AND returned.source_sale_item_id = sold.id
+              WHERE detail.source_sale_document_id = sale.id
+            ), 0) AS returnedBaseQuantityScaled
+          FROM inventory_document_items AS sold
+          WHERE sold.document_id = ?
+          ORDER BY sold.line_number ASC
+        `).all(sale.id).map((item) => {
+          const remainingBase = Math.max(
+            0,
+            Number(item.soldBaseQuantityScaled) - Number(item.returnedBaseQuantityScaled)
+          );
+          // ردیف برگشت با واحد پایه کالا ساخته می‌شود؛ مقدار نیز باید بر همان مبنا باشد.
+          const remainingQuantity = remainingBase / 1_000_000;
+          const product = products.find((candidate) => candidate.id === item.productId);
+          const baseUnit = product?.productUnits.find((unit) => unit.isBaseUnit);
+          return {
+            ...item,
+            remainingBaseQuantityScaled: remainingBase,
+            remainingQuantity,
+            returnProductUnitId: baseUnit?.productUnitId || item.productUnitId,
+            returnUnitName: baseUnit?.name || item.unitName,
+            returnUnitSymbol: baseUnit?.symbol || item.unitSymbol,
+            returnUnitPrice: Number(item.unitPriceScaled) / 1_000_000
+              * Number(item.conversionDen) / Number(item.conversionNum),
+          };
+        }).filter((item) => item.remainingBaseQuantityScaled > 0);
+        const originalGrossBase = items.reduce((sum, item) => {
+          const native = (BigInt(item.soldQuantityScaled) * BigInt(item.unitPriceScaled) + 500_000n) / 1_000_000n;
+          return sum + (
+            native * BigInt(item.exchangeRateNum) + BigInt(item.exchangeRateDen) / 2n
+          ) / BigInt(item.exchangeRateDen);
+        }, 0n);
+        const discountBase = sale.discountType === 'amount'
+          ? BigInt(sale.discountAmountScaled || 0)
+          : (originalGrossBase * BigInt(sale.discountBasisPoints || 0) + 5_000n) / 10_000n;
+        const netTotalBaseScaled = originalGrossBase > discountBase
+          ? originalGrossBase - discountBase
+          : 0n;
+        return { ...sale, items, netTotalBaseScaled: Number(netTotalBaseScaled) };
+      }).filter((sale) => sale.items.length > 0)
+    : [];
+
   // تحویل اطلاعات آماده‌شده به رابط کاربری
   return {
 
@@ -550,6 +656,7 @@ function getInventoryEntryFormOptions(
     paymentAccounts: paymentSources,
     canCreateParty,
     canCreateFinancialTransaction,
+    salesReturnInvoices,
 
   };
 
@@ -1239,7 +1346,7 @@ function createInventoryEntryDraft(
 
 
   // دریافت و اعتبارسنجی اطلاعات تکمیلی
-  const sourcePartyName = getOptionalInventoryText(
+  let sourcePartyName = getOptionalInventoryText(
     input.sourcePartyName,
     'نام طرف حساب',
     150
@@ -1251,7 +1358,7 @@ function createInventoryEntryDraft(
     100
   );
 
-  if (sourcePartyId) {
+  if (sourcePartyId && input.documentType === 'purchase') {
     const selectedSupplier = database.prepare(`
       SELECT party.id, party.name
       FROM parties AS party
@@ -1262,13 +1369,12 @@ function createInventoryEntryDraft(
       WHERE party.id = ? AND party.is_active = 1
       LIMIT 1
     `).get(sourcePartyId);
-
     if (!selectedSupplier) {
       throw new Error('تأمین‌کننده انتخاب‌شده فعال نیست یا نقش تأمین‌کننده ندارد.');
     }
   }
 
-  const sourceInvoiceNumber = getOptionalInventoryText(
+  let sourceInvoiceNumber = getOptionalInventoryText(
     input.sourceInvoiceNumber,
     'شماره فاکتور',
     100
@@ -1310,11 +1416,42 @@ function createInventoryEntryDraft(
   const createdAt = new Date().toISOString();
 
 
+  const sourceSaleDocumentId = input.documentType === 'sales-return'
+    ? getOptionalInventoryText(input.sourceSaleDocumentId, 'فاکتور فروش اصلی', 100)
+    : null;
+  const returnSettlementMethod = input.documentType === 'sales-return'
+    ? String(input.returnSettlementMethod || '')
+    : null;
+  if (input.documentType === 'sales-return' && !['refund', 'customer_credit', 'both'].includes(returnSettlementMethod)) {
+    throw new Error('روش تسویه برگشت فروش را انتخاب کنید.');
+  }
+
   // شروع تراکنش؛ تمام ردیف‌ها با هم ذخیره یا همگی لغو می‌شوند
   database.exec('BEGIN IMMEDIATE');
 
 
   try {
+
+    let sourceSaleDocument = null;
+    if (input.documentType === 'sales-return') {
+      sourceSaleDocument = database.prepare(`
+        SELECT id, document_number, document_date, party_id, source_party_name,
+          payment_amount_scaled, payment_base_amount_scaled, payment_currency_code,
+          money_location_id, discount_type, discount_amount_scaled, discount_basis_points
+        FROM inventory_documents
+        WHERE id = ? AND document_type = 'sale' AND status = 'posted'
+        LIMIT 1
+      `).get(sourceSaleDocumentId);
+      if (!sourceSaleDocument) throw new Error('فاکتور فروش انتخاب‌شده ثبت نهایی نشده یا وجود ندارد.');
+      if (sourceSaleDocument.party_id && sourcePartyId !== sourceSaleDocument.party_id) {
+        throw new Error('طرف‌حساب برگشت باید با طرف‌حساب فاکتور اصلی یکسان باشد.');
+      }
+      if (!sourceSaleDocument.party_id && sourcePartyId) {
+        throw new Error('فاکتور اصلی طرف‌حساب مشخصی ندارد؛ اطلاعات مشتری برگشت معتبر نیست.');
+      }
+      sourcePartyName = sourceSaleDocument.source_party_name || null;
+      sourceInvoiceNumber = sourceSaleDocument.document_number;
+    }
 
     // دریافت ارز مبنای ارزش‌گذاری
     const baseCurrencySetting = database.prepare(`
@@ -1628,12 +1765,143 @@ function createInventoryEntryDraft(
           exchangeRateDen: exchangeRate.rateDen,
 
           notes: itemNotes,
+          sourceSaleItemId: input.documentType === 'sales-return'
+            ? getOptionalInventoryText(item.sourceSaleItemId, `ردیف فاکتور اصلی ردیف ${index + 1}`, 100)
+            : null,
 
         };
 
       }
     );
 
+
+    let returnTotalBaseScaled = 0n;
+    let returnRefundAmountBaseScaled = 0n;
+    let returnMoneyLocationId = null;
+    if (input.documentType === 'sales-return') {
+      if (!sourceSaleDocument) throw new Error('فاکتور فروش اصلی مشخص نشده است.');
+      const findSourceLine = database.prepare(`
+        SELECT id, product_id, quantity_scaled, base_quantity_scaled,
+          unit_price_scaled, currency_code, exchange_rate_num, exchange_rate_den,
+          conversion_num, conversion_den
+        FROM inventory_document_items
+        WHERE id = ? AND document_id = ?
+        LIMIT 1
+      `);
+      const priorReturned = database.prepare(`
+        SELECT COALESCE(SUM(link.returned_base_quantity_scaled), 0) AS quantity
+        FROM sales_return_item_links AS link
+        JOIN inventory_documents AS return_doc ON return_doc.id = link.return_document_id
+        WHERE link.source_sale_item_id = ? AND return_doc.status = 'posted'
+      `);
+      const originalSaleLines = database.prepare(`
+        SELECT quantity_scaled, unit_price_scaled, exchange_rate_num, exchange_rate_den
+        FROM inventory_document_items
+        WHERE document_id = ?
+        ORDER BY line_number ASC
+      `).all(sourceSaleDocument.id);
+      const originalGrossBase = originalSaleLines.reduce((sum, line) => {
+        const native = (BigInt(line.quantity_scaled) * BigInt(line.unit_price_scaled) + 500_000n) / 1_000_000n;
+        return sum + (
+          native * BigInt(line.exchange_rate_num) + BigInt(line.exchange_rate_den) / 2n
+        ) / BigInt(line.exchange_rate_den);
+      }, 0n);
+      const originalFixedDiscount = BigInt(sourceSaleDocument.discount_amount_scaled || 0);
+      const originalDiscountBps = BigInt(sourceSaleDocument.discount_basis_points || 0);
+      if (sourceSaleDocument.discount_type === 'amount' && originalFixedDiscount > originalGrossBase) {
+        throw new Error('تخفیف فاکتور اصلی از مبلغ ناخالص آن بیشتر است.');
+      }
+      const seenSourceLines = new Set();
+      for (let index = 0; index < validatedItems.length; index += 1) {
+        const item = validatedItems[index];
+        if (!item.sourceSaleItemId || seenSourceLines.has(item.sourceSaleItemId)) {
+          throw new Error(`ردیف ${index + 1} باید به یک ردیف یکتای فاکتور اصلی متصل باشد.`);
+        }
+        seenSourceLines.add(item.sourceSaleItemId);
+        const sourceLine = findSourceLine.get(item.sourceSaleItemId, sourceSaleDocument.id);
+        if (!sourceLine || sourceLine.product_id !== item.productId) {
+          throw new Error(`کالای ردیف ${index + 1} با فاکتور فروش اصلی مطابقت ندارد.`);
+        }
+        const returnedBefore = BigInt(priorReturned.get(sourceLine.id)?.quantity || 0);
+        const remainingBase = BigInt(sourceLine.base_quantity_scaled) - returnedBefore;
+        const requestedBase = BigInt(item.baseQuantityScaled);
+        if (requestedBase <= 0n || requestedBase > remainingBase) {
+          throw new Error(`مقدار برگشتی ردیف ${index + 1} از مقدار باقی‌مانده فاکتور اصلی بیشتر است.`);
+        }
+        const conversionNum = BigInt(sourceLine.conversion_num);
+        const conversionDen = BigInt(sourceLine.conversion_den);
+        const baseUnitPrice = (
+          BigInt(sourceLine.unit_price_scaled) * conversionDen + conversionNum / 2n
+        ) / conversionNum;
+        item.unitPriceScaled = Number(baseUnitPrice);
+        item.currencyCode = sourceLine.currency_code;
+        item.exchangeRateNum = sourceLine.exchange_rate_num;
+        item.exchangeRateDen = sourceLine.exchange_rate_den;
+        item.valuationCurrencyCode = baseCurrencyCode;
+        const nativeAmount = (requestedBase * baseUnitPrice + 500_000n) / 1_000_000n;
+        const grossBaseAmount = (
+          nativeAmount * BigInt(sourceLine.exchange_rate_num)
+          + BigInt(sourceLine.exchange_rate_den) / 2n
+        ) / BigInt(sourceLine.exchange_rate_den);
+        const discountShare = sourceSaleDocument.discount_type === 'amount'
+          ? (originalGrossBase > 0n ? (grossBaseAmount * originalFixedDiscount) / originalGrossBase : 0n)
+          : (grossBaseAmount * originalDiscountBps + 5_000n) / 10_000n;
+        const netBaseAmount = grossBaseAmount > discountShare
+          ? grossBaseAmount - discountShare
+          : 0n;
+        returnTotalBaseScaled += netBaseAmount;
+      }
+      if (returnTotalBaseScaled <= 0n || returnTotalBaseScaled > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error('مبلغ برگشت از فروش معتبر نیست.');
+      }
+      const method = returnSettlementMethod;
+      if (method === 'customer_credit') {
+        returnRefundAmountBaseScaled = 0n;
+      } else if (method === 'refund') {
+        returnRefundAmountBaseScaled = returnTotalBaseScaled;
+      } else {
+        returnRefundAmountBaseScaled = parseInventoryDecimal(
+          input.returnRefundAmount,
+          'مبلغ استرداد وجه',
+          6
+        );
+        if (returnRefundAmountBaseScaled <= 0n || returnRefundAmountBaseScaled >= returnTotalBaseScaled) {
+          throw new Error('در روش ترکیبی، مبلغ استرداد باید بیشتر از صفر و کمتر از کل مبلغ برگشت باشد.');
+        }
+      }
+      if (method !== 'customer_credit') {
+        returnMoneyLocationId = getOptionalInventoryText(
+          input.returnMoneyLocationId,
+          'صندوق یا بانک استرداد',
+          100
+        );
+        const refundLocation = database.prepare(`
+          SELECT location.id, location.currency_code AS currencyCode
+          FROM money_locations AS location
+          JOIN chart_of_accounts AS account ON account.id = location.account_id
+          WHERE location.id = ? AND location.is_active = 1
+            AND location.location_type IN ('cash', 'bank')
+            AND account.account_type = 'asset' AND account.is_postable = 1 AND account.is_active = 1
+          LIMIT 1
+        `).get(returnMoneyLocationId);
+        if (!refundLocation || refundLocation.currencyCode !== baseCurrencyCode) {
+          throw new Error('محل استرداد باید صندوق یا بانک فعال با ارز مبنای حساب‌یار باشد.');
+        }
+        const availableRefundBalance = database.prepare(`
+          SELECT COALESCE(SUM(
+            CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END
+          ), 0) AS balanceScaled
+          FROM journal_lines AS line
+          JOIN journal_entries AS entry
+            ON entry.id = line.journal_entry_id AND entry.status = 'posted'
+          WHERE line.money_location_id = ? AND line.currency_code = ?
+        `).get(returnMoneyLocationId, baseCurrencyCode);
+        if (returnRefundAmountBaseScaled > BigInt(availableRefundBalance?.balanceScaled || 0)) {
+          throw new Error('موجودی صندوق یا بانک برای استرداد این مبلغ کافی نیست.');
+        }
+        assertPermission(database, actor, 'finance.transactions.create');
+      }
+    }
 
     // اعتبارسنجی و ثبت هزینه‌های جانبی خرید؛ نرخ تبدیل هر هزینه در زمان ورود ثابت می‌ماند.
     const rawAdditionalCosts = input.additionalCosts ?? [];
@@ -2438,6 +2706,41 @@ function createInventoryEntryDraft(
     }
 
 
+    if (input.documentType === 'sales-return') {
+      database.prepare(`
+        INSERT INTO sales_return_details (
+          return_document_id, source_sale_document_id, settlement_method,
+          return_total_base_scaled, refund_amount_base_scaled,
+          money_location_id, created_at, created_by_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        documentId,
+        sourceSaleDocumentId,
+        returnSettlementMethod,
+        Number(returnTotalBaseScaled),
+        Number(returnRefundAmountBaseScaled),
+        returnMoneyLocationId,
+        createdAt,
+        actor.id
+      );
+      const insertReturnLink = database.prepare(`
+        INSERT INTO sales_return_item_links (
+          return_item_id, return_document_id, source_sale_document_id,
+          source_sale_item_id, product_id, returned_base_quantity_scaled
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of validatedItems) {
+        insertReturnLink.run(
+          item.id,
+          documentId,
+          sourceSaleDocumentId,
+          item.sourceSaleItemId,
+          item.productId,
+          item.baseQuantityScaled
+        );
+      }
+    }
+
     // ثبت هزینه‌های جانبی در جدول مستقل؛ فقط پیش‌نویس قابل ویرایش است.
     const insertAdditionalCost = database.prepare(`
       INSERT INTO inventory_document_charges (
@@ -2646,6 +2949,57 @@ function postInventoryDocument(
       );
     }
 
+    // کنترل مجدد مقدار قابل برگشت در لحظه ثبت نهایی؛ پیش‌نویس‌های هم‌زمان نمی‌توانند
+    // باعث برگشت بیش از مقدار فاکتور اصلی شوند.
+    if (document.document_type === 'sales_return') {
+      const returnDetail = database.prepare(`
+        SELECT source_sale_document_id
+        FROM sales_return_details
+        WHERE return_document_id = ?
+        LIMIT 1
+      `).get(normalizedDocumentId);
+      if (!returnDetail) throw new Error('اطلاعات اتصال برگشت به فاکتور اصلی موجود نیست.');
+      const sourceSale = database.prepare(`
+        SELECT id FROM inventory_documents
+        WHERE id = ? AND document_type = 'sale' AND status = 'posted'
+        LIMIT 1
+      `).get(returnDetail.source_sale_document_id);
+      if (!sourceSale) throw new Error('فاکتور فروش اصلی دیگر در وضعیت ثبت نهایی نیست.');
+      for (const item of items) {
+        const link = database.prepare(`
+          SELECT source_sale_item_id, returned_base_quantity_scaled
+          FROM sales_return_item_links
+          WHERE return_item_id = ? AND return_document_id = ?
+          LIMIT 1
+        `).get(item.id, normalizedDocumentId);
+        if (!link) throw new Error('اتصال ردیف برگشت به ردیف فاکتور اصلی ناقص است.');
+        const sourceLine = database.prepare(`
+          SELECT base_quantity_scaled, product_id
+          FROM inventory_document_items
+          WHERE id = ? AND document_id = ?
+          LIMIT 1
+        `).get(link.source_sale_item_id, returnDetail.source_sale_document_id);
+        if (!sourceLine || sourceLine.product_id !== item.product_id) {
+          throw new Error('ردیف برگشت با ردیف فاکتور اصلی مطابقت ندارد.');
+        }
+        const alreadyReturned = database.prepare(`
+          SELECT COALESCE(SUM(link.returned_base_quantity_scaled), 0) AS quantity
+          FROM sales_return_item_links AS link
+          JOIN inventory_documents AS return_doc ON return_doc.id = link.return_document_id
+          WHERE link.source_sale_item_id = ?
+            AND return_doc.status = 'posted'
+            AND return_doc.id <> ?
+        `).get(link.source_sale_item_id, normalizedDocumentId);
+        if (
+          BigInt(alreadyReturned?.quantity || 0)
+          + BigInt(link.returned_base_quantity_scaled)
+          > BigInt(sourceLine.base_quantity_scaled)
+        ) {
+          throw new Error('مقدار برگشتی از مقدار باقی‌مانده فاکتور اصلی بیشتر شده است؛ پیش‌نویس را اصلاح کنید.');
+        }
+      }
+    }
+
 
     // زمان گردش بر اساس تاریخ سند تعیین می‌شود.
     // ساعت نیمه‌شب UTC صرفاً برای استانداردسازی مقدار تاریخ است.
@@ -2772,27 +3126,48 @@ function postInventoryDocument(
         تا خطای اعشاری JavaScript وارد ارزش موجودی نشود.
       */
 
-      const numerator =
-        BigInt(item.unit_price_scaled) *
-        BigInt(exchangeRateNum) *
-        BigInt(conversionDen);
-
-      const denominator =
-        BigInt(exchangeRateDen) *
-        BigInt(conversionNum);
-
-
-      if (denominator <= 0n) {
-        throw new Error(
-          `مخرج محاسبه بهای کالای ردیف ${index + 1} معتبر نیست.`
-        );
+      let unitCostScaled;
+      if (document.document_type === 'sales_return') {
+        const sourceLink = database.prepare(`
+          SELECT source_sale_item_id
+          FROM sales_return_item_links
+          WHERE return_item_id = ? AND return_document_id = ?
+          LIMIT 1
+        `).get(item.id, normalizedDocumentId);
+        if (!sourceLink) throw new Error('اتصال ردیف برگشت به فاکتور فروش اصلی پیدا نشد.');
+        const originalCost = database.prepare(`
+          SELECT
+            COALESCE(SUM(allocation.allocated_quantity_base_scaled), 0) AS quantityScaled,
+            COALESCE(SUM(allocation.allocated_cost_scaled), 0) AS costScaled
+          FROM inventory_movements AS movement
+          JOIN inventory_fifo_allocations AS allocation
+            ON allocation.outbound_movement_id = movement.id
+          WHERE movement.document_item_id = ?
+            AND movement.movement_direction = 'out'
+        `).get(sourceLink.source_sale_item_id);
+        if (Number(originalCost.quantityScaled) <= 0) {
+          throw new Error('بهای FIFO فاکتور اصلی برای این کالا در دسترس نیست؛ برگشت قابل ثبت نیست.');
+        }
+        unitCostScaled = (
+          BigInt(originalCost.costScaled) * 1_000_000n
+          + BigInt(originalCost.quantityScaled) / 2n
+        ) / BigInt(originalCost.quantityScaled);
+      } else {
+        const numerator =
+          BigInt(item.unit_price_scaled) *
+          BigInt(exchangeRateNum) *
+          BigInt(conversionDen);
+        const denominator =
+          BigInt(exchangeRateDen) *
+          BigInt(conversionNum);
+        if (denominator <= 0n) {
+          throw new Error(
+            `مخرج محاسبه بهای کالای ردیف ${index + 1} معتبر نیست.`
+          );
+        }
+        // گرد کردن نیم به بالا در کوچک‌ترین واحد ذخیره‌سازی
+        unitCostScaled = (numerator + denominator / 2n) / denominator;
       }
-
-
-      // گرد کردن نیم به بالا در کوچک‌ترین واحد ذخیره‌سازی
-      const unitCostScaled =
-        (numerator + denominator / 2n) /
-        denominator;
 
 
       if (

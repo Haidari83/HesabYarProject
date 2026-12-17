@@ -227,6 +227,10 @@ function InventoryEntry() {
   const [paymentSummary, setPaymentSummary] = useState(null);
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
+  const [sourceSaleDocumentId, setSourceSaleDocumentId] = useState('');
+  const [returnSettlementMethod, setReturnSettlementMethod] = useState('customer_credit');
+  const [returnRefundAmount, setReturnRefundAmount] = useState('');
+  const [returnMoneyLocationId, setReturnMoneyLocationId] = useState('');
 
   const [reason, setReason] = useState('');
 
@@ -429,6 +433,40 @@ function InventoryEntry() {
     () => formOptions?.paymentSources || formOptions?.paymentAccounts || [],
     [formOptions]
   );
+
+  const salesReturnInvoices = useMemo(
+    () => formOptions?.salesReturnInvoices || [],
+    [formOptions]
+  );
+
+  function handleSourceSaleChange(saleId) {
+    const sale = salesReturnInvoices.find((item) => item.id === saleId);
+    setSourceSaleDocumentId(saleId);
+    setSourcePartyId(sale?.partyId || '');
+    setSourcePartyName(sale?.partyName || '');
+    setSourceInvoiceNumber(sale?.documentNumber || '');
+    setReturnSettlementMethod(Number(sale?.paymentBaseAmountScaled || 0) >= Number(sale?.netTotalBaseScaled || 0) && Number(sale?.netTotalBaseScaled || 0) > 0 ? 'refund' : 'customer_credit');
+    const refundSource = paymentSources.find((source) => source.id === sale?.moneyLocationId)
+      || paymentSources.find((source) => source.locationType === 'cash');
+    setReturnMoneyLocationId(refundSource?.id || '');
+    setReturnRefundAmount('');
+    if (!sale) {
+      setItems([]);
+      return;
+    }
+    setItems(sale.items.map((item) => ({
+      id: nextItemId.current++,
+      sourceSaleItemId: item.saleItemId,
+      productId: item.productId,
+      productSearch: item.productName,
+      productUnitId: item.returnProductUnitId,
+      quantity: String(item.remainingQuantity),
+      unitPrice: String(item.returnUnitPrice),
+      currencyCode: item.currencyCode,
+    })));
+  }
+
+
 
   function updatePaymentAllocation(allocationId, changes) {
     setPaymentAllocations((previous) => previous.map((allocation) => (
@@ -1111,7 +1149,7 @@ function InventoryEntry() {
       documentDate,
 
       sourcePartyName,
-      sourcePartyId: entryType === 'purchase' ? sourcePartyId || null : null,
+      sourcePartyId: (entryType === 'purchase' || entryType === 'sales-return') ? sourcePartyId || null : null,
       hasOutstandingBalance: entryType === 'purchase' && hasOutstandingBalance,
       paymentAllocations: entryType === 'purchase'
         ? paymentAllocations.map((allocation, index) => {
@@ -1139,6 +1177,10 @@ function InventoryEntry() {
         : [],
 
       sourceInvoiceNumber,
+      sourceSaleDocumentId: entryType === 'sales-return' ? sourceSaleDocumentId : null,
+      returnSettlementMethod: entryType === 'sales-return' ? returnSettlementMethod : undefined,
+      returnRefundAmount: entryType === 'sales-return' ? returnRefundAmount : undefined,
+      returnMoneyLocationId: entryType === 'sales-return' ? returnMoneyLocationId : undefined,
 
       reason,
 
@@ -1147,6 +1189,7 @@ function InventoryEntry() {
       items: items.map((item) => ({
 
         productId: item.productId,
+        sourceSaleItemId: item.sourceSaleItemId || null,
 
         productUnitId: item.productUnitId,
 
@@ -1370,6 +1413,10 @@ function InventoryEntry() {
     nextAdditionalCostId.current = 1;
 
     setSourceInvoiceNumber('');
+    setSourceSaleDocumentId('');
+    setReturnSettlementMethod('customer_credit');
+    setReturnRefundAmount('');
+    setReturnMoneyLocationId('');
 
     setReason('');
 
@@ -1752,8 +1799,63 @@ function InventoryEntry() {
 
           <div className="entry-form-grid">
 
-            {(entryType === 'purchase' ||
-              entryType === 'sales-return') && (
+            {entryType === 'sales-return' && (
+              <>
+                <FormField className="ui-field entry-field-full" label="فاکتور فروش اصلی">
+                  <select
+                    value={sourceSaleDocumentId}
+                    onChange={(event) => handleSourceSaleChange(event.target.value)}
+                    disabled={Boolean(savedDraft)}
+                  >
+                    <option value="">انتخاب فاکتور فروش ثبت‌شده...</option>
+                    {salesReturnInvoices.map((sale) => (
+                      <option key={sale.id} value={sale.id}>
+                        {sale.documentNumber} — {sale.partyName} — {sale.documentDate}
+                      </option>
+                    ))}
+                  </select>
+                  <small>فقط فاکتورهای ثبت‌شده‌ای نمایش داده می‌شوند که هنوز کالای قابل برگشت دارند.</small>
+                </FormField>
+                <FormField className="ui-field" label="روش تسویه برگشت">
+                  <select
+                    value={returnSettlementMethod}
+                    onChange={(event) => setReturnSettlementMethod(event.target.value)}
+                    disabled={Boolean(savedDraft)}
+                  >
+                    <option value="refund">استرداد وجه از صندوق/بانک</option>
+                    <option value="customer_credit">ثبت اعتبار به حساب مشتری</option>
+                    <option value="both">ترکیبی: استرداد وجه و اعتبار مشتری</option>
+                  </select>
+                </FormField>
+                {returnSettlementMethod !== 'customer_credit' && (
+                  <FormField className="ui-field" label="مبلغ مستردشونده (به ارز مبنا)">
+                    <input
+                      inputMode="decimal"
+                      value={returnRefundAmount}
+                      onChange={(event) => setReturnRefundAmount(event.target.value)}
+                      placeholder="مبلغ استرداد"
+                      disabled={Boolean(savedDraft)}
+                    />
+                  </FormField>
+                )}
+                {returnSettlementMethod !== 'customer_credit' && (
+                  <FormField className="ui-field" label="پرداخت از صندوق/بانک">
+                    <select
+                      value={returnMoneyLocationId}
+                      onChange={(event) => setReturnMoneyLocationId(event.target.value)}
+                      disabled={Boolean(savedDraft)}
+                    >
+                      <option value="">انتخاب صندوق یا بانک...</option>
+                      {paymentSources.filter((source) => source.sourceType === 'money_location').map((source) => (
+                        <option key={source.id} value={source.id}>{source.name} ({source.currencyCode})</option>
+                      ))}
+                    </select>
+                  </FormField>
+                )}
+              </>
+            )}
+
+            {entryType === 'purchase' && (
 
                 <>
                   <FormField

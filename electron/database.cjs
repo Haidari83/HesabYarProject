@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 
 /* =========================================
@@ -3857,6 +3857,67 @@ function migrateVersion13To14(database) {
   }
 }
 
+
+/* =========================================
+   مهاجرت نسخه ۱۴ به ۱۵؛ اتصال برگشت فروش به فاکتور اصلی و روش تسویه
+========================================= */
+function migrateVersion14To15(database) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS sales_return_details (
+        return_document_id TEXT PRIMARY KEY,
+        source_sale_document_id TEXT NOT NULL,
+        settlement_method TEXT NOT NULL
+          CHECK (settlement_method IN ('refund', 'customer_credit', 'both')),
+        return_total_base_scaled INTEGER NOT NULL
+          CHECK (typeof(return_total_base_scaled) = 'integer' AND return_total_base_scaled > 0),
+        refund_amount_base_scaled INTEGER NOT NULL DEFAULT 0
+          CHECK (typeof(refund_amount_base_scaled) = 'integer' AND refund_amount_base_scaled >= 0),
+        money_location_id TEXT,
+        created_at TEXT NOT NULL,
+        created_by_user_id TEXT NOT NULL,
+        UNIQUE (return_document_id, source_sale_document_id),
+        FOREIGN KEY (return_document_id) REFERENCES inventory_documents(id) ON DELETE RESTRICT,
+        FOREIGN KEY (source_sale_document_id) REFERENCES inventory_documents(id) ON DELETE RESTRICT,
+        FOREIGN KEY (money_location_id) REFERENCES money_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT,
+        CHECK (refund_amount_base_scaled <= return_total_base_scaled),
+        CHECK (
+          (settlement_method = 'refund' AND refund_amount_base_scaled = return_total_base_scaled AND money_location_id IS NOT NULL)
+          OR (settlement_method = 'customer_credit' AND refund_amount_base_scaled = 0 AND money_location_id IS NULL)
+          OR (settlement_method = 'both' AND refund_amount_base_scaled > 0 AND refund_amount_base_scaled < return_total_base_scaled AND money_location_id IS NOT NULL)
+        )
+      );
+      CREATE INDEX IF NOT EXISTS idx_sales_return_source_sale
+        ON sales_return_details(source_sale_document_id);
+      CREATE TABLE IF NOT EXISTS sales_return_item_links (
+        return_item_id TEXT PRIMARY KEY,
+        return_document_id TEXT NOT NULL,
+        source_sale_document_id TEXT NOT NULL,
+        source_sale_item_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        returned_base_quantity_scaled INTEGER NOT NULL
+          CHECK (typeof(returned_base_quantity_scaled) = 'integer' AND returned_base_quantity_scaled > 0),
+        FOREIGN KEY (return_document_id) REFERENCES inventory_documents(id) ON DELETE RESTRICT,
+        FOREIGN KEY (source_sale_document_id) REFERENCES inventory_documents(id) ON DELETE RESTRICT,
+        FOREIGN KEY (return_item_id, product_id, return_document_id)
+          REFERENCES inventory_document_items(id, product_id, document_id) ON DELETE RESTRICT,
+        FOREIGN KEY (source_sale_item_id, product_id, source_sale_document_id)
+          REFERENCES inventory_document_items(id, product_id, document_id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_sales_return_item_source
+        ON sales_return_item_links(source_sale_item_id);
+
+    `);
+    database.exec('PRAGMA user_version = 15');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
 function openDatabase(databasePath) {
 
   const database = new DatabaseSync(databasePath);
@@ -3940,6 +4001,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 13) {
         migrateVersion13To14(database);
         appliedVersion = 14;
+      } else if (appliedVersion === 14) {
+        migrateVersion14To15(database);
+        appliedVersion = 15;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`

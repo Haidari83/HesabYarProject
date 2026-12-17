@@ -1144,7 +1144,7 @@ function postInventoryDocumentAccounting(database, actor, document, validatedIte
   }
 
   const amount = Number(total);
-  return createJournalEntry(database, actor, {
+  const inventoryEntry = createJournalEntry(database, actor, {
     entryDate: document.document_date,
     memo,
     sourceType: 'inventory_document',
@@ -1155,6 +1155,86 @@ function postInventoryDocumentAccounting(database, actor, document, validatedIte
       createBaseCurrencyLine(creditCode, 'credit', amount, { currencyCode: baseCurrency, partyId, description: 'طرف بستانکار سند انبار' }),
     ],
   });
+
+  if (document.document_type === 'sales_return') {
+    const settlement = database.prepare(`
+      SELECT return_total_base_scaled, refund_amount_base_scaled,
+        money_location_id, settlement_method
+      FROM sales_return_details
+      WHERE return_document_id = ?
+      LIMIT 1
+    `).get(document.id);
+    if (!settlement) throw new Error('اطلاعات تسویه برگشت فروش ثبت نشده است.');
+    const totalReturn = BigInt(settlement.return_total_base_scaled);
+    const refund = BigInt(settlement.refund_amount_base_scaled);
+    const customerCredit = totalReturn - refund;
+    const customerPartyId = resolvePartyId(
+      database,
+      document.party_id,
+      document.source_party_name,
+      'customer'
+    ) || 'system-party-public-customer';
+    const settlementLines = [
+      createBaseCurrencyLine(
+        getMappedAccountCode(database, 'sales_revenue'),
+        'debit',
+        Number(totalReturn),
+        { currencyCode: baseCurrency, partyId: customerPartyId, description: 'برگشت از فروش؛ اصلاح درآمد' }
+      ),
+    ];
+    if (refund > 0n) {
+      assertPermission(database, actor, 'finance.transactions.create');
+      const location = database.prepare(`
+        SELECT account.code AS accountCode, location.currency_code AS currencyCode
+        FROM money_locations AS location
+        JOIN chart_of_accounts AS account ON account.id = location.account_id
+        WHERE location.id = ? AND location.is_active = 1
+          AND location.location_type IN ('cash', 'bank')
+        LIMIT 1
+      `).get(settlement.money_location_id);
+      if (!location || location.currencyCode !== baseCurrency) throw new Error('صندوق یا بانک استرداد معتبر نیست.');
+      const available = database.prepare(`
+        SELECT COALESCE(SUM(
+          CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END
+        ), 0) AS balanceScaled
+        FROM journal_lines AS line
+        JOIN journal_entries AS entry ON entry.id = line.journal_entry_id AND entry.status = 'posted'
+        WHERE line.money_location_id = ? AND line.currency_code = ?
+      `).get(settlement.money_location_id, baseCurrency);
+      if (refund > BigInt(available?.balanceScaled || 0)) {
+        throw new Error('موجودی صندوق یا بانک برای استرداد وجه کافی نیست.');
+      }
+      settlementLines.push(createBaseCurrencyLine(
+        location.accountCode,
+        'credit',
+        Number(refund),
+        {
+          currencyCode: baseCurrency,
+          moneyLocationId: settlement.money_location_id,
+          partyId: customerPartyId,
+          description: 'استرداد وجه برگشت فروش',
+        }
+      ));
+    }
+    if (customerCredit > 0n) {
+      settlementLines.push(createBaseCurrencyLine(
+        getMappedAccountCode(database, 'customer_advances'),
+        'credit',
+        Number(customerCredit),
+        { currencyCode: baseCurrency, partyId: customerPartyId, description: 'اعتبار برگشت فروش مشتری' }
+      ));
+    }
+    createJournalEntry(database, actor, {
+      entryDate: document.document_date,
+      memo: `تسویه برگشت از فروش ${document.document_number}`,
+      sourceType: 'inventory_document',
+      sourceId: document.id,
+      eventType: 'sales.return.settlement',
+      lines: settlementLines,
+    });
+  }
+
+  return inventoryEntry;
 }
 
 function postSalesDocumentAccounting(database, actor, document) {
