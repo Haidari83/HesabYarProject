@@ -46,6 +46,18 @@ describe('توابع عمومی حساب‌یار', () => {
     expect(formatNumber(1234.5, { locale: 'en-US' })).toBe('1,234.5')
   })
 
+  it('نمایش اعشار را حتی با درخواست بیش از دو رقم به دو رقم محدود می‌کند', () => {
+    expect(formatNumber(1234.56789, {
+      locale: 'en-US',
+      maximumFractionDigits: 6,
+    })).toBe('1,234.57');
+    expect(formatNumber(1.2, {
+      locale: 'en-US',
+      minimumFractionDigits: 5,
+      maximumFractionDigits: 6,
+    })).toBe('1.20');
+  })
+
   it('برای مقدار خالی و نامعتبر مقدار جایگزین نشان می‌دهد', () => {
     expect(formatNumber('', { emptyValue: 'خالی' })).toBe('خالی')
     expect(formatNumber('abc', { invalidValue: 'نامعتبر' })).toBe('نامعتبر')

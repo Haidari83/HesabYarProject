@@ -1,6 +1,5 @@
-// قالب‌بندی عمومی اعداد در برنامه
+// قالب‌بندی عمومی اعداد در برنامه؛ نمایش اعشار در تمام بخش‌ها حداکثر دو رقم است.
 export function formatNumber(value, options = {}) {
-
   const {
     locale = 'fa-IR',
     maximumFractionDigits = 2,
@@ -9,70 +8,45 @@ export function formatNumber(value, options = {}) {
     invalidValue = '—',
   } = options ?? {};
 
+  const requestedMaximum = maximumFractionDigits === null
+    || maximumFractionDigits === undefined
+    ? 2
+    : Number(maximumFractionDigits);
+  const effectiveMaximum = Number.isFinite(requestedMaximum)
+    ? Math.min(2, Math.max(0, Math.floor(requestedMaximum)))
+    : 2;
+  const requestedMinimum = minimumFractionDigits === null
+    || minimumFractionDigits === undefined
+    ? undefined
+    : Number(minimumFractionDigits);
+  const effectiveMinimum = Number.isFinite(requestedMinimum)
+    ? Math.min(effectiveMaximum, Math.max(0, Math.floor(requestedMinimum)))
+    : undefined;
 
-  // تنظیمات قالب‌بندی عدد
-  const numberOptions = {};
-
-
-  if (
-    maximumFractionDigits !== null &&
-    maximumFractionDigits !== undefined
-  ) {
-    numberOptions.maximumFractionDigits =
-      maximumFractionDigits;
+  const numberOptions = {
+    maximumFractionDigits: effectiveMaximum,
+  };
+  if (effectiveMinimum !== undefined) {
+    numberOptions.minimumFractionDigits = effectiveMinimum;
   }
 
+  const formatter = new Intl.NumberFormat(locale, numberOptions);
 
-  if (
-    minimumFractionDigits !== null &&
-    minimumFractionDigits !== undefined
-  ) {
-    numberOptions.minimumFractionDigits =
-      minimumFractionDigits;
-  }
-
-
-  const formatter = new Intl.NumberFormat(
-    locale,
-    numberOptions
-  );
-
-
-  // قالب‌بندی مقدار جایگزین
   function formatFallback(fallback) {
-
-    // اگر مقدار جایگزین عدد باشد، آن را با ارقام مناسب نمایش می‌دهیم.
-    if (
-      typeof fallback === 'number' &&
-      Number.isFinite(fallback)
-    ) {
+    if (typeof fallback === 'number' && Number.isFinite(fallback)) {
       return formatter.format(fallback);
     }
-
     return String(fallback ?? '');
-
   }
 
-
-  // مدیریت مقدارهای خالی
-  if (
-    value === null ||
-    value === undefined ||
-    value === ''
-  ) {
+  if (value === null || value === undefined || value === '') {
     return formatFallback(emptyValue);
   }
 
-
   const number = Number(value);
-
-
-  // جلوگیری از نمایش مقدارهای عددی نامعتبر
   if (!Number.isFinite(number)) {
     return formatFallback(invalidValue);
   }
 
-
   return formatter.format(number);
-
 }

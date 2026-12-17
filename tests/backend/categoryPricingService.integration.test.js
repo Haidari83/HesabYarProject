@@ -141,6 +141,65 @@ describe('قواعد سود پلکانی دسته‌بندی', () => {
     expect(savedGroup.customer_price_group).toBe('partner');
   });
 
+  it('یک مجموعه قاعده را هم‌زمان روی چند دسته‌بندی اعمال می‌کند', () => {
+    const admin = createInitialAdmin(database, adminInput).user;
+    const firstCategory = createCategory(database, admin, {
+      name: 'دسته اول گروهی',
+      description: 'آزمون اعمال گروهی قواعد',
+    });
+    const secondCategory = createCategory(database, admin, {
+      name: 'دسته دوم گروهی',
+      description: 'آزمون اعمال گروهی قواعد',
+    });
+    const untouchedCategory = createCategory(database, admin, {
+      name: 'دسته مستقل',
+      description: 'نباید تغییر کند',
+    });
+
+    saveCategoryPricingSettings(database, admin, {
+      categoryId: untouchedCategory.id,
+      rules: [
+        { customerGroup: 'retail', minimumCost: '5', adjustmentType: 'percentage', adjustmentValue: '5' },
+      ],
+    });
+
+    const saved = saveCategoryPricingSettings(database, admin, {
+      categoryIds: [firstCategory.id, secondCategory.id],
+      rules: [
+        { customerGroup: 'retail', minimumCost: '0', adjustmentType: 'percentage', adjustmentValue: '12.5' },
+        { customerGroup: 'wholesale', minimumCost: '100', adjustmentType: 'fixed', adjustmentValue: '20' },
+      ],
+    });
+
+    const rulesByCategory = new Map();
+    for (const rule of saved.rules) {
+      const current = rulesByCategory.get(rule.categoryId) || [];
+      current.push(rule);
+      rulesByCategory.set(rule.categoryId, current);
+    }
+
+    expect(rulesByCategory.get(firstCategory.id)).toHaveLength(2);
+    expect(rulesByCategory.get(secondCategory.id)).toHaveLength(2);
+    expect(rulesByCategory.get(firstCategory.id).map((rule) => ({
+      customerGroup: rule.customerGroup,
+      minimumCost: rule.minimumCost,
+      adjustmentType: rule.adjustmentType,
+      adjustmentValue: rule.adjustmentValue,
+    }))).toEqual(rulesByCategory.get(secondCategory.id).map((rule) => ({
+      customerGroup: rule.customerGroup,
+      minimumCost: rule.minimumCost,
+      adjustmentType: rule.adjustmentType,
+      adjustmentValue: rule.adjustmentValue,
+    })));
+    expect(saved.rules.filter((rule) => rule.categoryId === untouchedCategory.id)).toEqual([
+      expect.objectContaining({
+        customerGroup: 'retail',
+        minimumCost: 5,
+        adjustmentValue: 5,
+      }),
+    ]);
+  });
+
   it('آستانه تکراری در یک گروه را رد می‌کند و آستانه یکسان در گروه دیگر را می‌پذیرد', () => {
     const admin = createInitialAdmin(database, adminInput).user;
     const category = createCategory(database, admin, {

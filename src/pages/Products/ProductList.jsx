@@ -216,7 +216,7 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
     .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
 }
 
-// نمایش بهای تمام‌شده واحد پایه از مانده واقعی لایه‌های FIFO.
+// نمایش هزینه تهیه واقعی واحد پایه؛ هزینه خرید به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی.
 function ProductCostSummary({ product, currencies }) {
   const costs = product.unitCosts || [];
   if (costs.length === 0) {
@@ -224,7 +224,10 @@ function ProductCostSummary({ product, currencies }) {
   }
 
   return (
-    <div className="product-price-list">
+    <div
+      className="product-price-list"
+      title="هزینه خرید هر واحد به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی خرید، مانند کرایه حمل."
+    >
       {costs.map((cost) => {
         const currency = currencies.find(
           (item) => item.code === cost.currencyCode
@@ -240,12 +243,14 @@ function ProductCostSummary({ product, currencies }) {
             </span>
             <strong>
               {formatNumber(cost.unitCost, {
-                maximumFractionDigits: Math.max(2, currency?.minorUnitDigits ?? 2),
+                maximumFractionDigits: 2,
               })}
             </strong>
             {currency?.symbol && <small>{currency.symbol}</small>}
             <small className="product-price-source">
-              {cost.isLastKnown ? 'آخرین بهای ثبت‌شده' : 'میانگین موجودی'}
+              {cost.isLastKnown
+                ? 'آخرین هزینه ثبت‌شده؛ بدون موجودی'
+                : 'میانگین موزون موجودی FIFO'}
             </small>
           </div>
         );
@@ -321,43 +326,6 @@ function ProductPriceSummary({
           </div>
         );
       })}
-    </div>
-  );
-}
-
-const PRODUCT_CUSTOMER_GROUPS = [
-  { code: 'retail', label: 'عادی و تکی' },
-  { code: 'wholesale', label: 'عمده' },
-  { code: 'partner', label: 'همکار' },
-];
-
-function ProductGroupedSalePrices({ product, unit, currencies }) {
-  return (
-    <div className="product-sale-group-list">
-      {PRODUCT_CUSTOMER_GROUPS.map((group) => (
-        <div className="product-sale-group" key={group.code}>
-          <span>{group.label}</span>
-          <ProductPriceSummary
-            product={product}
-            unit={unit}
-            priceType="sale"
-            currencies={currencies}
-            customerGroup={group.code}
-          />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ProductUnitSalePrices({ product, unit, currencies }) {
-  return (
-    <div className="product-sale-unit-price">
-      <div className="product-sale-unit-heading">
-        <strong>{unit.unitName}</strong>
-        {unit.unitSymbol && <small>{unit.unitSymbol}</small>}
-      </div>
-      <ProductGroupedSalePrices product={product} unit={unit} currencies={currencies} />
     </div>
   );
 }
@@ -979,10 +947,9 @@ function ProductList({ currentUser }) {
                   <th>واحد پایه</th>
                   <th>واحدهای دیگر</th>
                   <th>قیمت خرید پایه</th>
-                  <th>بهای تمام‌شده پایه</th>
+                  <th title="هزینه خرید هر واحد به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی خرید">هزینه تهیه هر واحد</th>
                   <th>سود هدف</th>
-                  <th>قیمت فروش واحد پایه (سه گروه)</th>
-                  <th>قیمت فروش واحدهای دیگر (سه گروه)</th>
+                  <th>قیمت فروش تکی</th>
                   <th>وضعیت</th>
                   <th>عملیات</th>
                 </tr>
@@ -1069,28 +1036,13 @@ function ProductList({ currentUser }) {
                       </td>
 
                       <td className="product-price-cell">
-                        <ProductGroupedSalePrices
+                        <ProductPriceSummary
                           product={product}
                           unit={baseUnit}
+                          priceType="sale"
                           currencies={currencies}
+                          customerGroup="retail"
                         />
-                      </td>
-
-                      <td className="product-price-cell product-other-unit-price-cell">
-                        {additionalUnits.length > 0 ? (
-                          <div className="product-sale-unit-list">
-                            {additionalUnits.map((unit) => (
-                              <ProductUnitSalePrices
-                                key={unit.productUnitId}
-                                product={product}
-                                unit={unit}
-                                currencies={currencies}
-                              />
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="product-price-empty">ندارد</span>
-                        )}
                       </td>
 
                       <td>
@@ -1162,7 +1114,7 @@ function ProductList({ currentUser }) {
 
                 {filteredProducts.length === 0 && (
                   <tr>
-                    <td colSpan="10">
+                    <td colSpan="11">
                       <EmptyState
                         variant="table"
                         icon="⌕"
