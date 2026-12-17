@@ -1333,7 +1333,7 @@ function createInventoryEntryDraft(
 
 
   // دریافت و اعتبارسنجی اطلاعات تکمیلی
-  const sourcePartyName = getOptionalInventoryText(
+  let sourcePartyName = getOptionalInventoryText(
     input.sourcePartyName,
     'نام طرف حساب',
     150
@@ -1345,7 +1345,7 @@ function createInventoryEntryDraft(
     100
   );
 
-  if (sourcePartyId) {
+  if (sourcePartyId && input.documentType === 'purchase') {
     const selectedSupplier = database.prepare(`
       SELECT party.id, party.name
       FROM parties AS party
@@ -1356,13 +1356,12 @@ function createInventoryEntryDraft(
       WHERE party.id = ? AND party.is_active = 1
       LIMIT 1
     `).get(sourcePartyId);
-
     if (!selectedSupplier) {
       throw new Error('تأمین‌کننده انتخاب‌شده فعال نیست یا نقش تأمین‌کننده ندارد.');
     }
   }
 
-  const sourceInvoiceNumber = getOptionalInventoryText(
+  let sourceInvoiceNumber = getOptionalInventoryText(
     input.sourceInvoiceNumber,
     'شماره فاکتور',
     100
@@ -1404,11 +1403,42 @@ function createInventoryEntryDraft(
   const createdAt = new Date().toISOString();
 
 
+  const sourceSaleDocumentId = input.documentType === 'sales-return'
+    ? getOptionalInventoryText(input.sourceSaleDocumentId, 'فاکتور فروش اصلی', 100)
+    : null;
+  const returnSettlementMethod = input.documentType === 'sales-return'
+    ? String(input.returnSettlementMethod || '')
+    : null;
+  if (input.documentType === 'sales-return' && !['refund', 'customer_credit', 'both'].includes(returnSettlementMethod)) {
+    throw new Error('روش تسویه برگشت فروش را انتخاب کنید.');
+  }
+
   // شروع تراکنش؛ تمام ردیف‌ها با هم ذخیره یا همگی لغو می‌شوند
   database.exec('BEGIN IMMEDIATE');
 
 
   try {
+
+    let sourceSaleDocument = null;
+    if (input.documentType === 'sales-return') {
+      sourceSaleDocument = database.prepare(`
+        SELECT id, document_number, document_date, party_id, source_party_name,
+          payment_amount_scaled, payment_base_amount_scaled, payment_currency_code,
+          money_location_id, discount_type, discount_amount_scaled, discount_basis_points
+        FROM inventory_documents
+        WHERE id = ? AND document_type = 'sale' AND status = 'posted'
+        LIMIT 1
+      `).get(sourceSaleDocumentId);
+      if (!sourceSaleDocument) throw new Error('فاکتور فروش انتخاب‌شده ثبت نهایی نشده یا وجود ندارد.');
+      if (sourceSaleDocument.party_id && sourcePartyId !== sourceSaleDocument.party_id) {
+        throw new Error('طرف‌حساب برگشت باید با طرف‌حساب فاکتور اصلی یکسان باشد.');
+      }
+      if (!sourceSaleDocument.party_id && sourcePartyId) {
+        throw new Error('فاکتور اصلی طرف‌حساب مشخصی ندارد؛ اطلاعات مشتری برگشت معتبر نیست.');
+      }
+      sourcePartyName = sourceSaleDocument.source_party_name || null;
+      sourceInvoiceNumber = sourceSaleDocument.document_number;
+    }
 
     // دریافت ارز مبنای ارزش‌گذاری
     const baseCurrencySetting = database.prepare(`
@@ -1722,6 +1752,9 @@ function createInventoryEntryDraft(
           exchangeRateDen: exchangeRate.rateDen,
 
           notes: itemNotes,
+          sourceSaleItemId: input.documentType === 'sales-return'
+            ? getOptionalInventoryText(item.sourceSaleItemId, `ردیف فاکتور اصلی ردیف ${index + 1}`, 100)
+            : null,
 
         };
 
