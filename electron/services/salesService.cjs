@@ -485,8 +485,6 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
         baseQuantityDecimalPlaces: Number(
           row.base_quantity_decimal_places
         ),
-
-        categoryId: row.category_id,
         targetProfitMarginBasisPoints: Number(
           row.target_profit_margin_basis_points ?? 0
         ),
