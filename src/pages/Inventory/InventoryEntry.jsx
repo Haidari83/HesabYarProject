@@ -28,7 +28,6 @@ import persianAfghanistan from '../../locales/persianAfghanistan';
 import { formatNumber } from '../../utils/numberFormat';
 
 import {
-  normalizePersianText as normalizeSearch,
   toPersianDigits,
 } from '../../utils/persianText';
 
