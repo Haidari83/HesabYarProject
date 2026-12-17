@@ -324,12 +324,12 @@ function CategoryPricingSettings() {
         </div>
 
         <div className="category-pricing-cost-explainer">
-          <strong>منظور از هزینه تهیه هر واحد چیست؟</strong>
+          <strong>منظور از بهای تمام‌شده پایه چیست؟</strong>
           <p>
             این مبلغ فقط قیمت خرید نیست؛ هزینه خرید کالا به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی خرید،
             مانند کرایه حمل است. برای موجودی باقی‌مانده، میانگین موزون لایه‌های FIFO محاسبه می‌شود.
-            اگر موجودی کالا صفر باشد، آخرین هزینه ثبت‌شده به‌عنوان مبنای تخمینی جایگزین می‌شود.
-            آستانه‌ها با ارز مبنای سیستم سنجیده می‌شوند.
+            بهای موجودی اولیه نیز از سند افتتاحیه خوانده می‌شود. اگر موجودی صفر باشد،
+            آخرین بهای ثبت‌شده به‌عنوان مبنای تخمینی استفاده می‌شود. آستانه‌ها با ارز مبنای سیستم سنجیده می‌شوند.
           </p>
         </div>
 
@@ -337,7 +337,7 @@ function CategoryPricingSettings() {
           <div>
             <h3>{GROUPS.find((group) => group.id === activeGroup)?.label}</h3>
             <p>
-              هرگاه هزینه تهیه یک واحد به آستانه برسد یا از آن بیشتر شود، قاعده مربوط اعمال می‌شود.
+              هرگاه بهای تمام‌شده پایه به آستانه برسد یا از آن بیشتر شود، قاعده مربوط اعمال می‌شود.
               فقط بالاترین آستانه واجد شرایط انتخاب می‌شود؛ درصدها و مبالغ با هم جمع نمی‌شوند.
             </p>
           </div>
@@ -360,7 +360,7 @@ function CategoryPricingSettings() {
             <table className="category-pricing-table">
               <thead>
                 <tr>
-                  <th>از هزینه تهیه هر واحد</th>
+                  <th>از بهای تمام‌شده پایه</th>
                   <th>نوع افزایش قیمت</th>
                   <th>مقدار افزایش</th>
                   <th>عملیات</th>
@@ -369,20 +369,20 @@ function CategoryPricingSettings() {
               <tbody>
                 {visibleRules.map((rule) => (
                   <tr key={rule.id}>
-                    <td>
+                    <td data-label="از بهای تمام‌شده پایه">
                       <label className="category-pricing-input">
                         <input
                           type="text"
                           inputMode="decimal"
                           value={rule.minimumCost}
                           onChange={(event) => updateRule(rule.id, { minimumCost: event.target.value })}
-                          aria-label="آستانه هزینه تهیه هر واحد"
+                          aria-label="آستانه بهای تمام‌شده پایه"
                           disabled={isSaving}
                         />
                         <small>{settings.baseCurrencyCode}</small>
                       </label>
                     </td>
-                    <td>
+                    <td data-label="نوع افزایش قیمت">
                       <select
                         value={rule.adjustmentType}
                         onChange={(event) => updateRule(rule.id, {
@@ -396,7 +396,7 @@ function CategoryPricingSettings() {
                         <option value="fixed">مبلغ ثابت</option>
                       </select>
                     </td>
-                    <td>
+                    <td data-label="مقدار افزایش">
                       <label className="category-pricing-input">
                         <input
                           type="text"
@@ -411,7 +411,7 @@ function CategoryPricingSettings() {
                         </small>
                       </label>
                     </td>
-                    <td>
+                    <td data-label="عملیات">
                       <button
                         type="button"
                         className="category-pricing-remove"

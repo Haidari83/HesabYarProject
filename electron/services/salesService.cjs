@@ -564,15 +564,28 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
       const hasManualBasePrice = basePrices.some(
         (price) => price.currencyCode === baseCurrencyCode
       );
+      const applicableRule = baseCurrencyCost
+        ? getApplicableCategoryPricingRule(
+            product.categoryPricingRules,
+            customerGroup,
+            baseCurrencyCost.unitCostScaled
+          )
+        : null;
+      const hasCustomMargin = product.hasCustomProfitMargin
+        || product.targetProfitMarginBasisPoints > 0;
+      const shouldCalculateFromCost = Boolean(baseCurrencyCost) && (
+        !hasManualBasePrice || (!hasCustomMargin && Boolean(applicableRule))
+      );
 
-      if (!hasManualBasePrice && baseCurrencyCost) {
-        const applicableRule = getApplicableCategoryPricingRule(
-          product.categoryPricingRules,
-          customerGroup,
-          baseCurrencyCost.unitCostScaled
-        );
-        const hasCustomMargin = product.hasCustomProfitMargin
-          || product.targetProfitMarginBasisPoints > 0;
+      if (shouldCalculateFromCost) {
+        // قاعده واجد شرایط گروه مشتری بر قیمت دستی پایه اولویت دارد.
+        if (!hasCustomMargin && applicableRule) {
+          const manualIndex = basePrices.findIndex(
+            (price) => price.currencyCode === baseCurrencyCode
+          );
+          if (manualIndex >= 0) basePrices.splice(manualIndex, 1);
+        }
+
         const unitPriceScaled = hasCustomMargin
           ? calculateSalePriceScaled(
               baseCurrencyCost.unitCostScaled,

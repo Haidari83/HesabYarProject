@@ -121,7 +121,7 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
       price.priceType === 'sale'
   );
 
-  // اگر قیمت فروش دستی برای ارز مبنا وجود نداشته باشد، قیمت از بهای تمام‌شده و سود هدف ساخته می‌شود.
+  // قواعد دسته‌بندی در صورت رسیدن بهای تمام‌شده به آستانه، قیمت دستی پایه را نیز به‌روزرسانی می‌کنند.
   const baseCurrencyCode = product.baseCurrencyCode;
   const hasManualBasePrice = basePrices.some(
     (price) => price.currencyCode === baseCurrencyCode
@@ -129,12 +129,12 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
   const baseCost = (product.unitCosts || []).find(
     (cost) => cost.currencyCode === baseCurrencyCode
   );
-
-  if (!hasManualBasePrice && baseCost) {
-    const costScaled = BigInt(baseCost.unitCostScaled);
-    const productHasCustomMargin = product.hasCustomProfitMargin ??
-      Number(product.targetProfitMarginBasisPoints ?? 0) > 0;
-    const applicableRule = (product.categoryPricingRules || [])
+  const costScaled = baseCost ? BigInt(baseCost.unitCostScaled) : null;
+  const productHasCustomMargin = product.hasCustomProfitMargin ??
+    Number(product.targetProfitMarginBasisPoints ?? 0) > 0;
+  const applicableRule = costScaled === null
+    ? null
+    : (product.categoryPricingRules || [])
       .filter((rule) =>
         rule.customerGroup === customerGroup &&
         BigInt(rule.minimumCostScaled) <= costScaled
@@ -144,6 +144,21 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
           ? 0
           : first.minimumCostScaled > second.minimumCostScaled ? -1 : 1
       )[0];
+
+  const shouldCalculateFromCost = Boolean(baseCost) && (
+    !hasManualBasePrice ||
+    (!productHasCustomMargin && Boolean(applicableRule))
+  );
+
+  if (shouldCalculateFromCost) {
+    // قیمت دستی فقط وقتی کنار گذاشته می‌شود که قاعده فعال این گروه واجد شرایط باشد.
+    if (!productHasCustomMargin && applicableRule) {
+      const manualBaseIndex = basePrices.findIndex(
+        (price) => price.currencyCode === baseCurrencyCode
+      );
+      if (manualBaseIndex >= 0) basePrices.splice(manualBaseIndex, 1);
+      if (unit.isBaseUnit) pricesByCurrency.delete(baseCurrencyCode);
+    }
 
     let saleScaled;
     let priceSource = 'product-margin';
@@ -219,16 +234,34 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
 // نمایش هزینه تهیه واقعی واحد پایه؛ هزینه خرید به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی.
 function ProductCostSummary({ product, currencies }) {
   const costs = product.unitCosts || [];
-  if (costs.length === 0) {
-    return <span className="product-price-empty">ثبت نشده</span>;
+  const legacyPurchasePrice = costs.length === 0
+    ? product.prices.find((price) =>
+      price.unitId === product.baseUnitId &&
+      price.priceType === 'purchase' &&
+      price.currencyCode === product.baseCurrencyCode
+    )
+    : null;
+  const displayCosts = costs.length > 0
+    ? costs
+    : legacyPurchasePrice
+      ? [{
+        currencyCode: legacyPurchasePrice.currencyCode,
+        unitCost: legacyPurchasePrice.unitPrice,
+        isLastKnown: true,
+        sourceLabel: 'آخرین قیمت خرید؛ هزینه‌های جانبی لحاظ نشده',
+      }]
+      : [];
+
+  if (displayCosts.length === 0) {
+    return <span className="product-price-empty">بهای تمام‌شده در دسترس نیست</span>;
   }
 
   return (
     <div
       className="product-price-list"
-      title="هزینه خرید هر واحد به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی خرید، مانند کرایه حمل."
+      title="بهای هر واحد شامل قیمت موجودی و سهم سرشکن‌شده هزینه‌های جانبی خرید است. برای موجودی اولیه نیز بهای ثبت‌شده در سند افتتاحیه مبنا قرار می‌گیرد."
     >
-      {costs.map((cost) => {
+      {displayCosts.map((cost) => {
         const currency = currencies.find(
           (item) => item.code === cost.currencyCode
         );
@@ -248,9 +281,9 @@ function ProductCostSummary({ product, currencies }) {
             </strong>
             {currency?.symbol && <small>{currency.symbol}</small>}
             <small className="product-price-source">
-              {cost.isLastKnown
-                ? 'آخرین هزینه ثبت‌شده؛ بدون موجودی'
-                : 'میانگین موزون موجودی FIFO'}
+              {cost.sourceLabel || (cost.isLastKnown
+                ? 'آخرین بهای ثبت‌شده؛ بدون موجودی'
+                : 'میانگین موزون موجودی FIFO')}
             </small>
           </div>
         );
@@ -946,8 +979,7 @@ function ProductList({ currentUser }) {
                   <th>دسته‌بندی</th>
                   <th>واحد پایه</th>
                   <th>واحدهای دیگر</th>
-                  <th>قیمت خرید پایه</th>
-                  <th title="هزینه خرید هر واحد به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی خرید">هزینه تهیه هر واحد</th>
+                  <th title="بهای موزون موجودی یا بهای ثبت‌شده در موجودی اولیه">بهای تمام‌شده پایه</th>
                   <th>سود هدف</th>
                   <th>قیمت فروش تکی</th>
                   <th>وضعیت</th>
@@ -1014,19 +1046,8 @@ function ProductList({ currentUser }) {
                       </td>
 
                       <td className="product-price-cell">
-                        <ProductPriceSummary
-                          product={product}
-                          unit={baseUnit}
-                          priceType="purchase"
-                          currencies={currencies}
-                        />
-                      </td>
-
-                      <td className="product-price-cell">
                         <ProductCostSummary
                           product={product}
-                          unit={baseUnit}
-                          priceType="sale"
                           currencies={currencies}
                         />
                       </td>
