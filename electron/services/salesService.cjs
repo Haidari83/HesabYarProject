@@ -573,18 +573,11 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
         : null;
       const hasCustomMargin = product.hasCustomProfitMargin
         || product.targetProfitMarginBasisPoints > 0;
-      const shouldCalculateFromCost = Boolean(baseCurrencyCost) && (
-        !hasManualBasePrice || (!hasCustomMargin && Boolean(applicableRule))
-      );
+      // قیمت اختصاصی ثبت‌شده برای کالا همیشه بر سود هدف و قواعد دسته‌بندی اولویت دارد.
+      // فقط در نبود قیمت دستیِ ارز مبنا، قیمت از بهای تمام‌شده محاسبه می‌شود.
+      const shouldCalculateFromCost = Boolean(baseCurrencyCost) && !hasManualBasePrice;
 
       if (shouldCalculateFromCost) {
-        // قاعده واجد شرایط گروه مشتری بر قیمت دستی پایه اولویت دارد.
-        if (!hasCustomMargin && applicableRule) {
-          const manualIndex = basePrices.findIndex(
-            (price) => price.currencyCode === baseCurrencyCode
-          );
-          if (manualIndex >= 0) basePrices.splice(manualIndex, 1);
-        }
 
         const unitPriceScaled = hasCustomMargin
           ? calculateSalePriceScaled(
