@@ -1185,7 +1185,12 @@ function postSalesDocumentAccounting(database, actor, document) {
   for (const item of saleItems) {
     const quantity = BigInt(item.quantity_scaled);
     const unitPrice = BigInt(item.unit_price_scaled);
-    const nativeAmount = (quantity * unitPrice + VALUE_SCALE / 2n) / VALUE_SCALE;
+    const grossNativeAmount = (quantity * unitPrice + VALUE_SCALE / 2n) / VALUE_SCALE;
+    const discountBasisPoints = BigInt(document.discount_basis_points || 0);
+    const nativeAmount = roundRatio(
+      grossNativeAmount * (10000n - discountBasisPoints),
+      10000n
+    );
 
     if (nativeAmount === 0n) continue;
     if (nativeAmount > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`مبلغ ردیف ${item.line_number} فروش خارج از محدوده مجاز است.`);
@@ -1292,6 +1297,67 @@ function postSalesDocumentAccounting(database, actor, document) {
         ));
       }
     }
+  }
+
+  // ثبت دریافت وجه فاکتور؛ صندوق/بانک بدهکار و حساب دریافتنی بستانکار می‌شود.
+  const paymentBaseAmount = Number(document.payment_base_amount_scaled || 0);
+  const paymentAmount = Number(document.payment_amount_scaled || 0);
+  if (paymentBaseAmount > 0 || paymentAmount > 0) {
+    if (
+      !Number.isSafeInteger(paymentBaseAmount) || paymentBaseAmount <= 0
+      || !Number.isSafeInteger(paymentAmount) || paymentAmount <= 0
+      || !document.money_location_id || !document.payment_account_id
+      || !document.payment_currency_code
+    ) {
+      throw new Error('اطلاعات دریافت وجه فاکتور برای ثبت حسابداری کامل نیست.');
+    }
+    const moneyLocation = database.prepare(`
+      SELECT location.id, location.account_id, location.currency_code,
+        account.code AS account_code, account.is_active, account.is_postable
+      FROM money_locations AS location
+      JOIN chart_of_accounts AS account ON account.id = location.account_id
+      WHERE location.id = ? AND location.is_active = 1
+      LIMIT 1
+    `).get(document.money_location_id);
+    if (
+      !moneyLocation
+      || moneyLocation.account_id !== document.payment_account_id
+      || moneyLocation.currency_code !== document.payment_currency_code
+      || Number(moneyLocation.is_active) !== 1
+      || Number(moneyLocation.is_postable) !== 1
+    ) {
+      throw new Error('صندوق یا بانک دریافت وجه دیگر معتبر یا فعال نیست.');
+    }
+    const paymentRateNum = Number(document.payment_exchange_rate_num);
+    const paymentRateDen = Number(document.payment_exchange_rate_den);
+    if (
+      !Number.isSafeInteger(paymentRateNum) || paymentRateNum <= 0
+      || !Number.isSafeInteger(paymentRateDen) || paymentRateDen <= 0
+    ) {
+      throw new Error('نرخ تبدیل ارز دریافت وجه معتبر نیست.');
+    }
+    lines.push({
+      accountCode: moneyLocation.account_code,
+      side: 'debit',
+      amountScaled: paymentAmount,
+      currencyCode: document.payment_currency_code,
+      rateNum: paymentRateNum,
+      rateDen: paymentRateDen,
+      baseAmountScaled: paymentBaseAmount,
+      moneyLocationId: document.money_location_id,
+      partyId,
+      description: 'دریافت وجه فاکتور فروش',
+    }, {
+      accountCode: receivableCode,
+      side: 'credit',
+      amountScaled: paymentBaseAmount,
+      currencyCode: baseCurrency,
+      rateNum: 1,
+      rateDen: 1,
+      baseAmountScaled: paymentBaseAmount,
+      partyId,
+      description: 'کاهش مطالبات بابت دریافت وجه فاکتور فروش',
+    });
   }
 
   const cogsRows = database.prepare(`
