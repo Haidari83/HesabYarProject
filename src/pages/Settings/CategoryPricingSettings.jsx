@@ -69,6 +69,7 @@ function CategoryPricingSettings() {
   const [customProductSearch, setCustomProductSearch] = useState('');
   const [selectedCustomProductIds, setSelectedCustomProductIds] = useState([]);
   const [showBulkPriceEditor, setShowBulkPriceEditor] = useState(false);
+  const [bulkPricingProducts, setBulkPricingProducts] = useState([]);
   const [showCustomPricing, setShowCustomPricing] = useState(false);
   const [productToEditPrices, setProductToEditPrices] = useState(null);
   const [deletingProductId, setDeletingProductId] = useState('');
@@ -100,6 +101,7 @@ function CategoryPricingSettings() {
           }
           if (active) {
             setProducts(productData.products);
+            setError('');
             if (Array.isArray(productData.currencies)) setCurrencies(productData.currencies);
           }
         } catch (productLoadError) {
@@ -499,7 +501,12 @@ function CategoryPricingSettings() {
                 <span>{formatNumber(selectedCustomProductIds.length)} کالا انتخاب شده</span>
                 <Button
                   type="button"
-                  onClick={() => setShowBulkPriceEditor(true)}
+                  onClick={() => {
+                    setBulkPricingProducts(productsWithoutCustomPrices.filter((product) =>
+                      selectedCustomProductIds.includes(product.id)
+                    ));
+                    setShowBulkPriceEditor(true);
+                  }}
                   disabled={selectedCustomProductIds.length === 0 || currencies.length === 0}
                 >
                   ثبت قیمت برای کالاهای انتخاب‌شده
@@ -733,7 +740,7 @@ function CategoryPricingSettings() {
 
       {showBulkPriceEditor && (
         <BulkProductPricesModal
-          products={productsWithoutCustomPrices.filter((product) => selectedCustomProductIds.includes(product.id))}
+          products={bulkPricingProducts}
           currencies={currencies}
           onClose={() => setShowBulkPriceEditor(false)}
           onSaved={handleBulkProductSaved}
