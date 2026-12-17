@@ -1181,28 +1181,80 @@ function postSalesDocumentAccounting(database, actor, document) {
 
   const lines = [];
   const salesTotalsByCurrency = new Map();
-
-  for (const item of saleItems) {
+  const roundSalesAccountingRatio = (numerator, denominator) => {
+    if (denominator <= 0n) throw new Error('مخرج محاسبه تخفیف فروش معتبر نیست.');
+    return (numerator + denominator / 2n) / denominator;
+  };
+  const preparedItems = saleItems.map((item) => {
     const quantity = BigInt(item.quantity_scaled);
     const unitPrice = BigInt(item.unit_price_scaled);
     const grossNativeAmount = (quantity * unitPrice + VALUE_SCALE / 2n) / VALUE_SCALE;
-    const discountBasisPoints = BigInt(document.discount_basis_points || 0);
-    const discountedNumerator = grossNativeAmount * (10000n - discountBasisPoints);
-    const nativeAmount = (discountedNumerator + 5000n) / 10000n;
-
-    if (nativeAmount === 0n) continue;
-    if (nativeAmount > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`مبلغ ردیف ${item.line_number} فروش خارج از محدوده مجاز است.`);
-
     const rateNum = Number(item.exchange_rate_num);
     const rateDen = Number(item.exchange_rate_den);
+    if (!Number.isSafeInteger(rateNum) || rateNum <= 0 || !Number.isSafeInteger(rateDen) || rateDen <= 0) {
+      throw new Error(`نرخ ارز ردیف ${item.line_number} فاکتور فروش معتبر نیست.`);
+    }
+    const grossBaseAmount = roundSalesAccountingRatio(
+      grossNativeAmount * BigInt(rateNum),
+      BigInt(rateDen)
+    );
+    return { item, grossNativeAmount, grossBaseAmount, rateNum, rateDen };
+  });
+
+  // تخفیف مبلغ ثابت به ارز مبنا، متناسب با ارزش هر ردیف تخصیص می‌یابد.
+  const isFixedDiscount = document.discount_type === 'amount';
+  const fixedDiscountBase = isFixedDiscount
+    ? BigInt(document.discount_amount_scaled || 0)
+    : 0n;
+  const grossBaseTotal = preparedItems.reduce(
+    (total, row) => total + row.grossBaseAmount, 0n
+  );
+  if (fixedDiscountBase < 0n || fixedDiscountBase > grossBaseTotal) {
+    throw new Error('مبلغ تخفیف ثابت فاکتور از مبلغ ناخالص بیشتر است.');
+  }
+  const allocations = preparedItems.map((row) => {
+    if (!isFixedDiscount || grossBaseTotal === 0n) return 0n;
+    return (row.grossBaseAmount * fixedDiscountBase) / grossBaseTotal;
+  });
+  if (isFixedDiscount && grossBaseTotal > 0n) {
+    let remaining = fixedDiscountBase - allocations.reduce((sum, value) => sum + value, 0n);
+    const remainderOrder = preparedItems.map((row, index) => ({
+      index,
+      remainder: (row.grossBaseAmount * fixedDiscountBase) % grossBaseTotal,
+    })).sort((a, b) => a.remainder === b.remainder ? a.index - b.index : (a.remainder > b.remainder ? -1 : 1));
+    for (const entry of remainderOrder) {
+      if (remaining <= 0n) break;
+      allocations[entry.index] += 1n;
+      remaining -= 1n;
+    }
+  }
+
+  for (let index = 0; index < preparedItems.length; index += 1) {
+    const { item, grossNativeAmount, grossBaseAmount, rateNum, rateDen } = preparedItems[index];
+    const discountBasisPoints = BigInt(document.discount_basis_points || 0);
+    const discountBaseAmount = isFixedDiscount
+      ? allocations[index]
+      : roundSalesAccountingRatio(grossBaseAmount * discountBasisPoints, 10000n);
+    const netBaseAmount = grossBaseAmount - discountBaseAmount;
+    const nativeDiscount = isFixedDiscount
+      ? roundSalesAccountingRatio(discountBaseAmount * BigInt(rateDen), BigInt(rateNum))
+      : roundSalesAccountingRatio(grossNativeAmount * discountBasisPoints, 10000n);
+    const nativeAmount = grossNativeAmount > nativeDiscount
+      ? grossNativeAmount - nativeDiscount
+      : 0n;
+
+    if (netBaseAmount === 0n && nativeAmount === 0n) continue;
+    if (nativeAmount > BigInt(Number.MAX_SAFE_INTEGER) || netBaseAmount > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error(`مبلغ خالص ردیف ${item.line_number} فروش خارج از محدوده مجاز است.`);
+    }
+
     const currencyCode = String(item.currency_code || baseCurrency).toUpperCase();
-    const baseAmount = roundRatio(nativeAmount * BigInt(rateNum), BigInt(rateDen));
     const currencyTotals = salesTotalsByCurrency.get(currencyCode) || {
       nativeAmount: 0n,
       baseAmount: 0n,
     };
     currencyTotals.nativeAmount += nativeAmount;
-    currencyTotals.baseAmount += BigInt(baseAmount);
+    currencyTotals.baseAmount += netBaseAmount;
     salesTotalsByCurrency.set(currencyCode, currencyTotals);
 
     lines.push({
@@ -1212,7 +1264,7 @@ function postSalesDocumentAccounting(database, actor, document) {
       currencyCode,
       rateNum,
       rateDen,
-      baseAmountScaled: baseAmount,
+      baseAmountScaled: Number(netBaseAmount),
       partyId,
       description: `مطالبه فروش ردیف ${item.line_number}`,
     }, {
@@ -1222,7 +1274,7 @@ function postSalesDocumentAccounting(database, actor, document) {
       currencyCode,
       rateNum,
       rateDen,
-      baseAmountScaled: baseAmount,
+      baseAmountScaled: Number(netBaseAmount),
       partyId,
       description: `درآمد فروش ردیف ${item.line_number}`,
     });
