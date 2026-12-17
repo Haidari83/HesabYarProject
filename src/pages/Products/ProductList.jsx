@@ -1064,6 +1064,18 @@ function ProductList({ currentUser }) {
                         />
                       </td>
 
+                      <td className="product-price-cell">
+                        <ProductProfitMargin product={product} />
+                      </td>
+
+                      <td className="product-price-cell">
+                        <ProductGroupedSalePrices
+                          product={product}
+                          unit={baseUnit}
+                          currencies={currencies}
+                        />
+                      </td>
+
                       <td className="product-price-cell product-other-unit-price-cell">
                         {additionalUnits.length > 0 ? (
                           <div className="product-sale-unit-list">
