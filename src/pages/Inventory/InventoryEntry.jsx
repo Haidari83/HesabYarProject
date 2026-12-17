@@ -454,7 +454,7 @@ function InventoryEntry() {
       setItems([]);
       return;
     }
-    setItems(sale.items.map((item, index) => ({
+    setItems(sale.items.map((item) => ({
       id: nextItemId.current++,
       sourceSaleItemId: item.saleItemId,
       productId: item.productId,
