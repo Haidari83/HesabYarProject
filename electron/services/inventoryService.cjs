@@ -3027,27 +3027,48 @@ function postInventoryDocument(
         تا خطای اعشاری JavaScript وارد ارزش موجودی نشود.
       */
 
-      const numerator =
-        BigInt(item.unit_price_scaled) *
-        BigInt(exchangeRateNum) *
-        BigInt(conversionDen);
-
-      const denominator =
-        BigInt(exchangeRateDen) *
-        BigInt(conversionNum);
-
-
-      if (denominator <= 0n) {
-        throw new Error(
-          `مخرج محاسبه بهای کالای ردیف ${index + 1} معتبر نیست.`
-        );
+      let unitCostScaled;
+      if (document.document_type === 'sales_return') {
+        const sourceLink = database.prepare(`
+          SELECT source_sale_item_id
+          FROM sales_return_item_links
+          WHERE return_item_id = ? AND return_document_id = ?
+          LIMIT 1
+        `).get(item.id, normalizedDocumentId);
+        if (!sourceLink) throw new Error('اتصال ردیف برگشت به فاکتور فروش اصلی پیدا نشد.');
+        const originalCost = database.prepare(`
+          SELECT
+            COALESCE(SUM(allocation.allocated_quantity_base_scaled), 0) AS quantityScaled,
+            COALESCE(SUM(allocation.allocated_cost_scaled), 0) AS costScaled
+          FROM inventory_movements AS movement
+          JOIN inventory_fifo_allocations AS allocation
+            ON allocation.outbound_movement_id = movement.id
+          WHERE movement.document_item_id = ?
+            AND movement.movement_direction = 'out'
+        `).get(sourceLink.source_sale_item_id);
+        if (Number(originalCost.quantityScaled) <= 0) {
+          throw new Error('بهای FIFO فاکتور اصلی برای این کالا در دسترس نیست؛ برگشت قابل ثبت نیست.');
+        }
+        unitCostScaled = (
+          BigInt(originalCost.costScaled) * 1_000_000n
+          + BigInt(originalCost.quantityScaled) / 2n
+        ) / BigInt(originalCost.quantityScaled);
+      } else {
+        const numerator =
+          BigInt(item.unit_price_scaled) *
+          BigInt(exchangeRateNum) *
+          BigInt(conversionDen);
+        const denominator =
+          BigInt(exchangeRateDen) *
+          BigInt(conversionNum);
+        if (denominator <= 0n) {
+          throw new Error(
+            `مخرج محاسبه بهای کالای ردیف ${index + 1} معتبر نیست.`
+          );
+        }
+        // گرد کردن نیم به بالا در کوچک‌ترین واحد ذخیره‌سازی
+        unitCostScaled = (numerator + denominator / 2n) / denominator;
       }
-
-
-      // گرد کردن نیم به بالا در کوچک‌ترین واحد ذخیره‌سازی
-      const unitCostScaled =
-        (numerator + denominator / 2n) /
-        denominator;
 
 
       if (
