@@ -324,12 +324,12 @@ function CategoryPricingSettings() {
         </div>
 
         <div className="category-pricing-cost-explainer">
-          <strong>منظور از هزینه تهیه هر واحد چیست؟</strong>
+          <strong>منظور از بهای تمام‌شده پایه چیست؟</strong>
           <p>
             این مبلغ فقط قیمت خرید نیست؛ هزینه خرید کالا به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی خرید،
             مانند کرایه حمل است. برای موجودی باقی‌مانده، میانگین موزون لایه‌های FIFO محاسبه می‌شود.
-            اگر موجودی کالا صفر باشد، آخرین هزینه ثبت‌شده به‌عنوان مبنای تخمینی جایگزین می‌شود.
-            آستانه‌ها با ارز مبنای سیستم سنجیده می‌شوند.
+            بهای موجودی اولیه نیز از سند افتتاحیه خوانده می‌شود. اگر موجودی صفر باشد،
+            آخرین بهای ثبت‌شده به‌عنوان مبنای تخمینی استفاده می‌شود. آستانه‌ها با ارز مبنای سیستم سنجیده می‌شوند.
           </p>
         </div>
 
@@ -360,7 +360,7 @@ function CategoryPricingSettings() {
             <table className="category-pricing-table">
               <thead>
                 <tr>
-                  <th>از هزینه تهیه هر واحد</th>
+                  <th>از بهای تمام‌شده پایه</th>
                   <th>نوع افزایش قیمت</th>
                   <th>مقدار افزایش</th>
                   <th>عملیات</th>
@@ -376,7 +376,7 @@ function CategoryPricingSettings() {
                           inputMode="decimal"
                           value={rule.minimumCost}
                           onChange={(event) => updateRule(rule.id, { minimumCost: event.target.value })}
-                          aria-label="آستانه هزینه تهیه هر واحد"
+                          aria-label="آستانه بهای تمام‌شده پایه"
                           disabled={isSaving}
                         />
                         <small>{settings.baseCurrencyCode}</small>
