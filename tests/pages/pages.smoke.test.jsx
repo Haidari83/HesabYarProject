@@ -253,17 +253,28 @@ describe('آزمون اولیه بارگذاری صفحات حساب‌یار', 
       expect(bridge.inventory.getEntryFormOptions).toHaveBeenCalledWith('sales-return')
     })
 
-    expect(await screen.findByText('INV-1405-001')).toBeInTheDocument()
-    expect(screen.getByText('INV-1405-002')).toBeInTheDocument()
-
     const searchInput = screen.getByPlaceholderText(
       'شماره فاکتور، نام مشتری یا تاریخ را جست‌وجو کن...'
     )
+
+    // فهرست تا پیش از تعامل کاربر باید پنهان بماند.
+    expect(screen.queryByText('INV-1405-001')).not.toBeInTheDocument()
+    expect(screen.queryByText('INV-1405-002')).not.toBeInTheDocument()
+
+    // با کلیک روی ورودی، فهرست مانند انتخاب‌گر کالا باز می‌شود.
+    await user.click(searchInput)
+    expect(await screen.findByText('INV-1405-001')).toBeInTheDocument()
+    expect(screen.getByText('INV-1405-002')).toBeInTheDocument()
 
     await user.type(searchInput, 'INV-1405-002')
 
     expect(screen.getByText('INV-1405-002')).toBeInTheDocument()
     expect(screen.queryByText('INV-1405-001')).not.toBeInTheDocument()
+
+    // پس از انتخاب فاکتور، فهرست بسته و اطلاعات فاکتور انتخاب‌شده نمایش داده می‌شود.
+    await user.click(screen.getByRole('button', { name: /INV-1405-002/ }))
+    expect(screen.queryByRole('button', { name: /INV-1405-002/ })).not.toBeInTheDocument()
+    expect(screen.getByText('مشتری آزمایشی دوم — 1405-09-26')).toBeInTheDocument()
   })
 
   it('فهرست اسناد انبار را با فیلترهای اولیه درخواست می‌کند', async () => {
