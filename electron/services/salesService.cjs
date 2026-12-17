@@ -612,7 +612,11 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
 
       for (const productUnit of product.productUnits) {
         const manualUnitPrices = [...productUnit.salePrices];
-        const unitPrices = [...manualUnitPrices];
+        // در واحد پایه، قیمت محاسبه‌شده همین گروه را نگه می‌داریم؛
+        // واحدهای فرعی در ادامه از قیمت پایه و ضریب تبدیل استفاده می‌کنند.
+        const unitPrices = productUnit.isBaseUnit
+          ? [...groupBasePrices]
+          : [...manualUnitPrices];
         const existingCurrencies = new Set(
           manualUnitPrices.map((price) => price.currencyCode)
         );

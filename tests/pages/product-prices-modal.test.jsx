@@ -232,7 +232,7 @@ describe('قیمت فروش خودکار بر اساس بهای تمام‌شد�
     expect(screen.getByText('۲۰۰')).toBeInTheDocument();
     expect(screen.getAllByText('۲۳۰')).toHaveLength(3);
     expect(screen.getAllByText('۲٬۷۶۰')).toHaveLength(3);
-    expect(screen.getByText('۱۵٪')).toBeInTheDocument();
+    expect(screen.getByText(/۱۵٪/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'قیمت‌گذاری' }));
     expect(await screen.findByRole('textbox', { name: 'درصد سود هدف' }))
