@@ -15,6 +15,7 @@ import Button from '../../components/ui/Button';
 import FormField from '../../components/ui/FormField';
 import EmptyState from '../../components/ui/EmptyState';
 import PartyCreateModal from '../Parties/PartyCreateModal';
+import ProductPicker from '../../components/ui/ProductPicker';
 
 import { formatNumber } from '../../utils/numberFormat';
 
@@ -340,148 +341,6 @@ function SalesDatePickerActions({
 }
 
 
-// انتخاب‌گر کالا با جست‌وجوی نام و کد
-function SalesProductPicker({
-  value,
-  products,
-  onQueryChange,
-  onSelect,
-  disabled = false,
-}) {
-
-  const [isOpen, setIsOpen] = useState(false);
-
-
-  // فیلترکردن محصولات بر اساس عبارت جست‌وجو
-  const filteredProducts = useMemo(() => {
-
-    const query = normalizeSearch(value);
-
-    return products
-      .filter((product) => (
-
-        !query ||
-        normalizeSearch(product.name).includes(query) ||
-        normalizeSearch(product.code).includes(query)
-
-      ))
-      .slice(0, 10);
-
-  }, [products, value]);
-
-
-  return (
-
-    <div className="sales-entry__product-picker">
-
-      <input
-        type="search"
-        value={value}
-        disabled={disabled}
-        onChange={(event) => {
-
-          onQueryChange(event.target.value);
-
-          setIsOpen(true);
-
-        }}
-        onFocus={() => setIsOpen(true)}
-        onBlur={() => setIsOpen(false)}
-        placeholder="جست‌وجوی نام یا کد کالا..."
-        autoComplete="off"
-        aria-label="جست‌وجوی کالای فروش"
-        aria-expanded={isOpen}
-      />
-
-
-      {isOpen && !disabled && (
-
-        <div className="sales-entry__product-options">
-
-          {filteredProducts.length > 0 ? (
-
-            filteredProducts.map((product) => (
-
-              <button
-                type="button"
-                className="sales-entry__product-option"
-                key={product.id}
-                disabled={!product.canSell}
-                onMouseDown={(event) =>
-                  event.preventDefault()
-                }
-                onClick={() => {
-
-                  onSelect(product);
-
-                  setIsOpen(false);
-
-                }}
-              >
-
-                <span className="sales-entry__product-info">
-
-                  <strong>
-                    {product.name}
-                  </strong>
-
-                  <small>
-                    {product.code || 'بدون کد'}
-                  </small>
-
-                </span>
-
-
-                <span className="sales-entry__product-stock">
-
-                  {product.canSell ? (
-
-                    <>
-                      موجودی:
-                      {' '}
-                      {formatNumber(
-                        product.availableStock,
-                        {
-                          ...SALES_NUMBER_OPTIONS,
-                          maximumFractionDigits:
-                            product.baseQuantityDecimalPlaces,
-                        }
-                      )}
-                      {' '}
-                      {product.baseUnit.symbol}
-                    </>
-
-                  ) : (
-
-                    'موجودی ندارد'
-
-                  )}
-
-                </span>
-
-              </button>
-
-            ))
-
-          ) : (
-
-            <div className="sales-entry__product-no-result">
-              کالایی با این مشخصات پیدا نشد.
-            </div>
-
-          )}
-
-        </div>
-
-      )}
-
-    </div>
-
-  );
-
-}
-
-
 // اعلان شناور موفقیت یا خطا
 function SalesEntryToast({ toast }) {
 
@@ -524,13 +383,12 @@ function SalesEntry({
   const [customerPartyId, setCustomerPartyId] = useState('');
   const [customerPricingGroup, setCustomerPricingGroup] = useState('retail');
   const [isCustomerCreateOpen, setIsCustomerCreateOpen] = useState(false);
-  const [discountType, setDiscountType] = useState('percent');
+  const [discountType, setDiscountType] = useState('amount');
   const [discountPercent, setDiscountPercent] = useState('0');
   const [discountAmount, setDiscountAmount] = useState('0');
   const [paymentAmount, setPaymentAmount] = useState('0');
   const [paymentMoneyLocationId, setPaymentMoneyLocationId] = useState('');
 
-  const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
   const [notes, setNotes] = useState('');
 
@@ -681,7 +539,7 @@ function SalesEntry({
 
 
         setFormOptions(result);
-        setPaymentMoneyLocationId((previous) => previous || result.moneyLocations?.[0]?.id || '');
+        setPaymentMoneyLocationId((previous) => previous || result.moneyLocations?.find((location) => /cash|صندوق/i.test(`${location.type || ''} ${location.name || ''}`))?.id || result.moneyLocations?.[0]?.id || '');
         refreshAutoPricesFromOptions(result);
 
         setLoadError('');
@@ -738,12 +596,11 @@ function SalesEntry({
         setCustomerName(document.customerName || '');
         setCustomerPartyId(document.customerPartyId || '');
         setCustomerPricingGroup(document.customerPricingGroup || 'retail');
-        setDiscountType(document.discountType || 'percent');
+        setDiscountType(document.discountType || 'amount');
         setDiscountPercent(String(document.discountPercent ?? 0));
         setDiscountAmount(String(document.discountAmount ?? 0));
         setPaymentAmount(String(document.paymentAmount ?? 0));
         setPaymentMoneyLocationId(document.paymentMoneyLocationId || '');
-        setSourceInvoiceNumber(document.sourceInvoiceNumber || '');
         setNotes(document.notes || '');
         setItems(document.items.map((item, index) => ({
           id: index + 1,
@@ -976,6 +833,15 @@ function SalesEntry({
 
   // انتخاب محصول و تعیین واحد و قیمت اولیه
   function handleProductSelect(rowId, product) {
+
+    const duplicateItem = items.find(
+      (item) => item.id !== rowId && item.productId === product.id
+    );
+    if (duplicateItem) {
+      setItems((previous) => previous.filter((item) => item.id !== rowId));
+      showToast('info', 'این کالا قبلاً در فاکتور وجود دارد؛ همان ردیف را تکمیل کن.');
+      return;
+    }
 
     // انتخاب واحد پایه به‌صورت پیش‌فرض
     const baseUnit = product.productUnits.find(
@@ -1489,7 +1355,6 @@ function SalesEntry({
       paymentAmount: paymentAmount || '0',
       paymentMoneyLocationId: paymentMoneyLocationId || null,
 
-      sourceInvoiceNumber,
 
       notes,
 
@@ -1960,22 +1825,6 @@ function SalesEntry({
               </div>
             </FormField>
 
-            <FormField
-              className="sales-entry__field"
-              label="نام مشتری"
-              hint="در صورت انتخاب پرونده، نام از همان پرونده دریافت می‌شود."
-            >
-              <input
-                type="text"
-                value={customerName}
-                maxLength={150}
-                onChange={(event) => {
-                  setCustomerName(event.target.value);
-                  if (customerPartyId) setCustomerPartyId('');
-                }}
-                placeholder="نام مشتری..."
-              />
-            </FormField>
 
             <FormField
               className="sales-entry__field"
@@ -1996,22 +1845,6 @@ function SalesEntry({
             </FormField>
 
 
-            {/* شماره فاکتور یا مرجع خارجی */}
-            <FormField
-              className="sales-entry__field"
-              label="شماره مرجع"
-              hint="در صورت وجود، شماره فاکتور مشتری یا مرجع خارجی را وارد کن."
-            >
-              <input
-                type="text"
-                value={sourceInvoiceNumber}
-                maxLength={100}
-                onChange={(event) =>
-                  setSourceInvoiceNumber(event.target.value)
-                }
-                placeholder="شماره مرجع مشتری..."
-              />
-            </FormField>
 
           </div>
 
@@ -2143,18 +1976,17 @@ function SalesEntry({
                         {/* انتخاب کالا */}
                         <td data-label="کالا">
 
-                          <SalesProductPicker
+                          <ProductPicker
                             value={item.productSearch}
                             products={activeProducts}
-                            onQueryChange={(value) =>
-                              handleProductSearch(item.id, value)
-                            }
-                            onSelect={(selectedProduct) =>
-                              handleProductSelect(
-                                item.id,
-                                selectedProduct
-                              )
-                            }
+                            disabled={savedDraft}
+                            ariaLabel="جست‌وجوی کالای فروش"
+                            onQueryChange={(value) => handleProductSearch(item.id, value)}
+                            onSelect={(selectedProduct) => handleProductSelect(item.id, selectedProduct)}
+                            isOptionDisabled={(product) => !product.canSell}
+                            renderMeta={(product) => product.canSell
+                              ? <>موجودی: {formatNumber(product.availableStock, {...SALES_NUMBER_OPTIONS, maximumFractionDigits: product.baseQuantityDecimalPlaces})} {product.baseUnit.symbol}</>
+                              : 'موجودی ندارد'}
                           />
 
 
