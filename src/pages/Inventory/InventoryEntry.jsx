@@ -445,7 +445,7 @@ function InventoryEntry() {
     setSourcePartyId(sale?.partyId || '');
     setSourcePartyName(sale?.partyName || '');
     setSourceInvoiceNumber(sale?.documentNumber || '');
-    setReturnSettlementMethod(Number(sale?.paymentAmountScaled || 0) > 0 ? 'refund' : 'customer_credit');
+    setReturnSettlementMethod(Number(sale?.paymentBaseAmountScaled || 0) >= Number(sale?.netTotalBaseScaled || 0) && Number(sale?.netTotalBaseScaled || 0) > 0 ? 'refund' : 'customer_credit');
     const refundSource = paymentSources.find((source) => source.id === sale?.moneyLocationId)
       || paymentSources.find((source) => source.locationType === 'cash');
     setReturnMoneyLocationId(refundSource?.id || '');
