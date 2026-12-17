@@ -1378,7 +1378,7 @@ function InventoryEntry() {
 
     setLoadError('');
 
-    // اگر اطلاعات اولیه دریافت شده‌اند، فقط مجوز بررسی می‌شود.
+    // اگر اطلاعات فرم قبلاً بارگذاری شده‌اند، درخواست تازه بدون صفحه بارگذاری اجرا می‌شود.
     if (hasLoadedFormOptionsRef.current) {
 
       setIsCheckingEntryType(true);
