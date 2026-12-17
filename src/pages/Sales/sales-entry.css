@@ -876,3 +876,17 @@
     color: #000;
   }
 }
+
+
+.sales-entry__financial-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0 0 18px;
+}
+
+@media (max-width: 760px) {
+  .sales-entry__financial-inputs {
+    grid-template-columns: 1fr;
+  }
+}
