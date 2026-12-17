@@ -555,7 +555,7 @@ function getInventoryEntryFormOptions(
             FROM inventory_document_items AS sold
             WHERE sold.document_id = sale.id
               AND sold.base_quantity_scaled > COALESCE((
-                SELECT SUM(returned.base_quantity_scaled)
+                SELECT SUM(returned.returned_base_quantity_scaled)
                 FROM sales_return_details AS detail
                 JOIN inventory_documents AS return_doc
                   ON return_doc.id = detail.return_document_id
