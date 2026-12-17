@@ -88,7 +88,7 @@ function formatScaledProductPrice(value) {
 }
 
 // قیمت مستقل هر واحد مقدم است؛ در نبود آن، قیمت از واحد پایه محاسبه می‌شود.
-function getProductUnitPrices(product, unit, priceType) {
+function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail') {
   if (!unit?.unitId) return [];
 
   const pricesByCurrency = new Map(
@@ -176,23 +176,6 @@ function getProductUnitPrices(product, unit, priceType) {
         priceSource,
       });
     }
-  }
-
-  if (unit.isBaseUnit) {
-    for (const basePrice of basePrices) {
-      if (!pricesByCurrency.has(basePrice.currencyCode)) {
-        pricesByCurrency.set(basePrice.currencyCode, basePrice);
-      }
-    }
-
-    return Array.from(pricesByCurrency.values())
-      .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
-  }
-
-
-  if (!conversion) {
-    return Array.from(pricesByCurrency.values())
-      .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
 
   for (const basePrice of basePrices) {
@@ -283,45 +266,6 @@ function ProductPriceSummary({
   priceType,
   currencies,
   customerGroup = 'retail',
-}) {
-  const prices = getProductUnitPrices(
-    product,
-    unit,
-    priceType,
-    customerGroup
-  );
-
-  for (const basePrice of basePrices) {
-    // قیمت مستقل این واحد و ارز، محاسبه خودکار را کنار می‌زند.
-    if (pricesByCurrency.has(basePrice.currencyCode)) continue;
-
-    const numerator =
-      BigInt(basePrice.unitPriceScaled) * conversion.numerator;
-    const scaled = (
-      numerator + conversion.denominator / 2n
-    ) / conversion.denominator;
-
-    if (scaled > BigInt(Number.MAX_SAFE_INTEGER)) continue;
-
-    pricesByCurrency.set(basePrice.currencyCode, {
-      ...basePrice,
-      unitId: unit.unitId,
-      unitPriceScaled: Number(scaled),
-      unitPrice: formatScaledProductPrice(scaled),
-      isDerived: true,
-    });
-  }
-
-  return Array.from(pricesByCurrency.values())
-    .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
-}
-
-// نمایش قیمت‌های ثبت‌شده یا محاسبه‌شده برای یک واحد
-function ProductPriceSummary({
-  product,
-  unit,
-  priceType,
-  currencies,
 }) {
   const prices = getProductUnitPrices(product, unit, priceType, customerGroup);
 
