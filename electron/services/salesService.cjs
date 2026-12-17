@@ -1179,7 +1179,7 @@ function createSalesDraft(
 
     // بررسی فعال بودن ارز مبنا
     const baseCurrency = database.prepare(`
-      SELECT code
+      SELECT code, minor_unit_digits
       FROM currencies
       WHERE code = ?
         AND is_active = 1
@@ -1603,25 +1603,55 @@ function createSalesDraft(
       );
     }
 
-    // تخفیف درصدی در سطح فاکتور؛ مقدار در بازه صفر تا صد و با دقت دو رقم اعشار
-    const discountPercentScaled = input.discountPercent === undefined
-      || input.discountPercent === null
-      || String(input.discountPercent).trim() === ''
-      ? 0n
-      : parseSalesDecimal(input.discountPercent, 'درصد تخفیف', 2, true);
-    if (discountPercentScaled > 100n * VALUE_SCALE) {
-      throw new Error('درصد تخفیف نمی‌تواند بیشتر از ۱۰۰ باشد.');
+    // تخفیف می‌تواند درصدی یا مبلغ ثابت به ارز مبنای سیستم باشد.
+    const discountType = input.discountType === undefined
+      ? 'percent'
+      : input.discountType;
+    if (!['percent', 'amount'].includes(discountType)) {
+      throw new Error('نوع تخفیف فاکتور معتبر نیست.');
     }
-    const discountBasisPoints = Number(
-      roundSalesRatio(discountPercentScaled * 100n, VALUE_SCALE)
-    );
     if (grossBaseScaled > BigInt(Number.MAX_SAFE_INTEGER)) {
       throw new Error('مبلغ ناخالص فاکتور از محدوده مجاز محاسبات مالی بیشتر است.');
     }
-    const discountBaseScaled = roundSalesRatio(
-      grossBaseScaled * BigInt(discountBasisPoints),
-      10000n
-    );
+    let discountBasisPoints = 0;
+    let discountBaseScaled = 0n;
+    if (discountType === 'percent') {
+      const discountPercentScaled = input.discountPercent === undefined
+        || input.discountPercent === null
+        || String(input.discountPercent).trim() === ''
+        ? 0n
+        : parseSalesDecimal(input.discountPercent, 'درصد تخفیف', 2, true);
+      if (discountPercentScaled > 100n * VALUE_SCALE) {
+        throw new Error('درصد تخفیف نمی‌تواند بیشتر از ۱۰۰ باشد.');
+      }
+      discountBasisPoints = Number(
+        roundSalesRatio(discountPercentScaled * 100n, VALUE_SCALE)
+      );
+      discountBaseScaled = roundSalesRatio(
+        grossBaseScaled * BigInt(discountBasisPoints),
+        10000n
+      );
+    } else {
+      const baseMinorUnitDigits = Number(
+        database.prepare('SELECT minor_unit_digits FROM currencies WHERE code = ? AND is_active = 1')
+          .get(baseCurrencyCode)?.minor_unit_digits
+      );
+      if (!Number.isInteger(baseMinorUnitDigits) || baseMinorUnitDigits < 0 || baseMinorUnitDigits > 6) {
+        throw new Error('دقت اعشار ارز مبنای سیستم معتبر نیست.');
+      }
+      discountBaseScaled = input.discountAmount === undefined
+        || input.discountAmount === null
+        || String(input.discountAmount).trim() === ''
+        ? 0n
+        : parseSalesDecimal(input.discountAmount, 'مبلغ تخفیف به ارز مبنا', baseMinorUnitDigits, true);
+      if (discountBaseScaled > grossBaseScaled) {
+        throw new Error('مبلغ تخفیف نمی‌تواند از مبلغ ناخالص فاکتور بیشتر باشد.');
+      }
+      discountBasisPoints = grossBaseScaled === 0n
+        ? 0
+        : Number(roundSalesRatio(discountBaseScaled * 10000n, grossBaseScaled));
+    }
+    const discountAmountScaled = discountBaseScaled;
     const payableBaseScaled = grossBaseScaled - discountBaseScaled;
 
     // اعتبارسنجی دریافت وجه از صندوق یا بانک انتخاب‌شده
@@ -1695,17 +1725,65 @@ function createSalesDraft(
       if (!publicCustomer) throw new Error('طرف‌حساب عمومی مشتری در سیستم تعریف نشده است.');
     }
 
-    // تولید شناسه و شماره یکتای فاکتور فروش
-    const documentId = crypto.randomUUID();
+    // در صورت ویرایش، فقط پیش‌نویس موجود به‌روزرسانی می‌شود؛ شماره فاکتور ثابت می‌ماند.
+    const requestedDocumentId = typeof input.documentId === 'string'
+      ? input.documentId.trim()
+      : '';
+    let existingDraft = null;
+    if (requestedDocumentId) {
+      if (requestedDocumentId.length > 100) throw new Error('شناسه پیش‌نویس فروش معتبر نیست.');
+      existingDraft = database.prepare(`
+        SELECT id, document_number, status
+        FROM inventory_documents
+        WHERE id = ? AND document_type = 'sale'
+        LIMIT 1
+      `).get(requestedDocumentId);
+      if (!existingDraft || existingDraft.status !== 'draft') {
+        throw new Error('فقط پیش‌نویس فروش موجود قابل ویرایش است.');
+      }
+    }
+    const documentId = existingDraft?.id || crypto.randomUUID();
+    const documentNumber = existingDraft?.document_number
+      || getNextSalesDocumentNumber(database, documentDate);
 
-    const documentNumber = getNextSalesDocumentNumber(
-      database,
-      documentDate
-    );
-
-
-    // ثبت اطلاعات اصلی فاکتور در وضعیت پیش‌نویس
-    database.prepare(`
+    if (existingDraft) {
+      database.prepare(`
+        UPDATE inventory_documents SET
+          document_date = ?,
+          party_id = ?,
+          discount_basis_points = ?,
+          discount_type = ?,
+          discount_amount_scaled = ?,
+          payment_amount_scaled = ?,
+          payment_currency_code = ?,
+          money_location_id = ?,
+          payment_account_id = ?,
+          payment_exchange_rate_num = ?,
+          payment_exchange_rate_den = ?,
+          payment_base_amount_scaled = ?,
+          has_outstanding_balance = ?,
+          source_party_type = 'customer',
+          source_party_name = ?,
+          source_invoice_number = ?,
+          notes = ?,
+          customer_price_group = ?,
+          updated_at = ?,
+          updated_by_user_id = ?
+        WHERE id = ? AND document_type = 'sale' AND status = 'draft'
+      `).run(
+        documentDate, resolvedCustomerPartyId, discountBasisPoints, discountType,
+        Number(discountAmountScaled), Number(paymentAmountScaled),
+        paymentCurrencyCode, paymentMoneyLocationId, paymentAccountId,
+        paymentExchangeRateNum, paymentExchangeRateDen,
+        Number(paymentBaseAmountScaled), hasOutstandingBalance ? 1 : 0,
+        customerName, sourceInvoiceNumber, notes, customerPricingGroup,
+        createdAt, actor.id, documentId
+      );
+      database.prepare('DELETE FROM inventory_document_items WHERE document_id = ?')
+        .run(documentId);
+    } else {
+      // ثبت اطلاعات اصلی فاکتور در وضعیت پیش‌نویس
+      database.prepare(`
       INSERT INTO inventory_documents (
 
         id,
@@ -1715,6 +1793,8 @@ function createSalesDraft(
         status,
         party_id,
         discount_basis_points,
+        discount_type,
+        discount_amount_scaled,
         payment_amount_scaled,
         payment_currency_code,
         money_location_id,
@@ -1738,7 +1818,7 @@ function createSalesDraft(
 
       VALUES (
         ?, ?, 'sale', ?, 'draft', ?,
-        ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         'customer', ?, ?, NULL, ?, ?,
         ?, ?
       )
@@ -1749,6 +1829,8 @@ function createSalesDraft(
       documentDate,
       resolvedCustomerPartyId,
       discountBasisPoints,
+      discountType,
+      Number(discountAmountScaled),
       Number(paymentAmountScaled),
       paymentCurrencyCode,
       paymentMoneyLocationId,
@@ -1767,6 +1849,7 @@ function createSalesDraft(
       actor.id
 
     );
+    }
 
 
     // آماده‌سازی دستور ذخیره ردیف‌های فاکتور
@@ -1869,15 +1952,17 @@ function createSalesDraft(
     writeSalesAudit(
       database,
       actor,
-      'sales.document.draft_created',
+      existingDraft ? 'sales.document.draft_updated' : 'sales.document.draft_created',
       documentId,
       {
         documentNumber,
         documentDate,
         itemCount: validatedItems.length,
         customerName,
-        customerPartyId,
+        customerPartyId: resolvedCustomerPartyId,
         customerPricingGroup,
+        discountType,
+        discountAmountScaled: Number(discountAmountScaled),
       },
       createdAt
     );
@@ -1904,6 +1989,7 @@ function createSalesDraft(
       itemCount: validatedItems.length,
 
       createdAt,
+      updated: Boolean(existingDraft),
 
     };
 
@@ -3263,6 +3349,19 @@ function getSalesDocumentDetails(
       d.source_party_type,
 
       d.source_party_name,
+      d.party_id,
+      d.customer_price_group,
+      d.discount_basis_points,
+      d.discount_type,
+      d.discount_amount_scaled,
+      d.payment_amount_scaled,
+      d.payment_currency_code,
+      d.money_location_id,
+      d.payment_account_id,
+      d.payment_exchange_rate_num,
+      d.payment_exchange_rate_den,
+      d.payment_base_amount_scaled,
+      d.has_outstanding_balance,
 
       d.source_invoice_number,
 
@@ -3573,6 +3672,20 @@ function getSalesDocumentDetails(
     sourcePartyType: document.source_party_type,
 
     customerName: document.source_party_name,
+    customerPartyId: document.party_id,
+    customerPricingGroup: document.customer_price_group || 'retail',
+    discountType: document.discount_type || 'percent',
+    discountBasisPoints: Number(document.discount_basis_points || 0),
+    discountPercent: Number(document.discount_basis_points || 0) / 100,
+    discountAmount: Number(document.discount_amount_scaled || 0) / Number(VALUE_SCALE),
+    paymentAmount: Number(document.payment_amount_scaled || 0) / Number(VALUE_SCALE),
+    paymentCurrencyCode: document.payment_currency_code,
+    paymentMoneyLocationId: document.money_location_id,
+    paymentAccountId: document.payment_account_id,
+    paymentExchangeRateNum: document.payment_exchange_rate_num,
+    paymentExchangeRateDen: document.payment_exchange_rate_den,
+    paymentBaseAmount: Number(document.payment_base_amount_scaled || 0) / Number(VALUE_SCALE),
+    hasOutstandingBalance: Boolean(document.has_outstanding_balance),
 
     sourceInvoiceNumber: document.source_invoice_number,
 
