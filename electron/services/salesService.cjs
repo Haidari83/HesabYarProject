@@ -1640,6 +1640,9 @@ function createSalesDraft(
         paymentAmountScaled * BigInt(paymentExchangeRateNum),
         BigInt(paymentExchangeRateDen)
       );
+      if (paymentBaseAmountScaled <= 0n) {
+        throw new Error('مبلغ دریافت‌شده پس از تبدیل ارز باید بزرگ‌تر از صفر باشد.');
+      }
       if (paymentBaseAmountScaled > payableBaseScaled) {
         throw new Error('مبلغ پرداخت‌شده نمی‌تواند از مبلغ قابل پرداخت بیشتر باشد.');
       }
