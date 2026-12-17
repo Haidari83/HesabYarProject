@@ -1292,6 +1292,47 @@ function SalesEntry({
     payable: total.total * (1 - (discountIsValid ? discountRate / 100 : 0)),
   })), [totalsByCurrency, discountIsValid, discountRate]);
 
+  // خلاصه مالی به ارز مبنا؛ نرخ‌ها از سرویس و بر اساس تاریخ فاکتور دریافت می‌شوند.
+  const financialSummaryBase = useMemo(() => {
+    if (!discountIsValid || !paymentIsValid || !formOptions?.exchangeRatesToBase) return null;
+    let grossBase = 0;
+    for (const total of totalsByCurrency) {
+      const rate = formOptions.exchangeRatesToBase[total.currency.code];
+      if (!rate?.rateNum || !rate?.rateDen) return null;
+      grossBase += total.total * rate.rateNum / rate.rateDen;
+    }
+    const payableBase = grossBase * (1 - discountRate / 100);
+    const selectedLocation = (formOptions.moneyLocations || []).find(
+      (location) => location.id === paymentMoneyLocationId
+    );
+    let paidBase = 0;
+    if (paymentValue > 0) {
+      if (!selectedLocation?.exchangeRateToBase?.rateNum || !selectedLocation?.exchangeRateToBase?.rateDen) return null;
+      paidBase = paymentValue
+        * selectedLocation.exchangeRateToBase.rateNum
+        / selectedLocation.exchangeRateToBase.rateDen;
+    }
+    return {
+      grossBase,
+      discountBase: grossBase - payableBase,
+      payableBase,
+      paidBase,
+      balanceBase: payableBase - paidBase,
+      isOverpaid: paidBase > payableBase + 0.000001,
+    };
+  }, [
+    discountIsValid, discountRate, paymentIsValid, paymentValue,
+    paymentMoneyLocationId, formOptions, totalsByCurrency,
+  ]);
+  const isPartyRequired = Boolean(
+    financialSummaryBase && financialSummaryBase.balanceBase > 0.000001
+  );
+  const isSalesFinanciallyValid = Boolean(
+    financialSummaryBase &&
+    !financialSummaryBase.isOverpaid &&
+    (!isPartyRequired || Boolean(customerPartyId))
+  );
+
   // جمع مقدارها فقط برای واحدهای یکسان؛ واحدهای متفاوت با هم جمع نمی‌شوند.
   const quantityTotalsByUnit = useMemo(() => {
     const totals = new Map();
@@ -1331,6 +1372,7 @@ function SalesEntry({
     discountIsValid &&
     paymentIsValid &&
     (paymentValue === 0 || Boolean(paymentMoneyLocationId)) &&
+    isSalesFinanciallyValid &&
 
     stockIssues.size === 0
 
@@ -2405,6 +2447,36 @@ function SalesEntry({
           </div>
           {Number(paymentAmount) > 0 && !paymentMoneyLocationId && (
             <Alert variant="warning">برای ثبت دریافت وجه، صندوق یا بانک را انتخاب کن.</Alert>
+          )}
+          {financialSummaryBase && (
+            <div className="sales-entry__summary sales-entry__summary--base">
+              <div className="sales-entry__summary-item">
+                <span>جمع ناخالص به ارز مبنا</span>
+                <strong>{formatSalesCurrency(financialSummaryBase.grossBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
+              </div>
+              <div className="sales-entry__summary-item">
+                <span>تخفیف به ارز مبنا</span>
+                <strong>{formatSalesCurrency(financialSummaryBase.discountBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
+              </div>
+              <div className="sales-entry__summary-item">
+                <span>مبلغ قابل پرداخت به ارز مبنا</span>
+                <strong>{formatSalesCurrency(financialSummaryBase.payableBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
+              </div>
+              <div className="sales-entry__summary-item">
+                <span>پرداخت‌شده به ارز مبنا</span>
+                <strong>{formatSalesCurrency(financialSummaryBase.paidBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
+              </div>
+              <div className="sales-entry__summary-item">
+                <span>مانده بدهی به ارز مبنا</span>
+                <strong>{formatSalesCurrency(Math.max(0, financialSummaryBase.balanceBase), currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
+              </div>
+            </div>
+          )}
+          {financialSummaryBase?.isOverpaid && (
+            <Alert variant="danger">مبلغ پرداخت‌شده از مبلغ قابل پرداخت بیشتر است.</Alert>
+          )}
+          {isPartyRequired && !customerPartyId && (
+            <Alert variant="warning">به دلیل وجود مانده بدهی، انتخاب مشتری یا طرف‌حساب الزامی است.</Alert>
           )}
           {!formOptions?.canReceivePayments && (
             <p className="sales-entry__summary-note">برای ثبت دریافت وجه، مجوز ثبت تراکنش مالی لازم است.</p>
