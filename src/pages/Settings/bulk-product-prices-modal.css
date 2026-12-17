@@ -282,3 +282,11 @@
     grid-template-columns: 1fr 1fr;
   }
 }
+
+.bulk-prices-effective {
+  align-items: stretch;
+}
+
+.bulk-prices-effective .afghan-date-time-picker {
+  width: min(460px, 100%);
+}

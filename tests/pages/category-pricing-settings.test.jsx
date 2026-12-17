@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import CategoryPricingSettings from '../../src/pages/Settings/CategoryPricingSettings.jsx';
@@ -138,7 +138,16 @@ describe('تنظیم گروهی قواعد سود و قیمت‌گذاری', () 
 
     render(<CategoryPricingSettings />);
 
+    expect(await screen.findByRole('button', {
+      name: 'انتخاب کالاها برای قیمت‌گذاری گروهی',
+    })).toBeInTheDocument();
+    expect(screen.queryByText('کالای آزمایشی')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', {
+      name: 'انتخاب کالاها برای قیمت‌گذاری گروهی',
+    }));
     expect(await screen.findByText('کالای آزمایشی')).toBeInTheDocument();
+
     await user.click(screen.getByRole('checkbox', { name: /کالای آزمایشی/ }));
     await user.click(screen.getByRole('button', { name: 'ثبت قیمت برای کالاهای انتخاب‌شده' }));
 
@@ -146,7 +155,16 @@ describe('تنظیم گروهی قواعد سود و قیمت‌گذاری', () 
       name: 'ثبت قیمت اختصاصی برای کالاهای انتخاب‌شده',
     })).toBeInTheDocument();
     expect(screen.getByText('افغانی')).toBeInTheDocument();
-    expect(screen.getByLabelText(/قیمت فروش واحد پایه/)).toBeInTheDocument();
+    expect(screen.getByLabelText('تاریخ و ساعت شروع اعتبار')).toBeInTheDocument();
+    expect(screen.getByText(/هجری شمسی افغانستان/)).toBeInTheDocument();
+
+    const bulkPriceInput = screen.getByRole('textbox', {
+      name: 'قیمت فروش واحد پایه کالای آزمایشی (AFN)',
+    });
+    fireEvent.change(bulkPriceInput, { target: { value: '125' } });
+    fireEvent.focus(bulkPriceInput);
+    expect(bulkPriceInput.selectionStart).toBe(0);
+    expect(bulkPriceInput.selectionEnd).toBe(bulkPriceInput.value.length);
   });
 
 
