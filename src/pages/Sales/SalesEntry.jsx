@@ -511,6 +511,8 @@ function SalesEntryToast({ toast }) {
 // فرم اصلی ثبت فروش
 function SalesEntry({
   currentUser,
+  draftId = null,
+  onDraftEditComplete,
 }) {
 
   // اطلاعات عمومی فاکتور
@@ -522,7 +524,9 @@ function SalesEntry({
   const [customerPartyId, setCustomerPartyId] = useState('');
   const [customerPricingGroup, setCustomerPricingGroup] = useState('retail');
   const [isCustomerCreateOpen, setIsCustomerCreateOpen] = useState(false);
+  const [discountType, setDiscountType] = useState('percent');
   const [discountPercent, setDiscountPercent] = useState('0');
+  const [discountAmount, setDiscountAmount] = useState('0');
   const [paymentAmount, setPaymentAmount] = useState('0');
   const [paymentMoneyLocationId, setPaymentMoneyLocationId] = useState('');
 
@@ -567,6 +571,9 @@ function SalesEntry({
 
   // وضعیت ثبت نهایی
   const [isPosting, setIsPosting] = useState(false);
+  const [editingDraftId, setEditingDraftId] = useState(draftId);
+  const [isLoadingDraft, setIsLoadingDraft] = useState(Boolean(draftId));
+  const loadedDraftIdRef = useRef(null);
 
 
   // اعلان عملیات
@@ -710,6 +717,56 @@ function SalesEntry({
 
   }, [reloadToken, documentDate, refreshAutoPricesFromOptions]);
 
+
+  // بازیابی پیش‌نویس انتخاب‌شده از فهرست فروش برای ویرایش
+  useEffect(() => {
+    if (!draftId || !formOptions || loadedDraftIdRef.current === draftId) return;
+    let isCurrent = true;
+    loadedDraftIdRef.current = draftId;
+    setIsLoadingDraft(true);
+    (async () => {
+      try {
+        const getDetails = window.hesabyar?.sales?.getDocumentDetails;
+        if (typeof getDetails !== 'function') throw new Error('سرویس بازیابی فاکتور فروش در دسترس نیست.');
+        const document = await getDetails(draftId);
+        if (!isCurrent) return;
+        if (!document?.id || document.status !== 'draft' || !Array.isArray(document.items)) {
+          throw new Error('فقط پیش‌نویس معتبر و ذخیره‌شده قابل ویرایش است.');
+        }
+        setDocumentDate(document.documentDate);
+        setCustomerName(document.customerName || '');
+        setCustomerPartyId(document.customerPartyId || '');
+        setCustomerPricingGroup(document.customerPricingGroup || 'retail');
+        setDiscountType(document.discountType || 'percent');
+        setDiscountPercent(String(document.discountPercent ?? 0));
+        setDiscountAmount(String(document.discountAmount ?? 0));
+        setPaymentAmount(String(document.paymentAmount ?? 0));
+        setPaymentMoneyLocationId(document.paymentMoneyLocationId || '');
+        setSourceInvoiceNumber(document.sourceInvoiceNumber || '');
+        setNotes(document.notes || '');
+        setItems(document.items.map((item, index) => ({
+          id: index + 1,
+          productId: item.productId,
+          productUnitId: item.productUnitId,
+          quantity: String(item.quantity),
+          unitPrice: String(item.unitPrice),
+          currencyCode: item.currency.code,
+          unitPriceManuallyEdited: true,
+        })));
+        nextItemId.current = document.items.length + 1;
+        setEditingDraftId(document.id);
+        showToast('success', `پیش‌نویس ${document.documentNumber} برای ویرایش بارگذاری شد.`);
+      } catch (error) {
+        if (isCurrent) {
+          setLoadError(getSalesErrorMessage(error));
+          setEditingDraftId(null);
+        }
+      } finally {
+        if (isCurrent) setIsLoadingDraft(false);
+      }
+    })();
+    return () => { isCurrent = false; };
+  }, [draftId, formOptions]);
 
   // حذف خودکار اعلان پس از سه ثانیه
   useEffect(() => {
@@ -1282,17 +1339,14 @@ function SalesEntry({
 
 
   const discountRate = Number(discountPercent);
-  const discountIsValid = discountPercent.trim() !== ''
-    && Number.isFinite(discountRate) && discountRate >= 0 && discountRate <= 100;
+  const discountAmountValue = discountAmount.trim() === '' ? 0 : Number(discountAmount);
+  const discountIsValid = discountType === 'percent'
+    ? discountPercent.trim() !== '' && Number.isFinite(discountRate) && discountRate >= 0 && discountRate <= 100
+    : Number.isFinite(discountAmountValue) && discountAmountValue >= 0;
   const paymentValue = paymentAmount.trim() === '' ? 0 : Number(paymentAmount);
   const paymentIsValid = Number.isFinite(paymentValue) && paymentValue >= 0;
-  const discountedTotalsByCurrency = useMemo(() => totalsByCurrency.map((total) => ({
-    ...total,
-    discount: total.total * (discountIsValid ? discountRate / 100 : 0),
-    payable: total.total * (1 - (discountIsValid ? discountRate / 100 : 0)),
-  })), [totalsByCurrency, discountIsValid, discountRate]);
 
-  // خلاصه مالی به ارز مبنا؛ نرخ‌ها از سرویس و بر اساس تاریخ فاکتور دریافت می‌شوند.
+  // خلاصه مبالغ و تخصیص نمایشی تخفیف ثابت به نسبت ارزش هر ارز در ارز مبنا.
   const financialSummaryBase = useMemo(() => {
     if (!discountIsValid || !paymentIsValid || !formOptions?.exchangeRatesToBase) return null;
     let grossBase = 0;
@@ -1301,7 +1355,11 @@ function SalesEntry({
       if (!rate?.rateNum || !rate?.rateDen) return null;
       grossBase += total.total * rate.rateNum / rate.rateDen;
     }
-    const payableBase = grossBase * (1 - discountRate / 100);
+    const discountBase = discountType === 'percent'
+      ? grossBase * discountRate / 100
+      : discountAmountValue;
+    if (discountBase > grossBase + 0.000001) return null;
+    const payableBase = Math.max(0, grossBase - discountBase);
     const selectedLocation = (formOptions.moneyLocations || []).find(
       (location) => location.id === paymentMoneyLocationId
     );
@@ -1314,16 +1372,31 @@ function SalesEntry({
     }
     return {
       grossBase,
-      discountBase: grossBase - payableBase,
+      discountBase,
       payableBase,
       paidBase,
       balanceBase: payableBase - paidBase,
       isOverpaid: paidBase > payableBase + 0.000001,
+      isDiscountOverGross: discountBase > grossBase + 0.000001,
     };
   }, [
-    discountIsValid, discountRate, paymentIsValid, paymentValue,
-    paymentMoneyLocationId, formOptions, totalsByCurrency,
+    discountIsValid, discountType, discountRate, discountAmountValue,
+    paymentIsValid, paymentValue, paymentMoneyLocationId, formOptions, totalsByCurrency,
   ]);
+
+  const discountedTotalsByCurrency = useMemo(() => totalsByCurrency.map((total) => {
+    const rate = formOptions?.exchangeRatesToBase?.[total.currency.code];
+    const grossBase = rate?.rateNum && rate?.rateDen
+      ? total.total * rate.rateNum / rate.rateDen
+      : 0;
+    const discountBaseShare = financialSummaryBase && financialSummaryBase.grossBase > 0
+      ? financialSummaryBase.discountBase * grossBase / financialSummaryBase.grossBase
+      : 0;
+    const discount = discountType === 'percent'
+      ? total.total * discountRate / 100
+      : (rate?.rateNum ? discountBaseShare * rate.rateDen / rate.rateNum : 0);
+    return { ...total, discount, payable: Math.max(0, total.total - discount) };
+  }), [totalsByCurrency, formOptions, financialSummaryBase, discountType, discountRate]);
   const isPartyRequired = Boolean(
     financialSummaryBase && financialSummaryBase.balanceBase > 0.000001
   );
@@ -1362,6 +1435,8 @@ function SalesEntry({
     !isSaving &&
 
     !isPosting &&
+
+    !isLoadingDraft &&
 
     !savedDraft &&
 
@@ -1405,7 +1480,10 @@ function SalesEntry({
       customerName,
       customerPartyId: customerPartyId || null,
       customerPricingGroup,
+      discountType,
       discountPercent: discountPercent || '0',
+      discountAmount: discountAmount || '0',
+      documentId: editingDraftId || undefined,
       paymentAmount: paymentAmount || '0',
       paymentMoneyLocationId: paymentMoneyLocationId || null,
 
@@ -1480,9 +1558,13 @@ function SalesEntry({
       setSavedDraft(result);
 
 
+      setEditingDraftId(null);
+      onDraftEditComplete?.();
       showToast(
         'success',
-        `پیش‌نویس فاکتور ${result.documentNumber} با موفقیت ذخیره شد.`
+        result.updated
+          ? `پیش‌نویس فاکتور ${result.documentNumber} به‌روزرسانی شد.`
+          : `پیش‌نویس فاکتور ${result.documentNumber} با موفقیت ذخیره شد.`
       );
 
     } catch (error) {
@@ -1614,7 +1696,9 @@ function SalesEntry({
     setCustomerName('');
     setCustomerPartyId('');
     setCustomerPricingGroup('retail');
+    setDiscountType('percent');
     setDiscountPercent('0');
+    setDiscountAmount('0');
     setPaymentAmount('0');
     setPaymentMoneyLocationId(formOptions?.moneyLocations?.[0]?.id || '');
 
@@ -1625,6 +1709,8 @@ function SalesEntry({
     setItems([]);
 
     setSavedDraft(null);
+    setEditingDraftId(null);
+    onDraftEditComplete?.();
 
     nextItemId.current = 1;
 
@@ -1736,6 +1822,14 @@ function SalesEntry({
 
 
       {/* خلاصه وضعیت پیش‌نویس ذخیره‌شده */}
+      {editingDraftId && !savedDraft && (
+        <Alert variant="info">در حال ویرایش پیش‌نویس ذخیره‌شده؛ پس از ذخیره، تغییرات روی همان فاکتور اعمال می‌شود.</Alert>
+      )}
+
+      {isLoadingDraft && (
+        <Alert variant="info">در حال بازیابی اطلاعات پیش‌نویس...</Alert>
+      )}
+
       {savedDraft && (
 
         <Alert
@@ -2408,17 +2502,39 @@ function SalesEntry({
 
 
           <div className="sales-entry__financial-inputs">
-            <FormField className="sales-entry__field" label="تخفیف فاکتور (درصد)">
-              <input
-                type="number"
-                min="0"
-                max="100"
-                step="0.01"
-                value={discountPercent}
-                onChange={(event) => setDiscountPercent(event.target.value)}
-                aria-invalid={!discountIsValid}
-              />
+            <FormField className="sales-entry__field" label="نوع تخفیف">
+              <select
+                value={discountType}
+                onChange={(event) => setDiscountType(event.target.value)}
+              >
+                <option value="percent">درصدی</option>
+                <option value="amount">مبلغ ثابت به ارز مبنا ({formOptions?.baseCurrencyCode || ''})</option>
+              </select>
             </FormField>
+            {discountType === 'percent' ? (
+              <FormField className="sales-entry__field" label="درصد تخفیف">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  value={discountPercent}
+                  onChange={(event) => setDiscountPercent(event.target.value)}
+                  aria-invalid={!discountIsValid}
+                />
+              </FormField>
+            ) : (
+              <FormField className="sales-entry__field" label={`مبلغ تخفیف (${formOptions?.baseCurrencyCode || ''})`}>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={discountAmount}
+                  onChange={(event) => setDiscountAmount(event.target.value)}
+                  aria-invalid={!discountIsValid || Boolean(financialSummaryBase?.isDiscountOverGross)}
+                />
+              </FormField>
+            )}
             <FormField className="sales-entry__field" label={`مبلغ دریافت‌شده (${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''})`}>
               <input
                 type="number"
@@ -2471,6 +2587,9 @@ function SalesEntry({
                 <strong>{formatSalesCurrency(Math.max(0, financialSummaryBase.balanceBase), currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
               </div>
             </div>
+          )}
+          {financialSummaryBase?.isDiscountOverGross && (
+            <Alert variant="danger">مبلغ تخفیف نمی‌تواند از مبلغ ناخالص فاکتور بیشتر باشد.</Alert>
           )}
           {financialSummaryBase?.isOverpaid && (
             <Alert variant="danger">مبلغ پرداخت‌شده از مبلغ قابل پرداخت بیشتر است.</Alert>
@@ -2602,7 +2721,7 @@ function SalesEntry({
             >
               {isSaving
                 ? 'در حال ذخیره...'
-                : 'ذخیره پیش‌نویس'}
+                : editingDraftId ? 'به‌روزرسانی پیش‌نویس' : 'ذخیره پیش‌نویس'}
             </Button>
 
           ) : (
