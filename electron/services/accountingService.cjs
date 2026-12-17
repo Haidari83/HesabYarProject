@@ -1183,14 +1183,27 @@ function postInventoryDocumentAccounting(database, actor, document, validatedIte
       ),
     ];
     if (refund > 0n) {
+      assertPermission(database, actor, 'finance.transactions.create');
       const location = database.prepare(`
-        SELECT account.code AS accountCode
+        SELECT account.code AS accountCode, location.currency_code AS currencyCode
         FROM money_locations AS location
         JOIN chart_of_accounts AS account ON account.id = location.account_id
         WHERE location.id = ? AND location.is_active = 1
+          AND location.location_type IN ('cash', 'bank')
         LIMIT 1
       `).get(settlement.money_location_id);
-      if (!location) throw new Error('صندوق یا بانک استرداد معتبر نیست.');
+      if (!location || location.currencyCode !== baseCurrency) throw new Error('صندوق یا بانک استرداد معتبر نیست.');
+      const available = database.prepare(`
+        SELECT COALESCE(SUM(
+          CASE WHEN line.side = 'debit' THEN line.amount_scaled ELSE -line.amount_scaled END
+        ), 0) AS balanceScaled
+        FROM journal_lines AS line
+        JOIN journal_entries AS entry ON entry.id = line.journal_entry_id AND entry.status = 'posted'
+        WHERE line.money_location_id = ? AND line.currency_code = ?
+      `).get(settlement.money_location_id, baseCurrency);
+      if (refund > BigInt(available?.balanceScaled || 0)) {
+        throw new Error('موجودی صندوق یا بانک برای استرداد وجه کافی نیست.');
+      }
       settlementLines.push(createBaseCurrencyLine(
         location.accountCode,
         'credit',
