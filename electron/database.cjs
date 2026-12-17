@@ -3891,6 +3891,24 @@ function migrateVersion14To15(database) {
       );
       CREATE INDEX IF NOT EXISTS idx_sales_return_source_sale
         ON sales_return_details(source_sale_document_id);
+      CREATE TABLE IF NOT EXISTS sales_return_item_links (
+        return_item_id TEXT PRIMARY KEY,
+        return_document_id TEXT NOT NULL,
+        source_sale_document_id TEXT NOT NULL,
+        source_sale_item_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        returned_base_quantity_scaled INTEGER NOT NULL
+          CHECK (typeof(returned_base_quantity_scaled) = 'integer' AND returned_base_quantity_scaled > 0),
+        FOREIGN KEY (return_document_id) REFERENCES inventory_documents(id) ON DELETE RESTRICT,
+        FOREIGN KEY (source_sale_document_id) REFERENCES inventory_documents(id) ON DELETE RESTRICT,
+        FOREIGN KEY (return_item_id, product_id, return_document_id)
+          REFERENCES inventory_document_items(id, product_id, document_id) ON DELETE RESTRICT,
+        FOREIGN KEY (source_sale_item_id, product_id, source_sale_document_id)
+          REFERENCES inventory_document_items(id, product_id, document_id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_sales_return_item_source
+        ON sales_return_item_links(source_sale_item_id);
+
     `);
     database.exec('PRAGMA user_version = 15');
     database.exec('COMMIT');
