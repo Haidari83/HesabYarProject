@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -518,6 +517,7 @@ function SalesEntry({
   );
 
   const [customerName, setCustomerName] = useState('');
+  const [customerPartyId, setCustomerPartyId] = useState('');
   const [customerPricingGroup, setCustomerPricingGroup] = useState('retail');
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
