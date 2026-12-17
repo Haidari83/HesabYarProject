@@ -545,7 +545,10 @@ function getInventoryEntryFormOptions(
           sale.payment_amount_scaled AS paymentAmountScaled,
           sale.payment_currency_code AS paymentCurrencyCode,
           sale.money_location_id AS moneyLocationId,
-          sale.payment_base_amount_scaled AS paymentBaseAmountScaled
+          sale.payment_base_amount_scaled AS paymentBaseAmountScaled,
+          sale.discount_type AS discountType,
+          sale.discount_amount_scaled AS discountAmountScaled,
+          sale.discount_basis_points AS discountBasisPoints
         FROM inventory_documents AS sale
         LEFT JOIN parties AS party ON party.id = sale.party_id
         WHERE sale.document_type = 'sale'
@@ -620,7 +623,19 @@ function getInventoryEntryFormOptions(
               * Number(item.conversionDen) / Number(item.conversionNum),
           };
         }).filter((item) => item.remainingBaseQuantityScaled > 0);
-        return { ...sale, items };
+        const originalGrossBase = items.reduce((sum, item) => {
+          const native = (BigInt(item.soldQuantityScaled) * BigInt(item.unitPriceScaled) + 500_000n) / 1_000_000n;
+          return sum + (
+            native * BigInt(item.exchangeRateNum) + BigInt(item.exchangeRateDen) / 2n
+          ) / BigInt(item.exchangeRateDen);
+        }, 0n);
+        const discountBase = sale.discountType === 'amount'
+          ? BigInt(sale.discountAmountScaled || 0)
+          : (originalGrossBase * BigInt(sale.discountBasisPoints || 0) + 5_000n) / 10_000n;
+        const netTotalBaseScaled = originalGrossBase > discountBase
+          ? originalGrossBase - discountBase
+          : 0n;
+        return { ...sale, items, netTotalBaseScaled: Number(netTotalBaseScaled) };
       }).filter((sale) => sale.items.length > 0)
     : [];
 
