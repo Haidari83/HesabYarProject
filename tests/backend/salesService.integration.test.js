@@ -978,6 +978,26 @@ describe('سرویس فروش حساب‌یار', () => {
         itemCount: 1,
       });
 
+      // اطلاعات فاکتور ثبت‌شده باید برای فرم برگشت فروش قابل دریافت باشد.
+      const returnFormOptions = getInventoryEntryFormOptions(
+        database,
+        admin,
+        'sales-return'
+      );
+      expect(returnFormOptions.salesReturnInvoices).toHaveLength(1);
+      expect(returnFormOptions.salesReturnInvoices[0]).toMatchObject({
+        id: firstSalesDraft.id,
+        documentNumber: firstSalesDraft.documentNumber,
+        items: [
+          expect.objectContaining({
+            soldBaseQuantityScaled: 8_000_000,
+            returnedBaseQuantityScaled: 0,
+            remainingBaseQuantityScaled: 8_000_000,
+            remainingQuantity: 8,
+          }),
+        ],
+      });
+
 
       // بهای تمام‌شده FIFO:
       // پنج واحد اول × ۱۰ = ۵۰
