@@ -75,16 +75,35 @@ function saveCategoryPricingSettings(database, actor, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('اطلاعات قواعد قیمت‌گذاری معتبر نیست.');
   }
-  const categoryId = typeof input.categoryId === 'string' ? input.categoryId.trim() : '';
-  if (!categoryId) throw new Error('دسته‌بندی را انتخاب کن.');
+  const requestedCategoryIds = Array.isArray(input.categoryIds)
+    ? input.categoryIds
+    : [input.categoryId];
+  const categoryIds = [...new Set(requestedCategoryIds
+    .filter((id) => typeof id === 'string')
+    .map((id) => id.trim())
+    .filter(Boolean))];
+  if (categoryIds.length === 0) {
+    throw new Error('حداقل یک دسته‌بندی را انتخاب کن.');
+  }
+  if (categoryIds.length > 1000) {
+    throw new Error('تعداد دسته‌بندی‌های انتخاب‌شده بیش از حد مجاز است.');
+  }
   const rawRules = input.rules;
   if (!Array.isArray(rawRules) || rawRules.length > 300) {
     throw new Error('فهرست قواعد قیمت‌گذاری معتبر نیست.');
   }
-  const category = database.prepare(
-    'SELECT id, name, is_active FROM categories WHERE id = ?'
-  ).get(categoryId);
-  if (!category || !category.is_active) throw new Error('دسته‌بندی فعال موردنظر پیدا نشد.');
+  const categoryPlaceholders = categoryIds.map(() => '?').join(', ');
+  const categories = database.prepare(`
+    SELECT id, name, is_active
+    FROM categories
+    WHERE id IN (${categoryPlaceholders})
+  `).all(...categoryIds);
+  if (
+    categories.length !== categoryIds.length ||
+    categories.some((category) => !category.is_active)
+  ) {
+    throw new Error('یک یا چند دسته‌بندی انتخاب‌شده فعال یا معتبر نیست.');
+  }
 
   const seen = new Set();
   const validated = rawRules.map((item, index) => {
@@ -119,8 +138,11 @@ function saveCategoryPricingSettings(database, actor, input) {
   const createdAt = new Date().toISOString();
   database.exec('BEGIN IMMEDIATE');
   try {
-    database.prepare('DELETE FROM category_profit_rules WHERE category_id = ?')
-      .run(categoryId);
+    database.prepare(`
+      DELETE FROM category_profit_rules
+      WHERE category_id IN (${categoryPlaceholders})
+    `).run(...categoryIds);
+
     const insert = database.prepare(`
       INSERT INTO category_profit_rules (
         id, category_id, customer_group, minimum_cost_scaled,
@@ -129,30 +151,39 @@ function saveCategoryPricingSettings(database, actor, input) {
       )
       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, NULL, NULL)
     `);
-    for (const rule of validated) {
-      insert.run(
-        rule.id, categoryId, rule.customerGroup, rule.minimumCostScaled,
-        rule.adjustmentType, rule.adjustmentValue, createdAt, actor.id
-      );
-    }
-    database.prepare(`
+    const audit = database.prepare(`
       INSERT INTO audit_logs (
         id, actor_user_id, actor_username, actor_display_name,
         action_key, entity_type, entity_id, details_json, created_at
       )
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      crypto.randomUUID(), actor.id, actor.username, actor.displayName,
-      'products.category_pricing.updated', 'category', categoryId,
-      JSON.stringify({
-        categoryName: category.name,
-        ruleCount: validated.length,
-        rules: validated.map(({ customerGroup, minimumCostScaled, adjustmentType, adjustmentValue }) => ({
-          customerGroup, minimumCostScaled, adjustmentType, adjustmentValue,
-        })),
-      }),
-      createdAt
-    );
+    `);
+    const auditRules = validated.map(({
+      customerGroup, minimumCostScaled, adjustmentType, adjustmentValue,
+    }) => ({
+      customerGroup, minimumCostScaled, adjustmentType, adjustmentValue,
+    }));
+
+    for (const category of categories) {
+      for (const rule of validated) {
+        insert.run(
+          crypto.randomUUID(), category.id, rule.customerGroup,
+          rule.minimumCostScaled, rule.adjustmentType, rule.adjustmentValue,
+          createdAt, actor.id
+        );
+      }
+      audit.run(
+        crypto.randomUUID(), actor.id, actor.username, actor.displayName,
+        'products.category_pricing.updated', 'category', category.id,
+        JSON.stringify({
+          categoryName: category.name,
+          appliedToCategoryCount: categories.length,
+          ruleCount: validated.length,
+          rules: auditRules,
+        }),
+        createdAt
+      );
+    }
     database.exec('COMMIT');
   } catch (error) {
     try { database.exec('ROLLBACK'); } catch { /* بازگشت تراکنش در صورت شکست */ }
