@@ -1762,6 +1762,99 @@ function createInventoryEntryDraft(
     );
 
 
+    let returnTotalBaseScaled = 0n;
+    let returnRefundAmountBaseScaled = 0n;
+    let returnMoneyLocationId = null;
+    if (input.documentType === 'sales-return') {
+      if (!sourceSaleDocument) throw new Error('فاکتور فروش اصلی مشخص نشده است.');
+      const findSourceLine = database.prepare(`
+        SELECT id, product_id, quantity_scaled, base_quantity_scaled,
+          unit_price_scaled, currency_code, exchange_rate_num, exchange_rate_den,
+          conversion_num, conversion_den
+        FROM inventory_document_items
+        WHERE id = ? AND document_id = ?
+        LIMIT 1
+      `);
+      const priorReturned = database.prepare(`
+        SELECT COALESCE(SUM(link.returned_base_quantity_scaled), 0) AS quantity
+        FROM sales_return_item_links AS link
+        JOIN inventory_documents AS return_doc ON return_doc.id = link.return_document_id
+        WHERE link.source_sale_item_id = ? AND return_doc.status = 'posted'
+      `);
+      const seenSourceLines = new Set();
+      for (let index = 0; index < validatedItems.length; index += 1) {
+        const item = validatedItems[index];
+        if (!item.sourceSaleItemId || seenSourceLines.has(item.sourceSaleItemId)) {
+          throw new Error(`ردیف ${index + 1} باید به یک ردیف یکتای فاکتور اصلی متصل باشد.`);
+        }
+        seenSourceLines.add(item.sourceSaleItemId);
+        const sourceLine = findSourceLine.get(item.sourceSaleItemId, sourceSaleDocument.id);
+        if (!sourceLine || sourceLine.product_id !== item.productId) {
+          throw new Error(`کالای ردیف ${index + 1} با فاکتور فروش اصلی مطابقت ندارد.`);
+        }
+        const returnedBefore = BigInt(priorReturned.get(sourceLine.id)?.quantity || 0);
+        const remainingBase = BigInt(sourceLine.base_quantity_scaled) - returnedBefore;
+        const requestedBase = BigInt(item.baseQuantityScaled);
+        if (requestedBase <= 0n || requestedBase > remainingBase) {
+          throw new Error(`مقدار برگشتی ردیف ${index + 1} از مقدار باقی‌مانده فاکتور اصلی بیشتر است.`);
+        }
+        const conversionNum = BigInt(sourceLine.conversion_num);
+        const conversionDen = BigInt(sourceLine.conversion_den);
+        const baseUnitPrice = (
+          BigInt(sourceLine.unit_price_scaled) * conversionDen + conversionNum / 2n
+        ) / conversionNum;
+        item.unitPriceScaled = Number(baseUnitPrice);
+        item.currencyCode = sourceLine.currency_code;
+        item.exchangeRateNum = sourceLine.exchange_rate_num;
+        item.exchangeRateDen = sourceLine.exchange_rate_den;
+        item.valuationCurrencyCode = baseCurrencyCode;
+        const nativeAmount = (requestedBase * baseUnitPrice + 500_000n) / 1_000_000n;
+        const baseAmount = (
+          nativeAmount * BigInt(sourceLine.exchange_rate_num)
+          + BigInt(sourceLine.exchange_rate_den) / 2n
+        ) / BigInt(sourceLine.exchange_rate_den);
+        returnTotalBaseScaled += baseAmount;
+      }
+      if (returnTotalBaseScaled <= 0n || returnTotalBaseScaled > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error('مبلغ برگشت از فروش معتبر نیست.');
+      }
+      const method = returnSettlementMethod;
+      if (method === 'customer_credit') {
+        returnRefundAmountBaseScaled = 0n;
+      } else if (method === 'refund') {
+        returnRefundAmountBaseScaled = returnTotalBaseScaled;
+      } else {
+        returnRefundAmountBaseScaled = parseInventoryDecimal(
+          input.returnRefundAmount,
+          'مبلغ استرداد وجه',
+          6
+        );
+        if (returnRefundAmountBaseScaled <= 0n || returnRefundAmountBaseScaled >= returnTotalBaseScaled) {
+          throw new Error('در روش ترکیبی، مبلغ استرداد باید بیشتر از صفر و کمتر از کل مبلغ برگشت باشد.');
+        }
+      }
+      if (method !== 'customer_credit') {
+        returnMoneyLocationId = getOptionalInventoryText(
+          input.returnMoneyLocationId,
+          'صندوق یا بانک استرداد',
+          100
+        );
+        const refundLocation = database.prepare(`
+          SELECT location.id, location.currency_code AS currencyCode
+          FROM money_locations AS location
+          JOIN chart_of_accounts AS account ON account.id = location.account_id
+          WHERE location.id = ? AND location.is_active = 1
+            AND location.location_type IN ('cash', 'bank')
+            AND account.account_type = 'asset' AND account.is_postable = 1 AND account.is_active = 1
+          LIMIT 1
+        `).get(returnMoneyLocationId);
+        if (!refundLocation || refundLocation.currencyCode !== baseCurrencyCode) {
+          throw new Error('محل استرداد باید صندوق یا بانک فعال با ارز مبنای حساب‌یار باشد.');
+        }
+        assertPermission(database, actor, 'finance.transactions.create');
+      }
+    }
+
     // اعتبارسنجی و ثبت هزینه‌های جانبی خرید؛ نرخ تبدیل هر هزینه در زمان ورود ثابت می‌ماند.
     const rawAdditionalCosts = input.additionalCosts ?? [];
     if (!Array.isArray(rawAdditionalCosts) || rawAdditionalCosts.length > 100) {
