@@ -429,7 +429,7 @@ function ProductPricesModal({
                               updatePrice(currency.code, unit.unitId, event.target.value)
                             }
                             onFocus={(event) => {
-                              event.target.value = normalizePriceInput(event.target.value);
+                              updatePrice(currency.code, unit.unitId, normalizePriceInput(event.target.value));
                             }}
                             onBlur={(event) => {
                               updatePrice(currency.code, unit.unitId, formatPriceInput(event.target.value));
