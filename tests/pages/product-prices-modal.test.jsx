@@ -116,8 +116,8 @@ describe('قیمت فروش در فهرست محصولات', () => {
     );
 
     expect(await screen.findByText('برنج آزمایشی')).toBeInTheDocument();
-    expect(screen.getByText('۱۰')).toBeInTheDocument();
-    expect(screen.getByText('۱۲۰')).toBeInTheDocument();
+    expect(screen.getAllByText('۱۰')).toHaveLength(3);
+    expect(screen.getAllByText('۱۲۰')).toHaveLength(3);
 
     await user.click(screen.getByRole('button', { name: 'قیمت‌گذاری' }));
 
