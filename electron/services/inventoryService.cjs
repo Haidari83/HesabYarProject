@@ -551,6 +551,8 @@ function getInventoryEntryFormOptions(
     canCreateParty,
     canCreateFinancialTransaction,
 
+    canCreateFinancialTransaction,
+
   };
 
 }
