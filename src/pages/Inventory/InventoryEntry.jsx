@@ -10,6 +10,7 @@ import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
 import FormField from '../../components/ui/FormField';
 import KeyboardSelect from '../../components/ui/KeyboardSelect';
+import ProductPicker from '../../components/ui/ProductPicker';
 import InventoryExcelImportModal from './InventoryExcelImportModal';
 import PartyCreateModal from '../Parties/PartyCreateModal';
 
@@ -170,108 +171,6 @@ function EntryToast({ toast }) {
       {toast.message}
     </Alert>
   );
-}
-
-// انتخاب کالا با قابلیت جست‌وجو
-function EntryProductPicker({
-  value,
-  products,
-  onQueryChange,
-  onSelect,
-}) {
-
-  const [isOpen, setIsOpen] = useState(false);
-  // وضعیت پنجره ورود کالا از فایل Excel
-
-  const filteredProducts = useMemo(() => {
-
-    const query = normalizeSearch(value);
-
-    return products
-      .filter((product) => {
-
-        return (
-          !query ||
-          normalizeSearch(product.name).includes(query) ||
-          normalizeSearch(product.code).includes(query)
-        );
-
-      })
-      .slice(0, 10);
-
-  }, [products, value]);
-
-
-  return (
-
-    <div className="entry-product-picker">
-
-      <input
-        type="search"
-        value={value}
-        onChange={(event) => {
-          onQueryChange(event.target.value);
-          setIsOpen(true);
-        }}
-        onFocus={() => setIsOpen(true)}
-        onBlur={() => setIsOpen(false)}
-        placeholder="جست‌وجوی نام یا کد کالا..."
-        autoComplete="off"
-        aria-label="جست‌وجوی کالا"
-        aria-expanded={isOpen}
-      />
-
-      {isOpen && (
-
-        <div className="entry-product-options">
-
-          {filteredProducts.length > 0 ? (
-
-            filteredProducts.map((product) => (
-
-              <button
-                type="button"
-                className="entry-product-option"
-                key={product.id}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  onSelect(product);
-                  setIsOpen(false);
-                }}
-              >
-
-                <span className="entry-product-option-info">
-
-                  <strong>{product.name}</strong>
-
-                  <small>{product.code || 'بدون کد'}</small>
-
-                </span>
-
-                <span className="entry-product-option-price">
-                  {product.categoryName || 'بدون دسته‌بندی'}
-                </span>
-
-              </button>
-
-            ))
-
-          ) : (
-
-            <div className="entry-product-no-result">
-              کالایی با این مشخصات پیدا نشد.
-            </div>
-
-          )}
-
-        </div>
-
-      )}
-
-    </div>
-
-  );
-
 }
 
 // گزینه‌های مجاز برای نوع ورود کالا
@@ -2097,7 +1996,7 @@ function InventoryEntry() {
                             {/* انتخاب کالا */}
                             <td data-label="کالا">
 
-                              <EntryProductPicker
+                              <ProductPicker
                                 value={item.productSearch}
                                 products={activeProducts}
                                 onQueryChange={(value) =>
