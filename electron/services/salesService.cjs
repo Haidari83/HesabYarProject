@@ -553,32 +553,42 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
     const baseUnit = product.productUnits.find((unit) => unit.isBaseUnit);
     if (!baseUnit) continue;
 
-    if (!baseUnit || baseUnit.salePrices.length === 0) {
-      continue;
-    }
+    const baseCurrencyCost = product.unitCosts.find(
+      (cost) => cost.currencyCode === baseCurrencyCode
+    );
+    const baseCurrency = currencies.find(
+      (currency) => currency.code === baseCurrencyCode
+    );
+    product.salePricesByGroup = {};
 
-    for (const productUnit of product.productUnits) {
-      if (productUnit.isBaseUnit) continue;
-
-      const existingCurrencies = new Set(
-        productUnit.salePrices.map(
-          (price) => price.currencyCode
-        )
+    for (const customerGroup of pricingGroups) {
+      const basePrices = baseUnit.salePrices.map((price) => ({ ...price }));
+      const hasManualBasePrice = basePrices.some(
+        (price) => price.currencyCode === baseCurrencyCode
       );
 
-      for (const basePrice of baseUnit.salePrices) {
-        if (existingCurrencies.has(basePrice.currencyCode)) {
-          continue;
-        }
-
-        const unitPriceScaled = calculateConvertedSalePriceScaled(
-          basePrice.unitPriceScaled,
-          productUnit.conversionNum,
-          productUnit.conversionDen
+      if (!hasManualBasePrice && baseCurrencyCost) {
+        const applicableRule = getApplicableCategoryPricingRule(
+          product.categoryPricingRules,
+          customerGroup,
+          baseCurrencyCost.unitCostScaled
         );
+        const hasCustomMargin = product.hasCustomProfitMargin
+          || product.targetProfitMarginBasisPoints > 0;
+        const unitPriceScaled = hasCustomMargin
+          ? calculateSalePriceScaled(
+              baseCurrencyCost.unitCostScaled,
+              product.targetProfitMarginBasisPoints
+            )
+          : applicableRule
+            ? calculateCategorySalePriceScaled(baseCurrencyCost.unitCostScaled, applicableRule)
+            : baseCurrencyCost.unitCostScaled;
 
-        productUnit.salePrices.push({
-          ...basePrice,
+        basePrices.push({
+          currencyCode: baseCurrencyCode,
+          currencyName: baseCurrency?.name || baseCurrencyCode,
+          currencySymbol: baseCurrency?.symbol || '',
+          minorUnitDigits: baseCurrency?.minorUnitDigits ?? 2,
           unitPriceScaled,
           unitPrice: unitPriceScaled / Number(VALUE_SCALE),
           isDerived: true,
@@ -589,8 +599,10 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
 
       product.salePricesByGroup[customerGroup] = {};
       for (const productUnit of product.productUnits) {
-        const unitPrices = productUnit.salePrices.map((price) => ({ ...price }));
+        const unitPrices = (productUnit.isBaseUnit ? basePrices : productUnit.salePrices)
+          .map((price) => ({ ...price }));
         const existingCurrencies = new Set(unitPrices.map((price) => price.currencyCode));
+
         if (!productUnit.isBaseUnit) {
           for (const basePrice of basePrices) {
             if (existingCurrencies.has(basePrice.currencyCode)) continue;
@@ -607,6 +619,7 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
             });
           }
         }
+
         unitPrices.sort((first, second) =>
           first.currencyCode.localeCompare(second.currencyCode)
         );
@@ -1053,7 +1066,7 @@ function createSalesDraft(
     }
   }
 
-  const requestedPricingGroup = input.customerPricingGroup ?? 'retail';
+  const requestedPricingGroup = input.customerPricingGroup ?? input.customerPriceGroup ?? 'retail';
   if (!['retail', 'wholesale', 'partner'].includes(requestedPricingGroup)) {
     throw new Error('گروه قیمت‌گذاری فاکتور معتبر نیست.');
   }
@@ -1066,10 +1079,6 @@ function createSalesDraft(
     'نام مشتری',
     150
   );
-  const customerPriceGroup = input.customerPriceGroup ?? 'retail';
-  if (!['retail', 'wholesale', 'partner'].includes(customerPriceGroup)) {
-    throw new Error('گروه قیمت مشتری معتبر نیست.');
-  }
 
 
   // شماره مرجع یا فاکتور خارجی
@@ -1570,7 +1579,7 @@ function createSalesDraft(
       customerName,
       sourceInvoiceNumber,
       notes,
-      customerPriceGroup,
+      customerPricingGroup,
 
       createdAt,
       actor.id

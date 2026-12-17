@@ -584,58 +584,6 @@ function InventoryEntry() {
     showToast('success', `تأمین‌کننده «${party.name}» به سند خرید افزوده شد.`);
   }
 
-  function updatePaymentAllocation(allocationId, changes) {
-    setPaymentAllocations((previous) => previous.map((allocation) => (
-      allocation.id === allocationId ? { ...allocation, ...changes } : allocation
-    )));
-  }
-
-  function handlePaymentSourceChange(allocationId, sourceId) {
-    const source = paymentSources.find((item) => item.id === sourceId);
-    updatePaymentAllocation(allocationId, {
-      sourceId,
-      sourceType: source?.sourceType || '',
-      currencyCode: source?.sourceType === 'money_location'
-        ? source.currencyCode
-        : (formOptions?.baseCurrencyCode || currencies[0]?.code || ''),
-      amount: '',
-    });
-  }
-
-  function addPaymentAllocation() {
-    if (paymentAllocations.length >= 20) return;
-    const id = nextPaymentAllocationId.current++;
-    setPaymentAllocations((previous) => [
-      ...previous,
-      { id, sourceId: '', sourceType: '', currencyCode: formOptions?.baseCurrencyCode || '', amount: '' },
-    ]);
-  }
-
-  function removePaymentAllocation(allocationId) {
-    setPaymentAllocations((previous) => previous.length <= 1
-      ? previous
-      : previous.filter((allocation) => allocation.id !== allocationId));
-  }
-
-  function handleSupplierCreated(party) {
-    if (!party?.id || !party?.name) {
-      showToast('error', 'اطلاعات تأمین‌کننده ایجادشده معتبر نیست.');
-      return;
-    }
-
-    setFormOptions((previous) => previous ? ({
-      ...previous,
-      suppliers: [...(previous.suppliers || []).filter((item) => item.id !== party.id), {
-        id: party.id,
-        name: party.name,
-      }].sort((a, b) => a.name.localeCompare(b.name, 'fa')),
-    }) : previous);
-    setSourcePartyId(party.id);
-    setSourcePartyName(party.name);
-    setIsSupplierCreateOpen(false);
-    showToast('success', `تأمین‌کننده «${party.name}» به سند خرید افزوده شد.`);
-  }
-
 
   // نمایش اعلان
   function showToast(type, message) {
@@ -2513,16 +2461,6 @@ function InventoryEntry() {
               {paymentSources.length === 0 ? (
                 <p className="entry-payment-access-note" role="status">
                   منبع تسویه فعالی از نوع صندوق، بانک یا پیش‌پرداخت تأمین‌کننده پیدا نشد.
-                </p>
-              ) : null}
-
-              {!formOptions?.canCreateFinancialTransaction ? (
-                <p className="entry-payment-access-note" role="status">
-                  برای ذخیره و ثبت نهایی خرید، علاوه بر دسترسی مشاهده حساب‌ها، مجوز «ثبت تراکنش مالی» نیز لازم است.
-                </p>
-              ) : paymentAccounts.length === 0 ? (
-                <p className="entry-payment-access-note" role="status">
-                  حساب دارایی فعال و قابل ثبتی برای محل پرداخت پیدا نشد. وضعیت فعال‌بودن حساب‌های صندوق، بانک یا سایر دارایی‌ها را بررسی کن.
                 </p>
               ) : null}
 

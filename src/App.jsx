@@ -19,7 +19,6 @@ import PartyList from './pages/Parties/PartyList';
 import UserManagement from './pages/Users/UserManagement';
 import CategoryPricingSettings from './pages/Settings/CategoryPricingSettings';
 import FinanceDashboard from './pages/Finance/FinanceDashboard';
-import PricingRulesPage from './pages/Settings/PricingRulesPage';
 
 import {
   navigationItems,
@@ -217,6 +216,8 @@ function ApplicationShell({
               <PartyList currentUser={currentUser} />
             ) : activePageId === 'users' ? (
               <UserManagement />
+            ) : activePageId === 'category-pricing' ? (
+              <CategoryPricingSettings />
             ) : activePageId === 'debtors' ? (
               <FinanceDashboard
                 key={activePageId}

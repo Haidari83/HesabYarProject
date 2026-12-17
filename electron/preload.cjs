@@ -370,10 +370,6 @@ contextBridge.exposeInMainWorld('hesabyar', {
 
   },
 
-  pricingRules: {
-    list: () => ipcRenderer.invoke('pricing-rules:list'),
-    save: (input) => ipcRenderer.invoke('pricing-rules:save', input),
-  },
 
   // API مدیریت فروش و فاکتورها
   sales: {

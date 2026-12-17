@@ -129,10 +129,10 @@ function getPreferredSalePrice(
   productUnit,
   preferredCurrencyCode,
   baseCurrencyCode,
-  customerPriceGroup = 'retail'
+  customerPricingGroup = 'retail'
 ) {
 
-  const prices = productUnit?.salePricesByGroup?.[customerPriceGroup]
+  const prices = productUnit?.salePricesByGroup?.[customerPricingGroup]
     || productUnit?.salePrices
     || [];
 
@@ -518,7 +518,7 @@ function SalesEntry({
   );
 
   const [customerName, setCustomerName] = useState('');
-  const [customerPriceGroup, setCustomerPriceGroup] = useState('retail');
+  const [customerPricingGroup, setCustomerPricingGroup] = useState('retail');
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
@@ -841,13 +841,6 @@ function SalesEntry({
   }
 
 
-  // تغییر گروه قیمت مشتری؛ قیمت ردیف‌های ویرایش‌نشده دوباره پیشنهاد می‌شود.
-  function handleCustomerPriceGroupChange(priceGroup) {
-    setCustomerPriceGroup(priceGroup);
-    if (!formOptions) return;
-    refreshAutoPricesFromOptions(formOptions, priceGroup);
-  }
-
   // تغییر اطلاعات یک ردیف
   function updateItem(rowId, changes) {
 
@@ -916,7 +909,7 @@ function SalesEntry({
       baseUnit,
       formOptions.baseCurrencyCode,
       formOptions.baseCurrencyCode,
-      customerPriceGroup
+      customerPricingGroup
     );
 
 
@@ -967,7 +960,7 @@ function SalesEntry({
       selectedUnit,
       item.currencyCode,
       formOptions.baseCurrencyCode,
-      customerPriceGroup
+      customerPricingGroup
     );
 
 
@@ -1004,7 +997,7 @@ function SalesEntry({
     );
 
 
-    const groupPrices = selectedUnit?.salePricesByGroup?.[customerPriceGroup]
+    const groupPrices = selectedUnit?.salePricesByGroup?.[customerPricingGroup]
       || selectedUnit?.salePrices
       || [];
     const matchingPrice = groupPrices.find(
@@ -1301,7 +1294,7 @@ function SalesEntry({
       documentDate,
 
       customerName,
-      customerPriceGroup,
+      customerPricingGroup,
 
       sourceInvoiceNumber,
 
@@ -1702,23 +1695,6 @@ function SalesEntry({
               </select>
             </FormField>
 
-
-            {/* گروه قیمت مشتری */}
-            <FormField
-              className="sales-entry__field"
-              label="گروه قیمت مشتری"
-              hint="قیمت پیشنهادی کالاها با توجه به این گروه انتخاب می‌شود."
-            >
-              <select
-                value={customerPriceGroup}
-                onChange={(event) => handleCustomerPriceGroupChange(event.target.value)}
-                disabled={Boolean(savedDraft)}
-              >
-                <option value="retail">مشتری عادی و خرده‌فروشی</option>
-                <option value="wholesale">عمده‌فروش</option>
-                <option value="partner">همکار</option>
-              </select>
-            </FormField>
 
             {/* شماره فاکتور یا مرجع خارجی */}
             <FormField

@@ -63,7 +63,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()
 
     expect(version).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(11)
+    expect(SCHEMA_VERSION).toBe(12)
     const inventoryColumns = database.prepare('PRAGMA table_info(inventory_documents)').all()
     expect(inventoryColumns.map((column) => column.name)).toEqual(expect.arrayContaining([
       'payment_amount_scaled',
@@ -83,6 +83,50 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     ).get()?.name).toBe('inventory_document_payments')
     expect(usersTable?.name).toBe('users')
   })
+
+  it('پایگاه داده نسخه ۱۱ شاخه مالی را بدون حذف اطلاعات به نسخه ۱۲ ارتقا می‌دهد', () => {
+    const legacyPath = path.join(temporaryDirectory, 'finance-v11.sqlite');
+    let legacy = openDatabase(legacyPath);
+    const admin = createInitialAdmin(legacy, {
+      ...adminInput,
+      username: 'migration_admin',
+    }).user;
+    const category = createCategory(legacy, admin, {
+      name: 'دسته پیش از مهاجرت',
+      description: 'رکوردی برای اطمینان از حفظ اطلاعات',
+    });
+
+    legacy.exec('DROP TABLE category_profit_rules');
+    legacy.exec('ALTER TABLE parties DROP COLUMN pricing_group');
+    legacy.exec('ALTER TABLE inventory_documents DROP COLUMN customer_price_group');
+    legacy.exec('ALTER TABLE products DROP COLUMN target_profit_margin_basis_points');
+    legacy.exec('ALTER TABLE products DROP COLUMN has_custom_profit_margin');
+    legacy.exec('PRAGMA user_version = 11');
+    legacy.close();
+
+    legacy = openDatabase(legacyPath);
+    const version = Number(legacy.prepare('PRAGMA user_version').get().user_version);
+    const productColumns = legacy.prepare('PRAGMA table_info(products)').all().map((column) => column.name);
+    const partyColumns = legacy.prepare('PRAGMA table_info(parties)').all().map((column) => column.name);
+    const documentColumns = legacy.prepare('PRAGMA table_info(inventory_documents)').all().map((column) => column.name);
+    const migratedCategory = legacy.prepare('SELECT name FROM categories WHERE id = ?').get(category.id);
+    const migratedAdmin = legacy.prepare('SELECT username FROM users WHERE id = ?').get(admin.id);
+    legacy.close();
+
+    expect(version).toBe(12);
+    expect(productColumns).toEqual(expect.arrayContaining([
+      'target_profit_margin_basis_points',
+      'has_custom_profit_margin',
+    ]));
+    expect(partyColumns).toContain('pricing_group');
+    expect(documentColumns).toContain('customer_price_group');
+    expect(legacy.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'category_profit_rules'").get()?.name)
+      .toBe('category_profit_rules');
+    expect(legacy.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_document_payments'").get()?.name)
+      .toBe('inventory_document_payments');
+    expect(migratedCategory?.name).toBe('دسته پیش از مهاجرت');
+    expect(migratedAdmin?.username).toBe('migration_admin');
+  });
 
   it('قیمت فروش را از تاریخ و ساعت اثرگذاری انتخاب می‌کند و قیمت قبلی را حفظ می‌کند', () => {
     const admin = createInitialAdmin(database, adminInput).user;

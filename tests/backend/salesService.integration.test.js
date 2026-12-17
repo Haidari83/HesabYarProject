@@ -21,7 +21,7 @@ import productService from '../../electron/services/productService.cjs';
 import inventoryService from '../../electron/services/inventoryService.cjs';
 import salesService from '../../electron/services/salesService.cjs';
 import partyService from '../../electron/services/partyService.cjs';
-import pricingRulesService from '../../electron/services/productPricingRulesService.cjs';
+import categoryPricingService from '../../electron/services/categoryPricingService.cjs';
 
 
 const { openDatabase } = databaseModule;
@@ -32,7 +32,7 @@ const { createCategory } = categoryService;
 
 const { createProduct } = productService;
 const { createParty } = partyService;
-const { saveCategoryPricingRules } = pricingRulesService;
+const { saveCategoryPricingSettings } = categoryPricingService;
 
 const {
   createInventoryEntryDraft,
@@ -1711,32 +1711,13 @@ describe('سرویس فروش حساب‌یار', () => {
       });
       postInventoryDocument(database, admin, entryDraft.id);
 
-      saveCategoryPricingRules(database, admin, {
+      saveCategoryPricingSettings(database, admin, {
         categoryId: category.id,
-        customerGroup: 'retail',
-        rules: [{
-          minimumCost: '0',
-          adjustmentType: 'percentage',
-          adjustmentValue: '20',
-        }],
-      });
-      saveCategoryPricingRules(database, admin, {
-        categoryId: category.id,
-        customerGroup: 'wholesale',
-        rules: [{
-          minimumCost: '0',
-          adjustmentType: 'percentage',
-          adjustmentValue: '10',
-        }],
-      });
-      saveCategoryPricingRules(database, admin, {
-        categoryId: category.id,
-        customerGroup: 'partner',
-        rules: [{
-          minimumCost: '0',
-          adjustmentType: 'fixed',
-          adjustmentValue: '2',
-        }],
+        rules: [
+          { customerGroup: 'retail', minimumCost: '0', adjustmentType: 'percentage', adjustmentValue: '20' },
+          { customerGroup: 'wholesale', minimumCost: '0', adjustmentType: 'percentage', adjustmentValue: '10' },
+          { customerGroup: 'partner', minimumCost: '0', adjustmentType: 'fixed', adjustmentValue: '2' },
+        ],
       });
 
       const customer = createParty(database, admin, {
@@ -1781,14 +1762,14 @@ describe('سرویس فروش حساب‌یار', () => {
       });
 
       const document = database.prepare(`
-        SELECT party_id, customer_pricing_group, source_party_name
+        SELECT party_id, customer_price_group, source_party_name
         FROM inventory_documents
         WHERE id = ?
       `).get(salesDraft.id);
 
       expect(document).toEqual({
         party_id: customer.id,
-        customer_pricing_group: 'wholesale',
+        customer_price_group: 'wholesale',
         source_party_name: 'مشتری عمده آزمون',
       });
     }

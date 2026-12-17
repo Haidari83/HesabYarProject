@@ -551,8 +551,6 @@ function getInventoryEntryFormOptions(
     canCreateParty,
     canCreateFinancialTransaction,
 
-    canCreateFinancialTransaction,
-
   };
 
 }
@@ -1912,16 +1910,6 @@ function createInventoryEntryDraft(
         if (!findCurrency.get(currencyCode) || currencyCode !== source.currencyCode) {
           throw new Error(`ارز انتخاب‌شده با ارز ثبت‌شده برای محل «${source.name}» مطابقت ندارد.`);
         }
-      } else {
-        // بدون مانده: مانده کالا و هزینه‌های جانبی سرمایه‌ای خودکار پرداخت می‌شود.
-        paymentAmountScaled = remainingTotalPayableBase > 0n
-          ? (
-              remainingTotalPayableBase * BigInt(marketRate.rateDen)
-              + BigInt(marketRate.rateNum) / 2n
-            ) / BigInt(marketRate.rateNum)
-          : 0n;
-        paymentBaseAmountScaled = remainingTotalPayableBase;
-      }
 
         const marketRate = getInventoryExchangeRate(
           database,
