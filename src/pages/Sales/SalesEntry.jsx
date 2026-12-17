@@ -540,7 +540,7 @@ function SalesEntry({
 
 
         setFormOptions(result);
-        setPaymentMoneyLocationId((previous) => previous || result.moneyLocations?.find((location) => /cash|صندوق/i.test(`${location.locationType || ''} ${location.name || ''}`) && !/home|خانه/i.test(location.name || ''))?.id || result.moneyLocations?.[0]?.id || '');
+        setPaymentMoneyLocationId((previous) => previous || result.moneyLocations?.find((location) => /^(cash|cashbox| صندوق)$/i.test(String(location.locationType || '').trim()) || /صندوق/.test(location.name || ''))?.id || '');
         refreshAutoPricesFromOptions(result);
 
         setLoadError('');
@@ -1971,7 +1971,19 @@ function SalesEntry({
 
                     return (
 
-                      <tr key={item.id}>
+                      <tr
+                      key={item.id}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Tab' && !event.shiftKey &&
+                            event.target.closest('td') === event.currentTarget.lastElementChild) {
+                          event.preventDefault();
+                          addItemRow();
+                          window.setTimeout(() => {
+                            document.querySelector('.sales-entry__items-table tbody tr:last-child input[type="search"]')?.focus();
+                          }, 0);
+                        }
+                      }}
+                    >
 
                         {/* شماره ردیف */}
                         <td data-label="ردیف">
