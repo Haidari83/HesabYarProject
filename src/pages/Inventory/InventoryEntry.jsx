@@ -228,6 +228,7 @@ function InventoryEntry() {
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
   const [sourceSaleDocumentId, setSourceSaleDocumentId] = useState('');
+  const [salesReturnInvoiceSearch, setSalesReturnInvoiceSearch] = useState('');
   const [returnSettlementMethod, setReturnSettlementMethod] = useState('customer_credit');
   const [returnRefundAmount, setReturnRefundAmount] = useState('');
   const [returnMoneyLocationId, setReturnMoneyLocationId] = useState('');
@@ -439,6 +440,19 @@ function InventoryEntry() {
     [formOptions]
   );
 
+  const filteredSalesReturnInvoices = useMemo(() => {
+    const query = salesReturnInvoiceSearch.trim().toLocaleLowerCase();
+    if (!query) return salesReturnInvoices;
+    return salesReturnInvoices.filter((sale) =>
+      [sale.documentNumber, sale.partyName, sale.documentDate]
+        .some((value) => String(value || '').toLocaleLowerCase().includes(query))
+    );
+  }, [salesReturnInvoices, salesReturnInvoiceSearch]);
+
+  const selectedSalesReturnInvoice = salesReturnInvoices.find(
+    (sale) => sale.id === sourceSaleDocumentId
+  );
+
   function handleSourceSaleChange(saleId) {
     const sale = salesReturnInvoices.find((item) => item.id === saleId);
     setSourceSaleDocumentId(saleId);
@@ -463,7 +477,9 @@ function InventoryEntry() {
       quantity: String(item.remainingQuantity),
       unitPrice: String(item.returnUnitPrice),
       currencyCode: item.currencyCode,
+      selectedForReturn: false,
     })));
+    setSalesReturnInvoiceSearch(sale.documentNumber || '');
   }
 
 
@@ -902,9 +918,13 @@ function InventoryEntry() {
 
 
   // بررسی کامل بودن تمام ردیف‌های سند
-  const allItemsComplete = items.length > 0 &&
+  const itemsForValidation = entryType === 'sales-return'
+    ? items.filter((item) => item.selectedForReturn)
+    : items;
 
-    items.every((item) => {
+  const allItemsComplete = itemsForValidation.length > 0 &&
+
+    itemsForValidation.every((item) => {
 
       const product = getItemProduct(item);
 
@@ -1186,7 +1206,7 @@ function InventoryEntry() {
 
       notes,
 
-      items: items.map((item) => ({
+      items: (entryType === 'sales-return' ? items.filter((item) => item.selectedForReturn) : items).map((item) => ({
 
         productId: item.productId,
         sourceSaleItemId: item.sourceSaleItemId || null,
@@ -1801,19 +1821,35 @@ function InventoryEntry() {
 
             {entryType === 'sales-return' && (
               <>
-                <FormField className="ui-field entry-field-full" label="فاکتور فروش اصلی">
-                  <select
-                    value={sourceSaleDocumentId}
-                    onChange={(event) => handleSourceSaleChange(event.target.value)}
+                <FormField className="ui-field entry-field-full" label="جست‌وجو و انتخاب فاکتور فروش اصلی">
+                  <input
+                    type="search"
+                    value={salesReturnInvoiceSearch}
+                    onChange={(event) => setSalesReturnInvoiceSearch(event.target.value)}
+                    placeholder="شماره فاکتور، نام مشتری یا تاریخ را جست‌وجو کن..."
                     disabled={Boolean(savedDraft)}
-                  >
-                    <option value="">انتخاب فاکتور فروش ثبت‌شده...</option>
-                    {salesReturnInvoices.map((sale) => (
-                      <option key={sale.id} value={sale.id}>
-                        {sale.documentNumber} — {sale.partyName} — {sale.documentDate}
-                      </option>
-                    ))}
-                  </select>
+                  />
+                  {!sourceSaleDocumentId && (
+                    <div className="entry-return-invoice-results">
+                      {filteredSalesReturnInvoices.length ? filteredSalesReturnInvoices.map((sale) => (
+                        <button type="button" key={sale.id} className="entry-return-invoice-option"
+                          onClick={() => handleSourceSaleChange(sale.id)} disabled={Boolean(savedDraft)}>
+                          <strong>{sale.documentNumber}</strong>
+                          <span>{sale.partyName} — {sale.documentDate}</span>
+                        </button>
+                      )) : <small>فاکتور قابل برگشتی با این عبارت پیدا نشد.</small>}
+                    </div>
+                  )}
+                  {selectedSalesReturnInvoice && (
+                    <div className="entry-return-selected-invoice">
+                      <strong>{selectedSalesReturnInvoice.documentNumber}</strong>
+                      <span>{selectedSalesReturnInvoice.partyName} — {selectedSalesReturnInvoice.documentDate}</span>
+                      {!savedDraft && <Button type="button" variant="secondary" onClick={() => {
+                        handleSourceSaleChange('');
+                        setSalesReturnInvoiceSearch('');
+                      }}>تغییر فاکتور</Button>}
+                    </div>
+                  )}
                   <small>فقط فاکتورهای ثبت‌شده‌ای نمایش داده می‌شوند که هنوز کالای قابل برگشت دارند.</small>
                 </FormField>
                 <FormField className="ui-field" label="روش تسویه برگشت">
@@ -1952,9 +1988,9 @@ function InventoryEntry() {
           <div className="entry-section-header">
 
             <div>
-              <h2>اقلام ورودی</h2>
+              <h2>{entryType === 'sales-return' ? 'انتخاب اقلام برگشتی از فاکتور' : 'اقلام ورودی'}</h2>
               <p>
-                کالاها، واحدها، مقادیر و قیمت‌های ورود به انبار
+                {entryType === 'sales-return' ? 'فقط اقلام انتخاب‌شده از فاکتور اصلی در سند برگشت ثبت می‌شوند.' : 'کالاها، واحدها، مقادیر و قیمت‌های ورود به انبار'}
               </p>
             </div>
 
@@ -1963,12 +1999,12 @@ function InventoryEntry() {
 
               <span className="entry-item-count">
                 {formatNumber(
-                  items.length,
+                  entryType === 'sales-return' ? items.filter((item) => item.selectedForReturn).length : items.length,
                   INVENTORY_NUMBER_OPTIONS
                 )} ردیف
               </span>
 
-              {/* ورود کالا از فایل Excel */}
+              {entryType !== 'sales-return' && <>{/* ورود کالا از فایل Excel */}
               <Button
                 type="button"
                 variant="secondary"
@@ -1991,7 +2027,7 @@ function InventoryEntry() {
                 onClick={addItemRow}
               >
                 افزودن کالا
-              </Button>
+              </Button></>}
 
             </div>
 
@@ -2006,20 +2042,20 @@ function InventoryEntry() {
                 <div className="entry-empty-icon">＋</div>
 
                 <strong>
-                  هنوز کالایی به سند اضافه نشده است.
+                  {entryType === 'sales-return' ? 'ابتدا فاکتور فروش اصلی را جست‌وجو و انتخاب کن.' : 'هنوز کالایی به سند اضافه نشده است.'}
                 </strong>
 
                 <p>
-                  برای شروع، کالاهای موردنظر را به سند ورود اضافه کن.
+                  {entryType === 'sales-return' ? 'پس از انتخاب فاکتور، اقلام آن برای انتخاب برگشت نمایش داده می‌شوند.' : 'برای شروع، کالاهای موردنظر را به سند ورود اضافه کن.'}
                 </p>
 
-                <Button
+                {entryType !== 'sales-return' && <Button
                   type="button"
                   variant="primary"
                   onClick={addItemRow}
                 >
                   افزودن اولین کالا
-                </Button>
+                </Button>}
 
               </div>
 
@@ -2034,7 +2070,7 @@ function InventoryEntry() {
                     <thead>
 
                       <tr>
-                        <th>ردیف</th>
+                        <th>{entryType === 'sales-return' ? 'انتخاب' : 'ردیف'}</th>
                         <th>کالا</th>
                         <th>واحد</th>
                         <th>مقدار ورودی</th>
@@ -2086,31 +2122,37 @@ function InventoryEntry() {
                           <tr key={item.id}>
 
                             {/* شماره ردیف */}
-                            <td data-label="ردیف">
-                              {formatNumber(
-                                index + 1,
-                                INVENTORY_NUMBER_OPTIONS
-                              )}
+                            <td data-label={entryType === 'sales-return' ? 'انتخاب برای برگشت' : 'ردیف'}>
+                              {entryType === 'sales-return' ? (
+                                <input type="checkbox" checked={Boolean(item.selectedForReturn)}
+                                  disabled={Boolean(savedDraft)}
+                                  aria-label={`انتخاب ${item.productSearch} برای برگشت`}
+                                  onChange={(event) => updateItem(item.id, { selectedForReturn: event.target.checked })} />
+                              ) : formatNumber(index + 1, INVENTORY_NUMBER_OPTIONS)}
                             </td>
 
 
                             {/* انتخاب کالا */}
                             <td data-label="کالا">
 
-                              <ProductPicker
-                                value={item.productSearch}
-                                products={activeProducts}
-                                onQueryChange={(value) =>
-                                  handleProductSearch(item.id, value)
-                                }
-                                onSelect={(selectedProduct) =>
-                                  handleProductSelect(
-                                    item.id,
-                                    selectedProduct
-                                  )
-                                }
-                                renderMeta={(product) => product.categoryName || 'بدون دسته‌بندی'}
-                              />
+                              {entryType === 'sales-return' ? (
+                                <div className="entry-return-product-name">{item.productSearch}</div>
+                              ) : (
+                                                              <ProductPicker
+                                                                value={item.productSearch}
+                                                                products={activeProducts}
+                                                                onQueryChange={(value) =>
+                                                                  handleProductSearch(item.id, value)
+                                                                }
+                                                                onSelect={(selectedProduct) =>
+                                                                  handleProductSelect(
+                                                                    item.id,
+                                                                    selectedProduct
+                                                                  )
+                                                                }
+                                                                renderMeta={(product) => product.categoryName || 'بدون دسته‌بندی'}
+                                                              />
+                              )}
 
 
                               {duplicateProduct && (
@@ -2136,7 +2178,7 @@ function InventoryEntry() {
                                     event.target.value
                                   )
                                 }
-                                disabled={!product}
+                                disabled={!product || entryType === 'sales-return'}
                               >
 
                                 {!product && (
@@ -2204,8 +2246,8 @@ function InventoryEntry() {
                                     quantity: event.target.value,
                                   })
                                 }
-                                disabled={!selectedUnit}
-                                placeholder="مقدار"
+                                disabled={!selectedUnit || (entryType === 'sales-return' && (!item.selectedForReturn || Boolean(savedDraft)))}
+                                placeholder={entryType === 'sales-return' ? 'مقدار برگشتی' : 'مقدار'}
                                 className="entry-number-input"
                               />
 
