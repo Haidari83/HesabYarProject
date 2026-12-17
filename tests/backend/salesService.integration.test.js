@@ -922,7 +922,6 @@ describe('سرویس فروش حساب‌یار', () => {
           documentDate: '2026-11-28',
           customerName: 'مشتری اول',
           customerPartyId: createSalesTestCustomer(admin, 'مشتری اول').id,
-          customerPartyId: createSalesTestCustomer(admin, 'مشتری اول').id,
 
           items: [
             {
@@ -945,7 +944,6 @@ describe('سرویس فروش حساب‌یار', () => {
         {
           documentDate: '2026-11-28',
           customerName: 'مشتری دوم',
-          customerPartyId: createSalesTestCustomer(admin, 'مشتری دوم').id,
           customerPartyId: createSalesTestCustomer(admin, 'مشتری دوم').id,
 
           items: [
@@ -1395,6 +1393,7 @@ describe('سرویس فروش حساب‌یار', () => {
           documentDate: '2026-11-27',
 
           customerName: 'مشتری اول',
+          customerPartyId: createSalesTestCustomer(admin, 'مشتری اول').id,
 
           sourceInvoiceNumber: 'EXTERNAL-001',
 
@@ -1428,6 +1427,7 @@ describe('سرویس فروش حساب‌یار', () => {
           documentDate: '2026-11-28',
 
           customerName: 'مشتری دوم',
+          customerPartyId: createSalesTestCustomer(admin, 'مشتری دوم').id,
 
           items: [
             {
