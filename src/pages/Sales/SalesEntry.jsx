@@ -387,6 +387,7 @@ function SalesEntry({
   const [discountPercent, setDiscountPercent] = useState('0');
   const [discountAmount, setDiscountAmount] = useState('0');
   const [paymentAmount, setPaymentAmount] = useState('0');
+  const [isCreditSale, setIsCreditSale] = useState(false);
   const [paymentMoneyLocationId, setPaymentMoneyLocationId] = useState('');
 
 
@@ -539,7 +540,7 @@ function SalesEntry({
 
 
         setFormOptions(result);
-        setPaymentMoneyLocationId((previous) => previous || result.moneyLocations?.find((location) => /cash|صندوق/i.test(`${location.type || ''} ${location.name || ''}`))?.id || result.moneyLocations?.[0]?.id || '');
+        setPaymentMoneyLocationId((previous) => previous || result.moneyLocations?.find((location) => /cash|صندوق/i.test(`${location.locationType || ''} ${location.name || ''}`) && !/home|خانه/i.test(location.name || ''))?.id || result.moneyLocations?.[0]?.id || '');
         refreshAutoPricesFromOptions(result);
 
         setLoadError('');
@@ -600,6 +601,7 @@ function SalesEntry({
         setDiscountPercent(String(document.discountPercent ?? 0));
         setDiscountAmount(String(document.discountAmount ?? 0));
         setPaymentAmount(String(document.paymentAmount ?? 0));
+        setIsCreditSale(Number(document.paymentAmount ?? 0) < Number(document.payableAmount ?? 0));
         setPaymentMoneyLocationId(document.paymentMoneyLocationId || '');
         setNotes(document.notes || '');
         setItems(document.items.map((item, index) => ({
@@ -1211,7 +1213,7 @@ function SalesEntry({
     ? discountPercent.trim() !== '' && Number.isFinite(discountRate) && discountRate >= 0 && discountRate <= 100
     : Number.isFinite(discountAmountValue) && discountAmountValue >= 0;
   const paymentValue = paymentAmount.trim() === '' ? 0 : Number(paymentAmount);
-  const paymentIsValid = Number.isFinite(paymentValue) && paymentValue >= 0;
+  const paymentIsValid = !isCreditSale || (Number.isFinite(paymentValue) && paymentValue >= 0);
 
   // خلاصه مبالغ و تخصیص نمایشی تخفیف ثابت به نسبت ارزش هر ارز در ارز مبنا.
   const financialSummaryBase = useMemo(() => {
@@ -1231,7 +1233,9 @@ function SalesEntry({
       (location) => location.id === paymentMoneyLocationId
     );
     let paidBase = 0;
-    if (paymentValue > 0) {
+    if (!isCreditSale) {
+      paidBase = payableBase;
+    } else if (paymentValue > 0) {
       if (!selectedLocation?.exchangeRateToBase?.rateNum || !selectedLocation?.exchangeRateToBase?.rateDen) return null;
       paidBase = paymentValue
         * selectedLocation.exchangeRateToBase.rateNum
@@ -1248,7 +1252,7 @@ function SalesEntry({
     };
   }, [
     discountIsValid, discountType, discountRate, discountAmountValue,
-    paymentIsValid, paymentValue, paymentMoneyLocationId, formOptions, totalsByCurrency,
+    paymentIsValid, paymentValue, paymentMoneyLocationId, isCreditSale, formOptions, totalsByCurrency,
   ]);
 
   const discountedTotalsByCurrency = useMemo(() => totalsByCurrency.map((total) => {
@@ -1314,7 +1318,7 @@ function SalesEntry({
 
     discountIsValid &&
     paymentIsValid &&
-    (paymentValue === 0 || Boolean(paymentMoneyLocationId)) &&
+    (!formOptions?.canReceivePayments || (isCreditSale ? paymentValue === 0 || Boolean(paymentMoneyLocationId) : Boolean(paymentMoneyLocationId))) &&
     isSalesFinanciallyValid &&
 
     stockIssues.size === 0
@@ -1352,7 +1356,14 @@ function SalesEntry({
       discountPercent: discountPercent || '0',
       discountAmount: discountAmount || '0',
       documentId: editingDraftId || undefined,
-      paymentAmount: paymentAmount || '0',
+      paymentAmount: (() => {
+        if (isCreditSale) return paymentAmount || '0';
+        const location = (formOptions?.moneyLocations || []).find((item) => item.id === paymentMoneyLocationId);
+        const rate = location?.exchangeRateToBase;
+        if (!financialSummaryBase || !rate?.rateNum || !rate?.rateDen) return '0';
+        const currency = currencies.find((item) => item.code === location.currencyCode);
+        return (financialSummaryBase.payableBase * rate.rateDen / rate.rateNum).toFixed(currency?.minorUnitDigits ?? 2);
+      })(),
       paymentMoneyLocationId: paymentMoneyLocationId || null,
 
 
@@ -2397,22 +2408,27 @@ function SalesEntry({
                 />
               </FormField>
             )}
-            <FormField className="sales-entry__field" label={`مبلغ دریافت‌شده (${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''})`}>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={paymentAmount}
-                onChange={(event) => setPaymentAmount(event.target.value)}
-                disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length}
-                aria-invalid={!paymentIsValid}
-              />
+            <FormField className="sales-entry__field" label="نوع فروش">
+              <label className="sales-entry__credit-toggle">
+                <input type="checkbox" checked={isCreditSale} onChange={(event) => setIsCreditSale(event.target.checked)} />
+                فروش نسیه (دریافت بخشی از مبلغ)
+              </label>
             </FormField>
+            {isCreditSale ? (
+              <FormField className="sales-entry__field" label={`مبلغ دریافت‌شده (${formOptions?.moneyLocations?.find((location) => location.id === paymentMoneyLocationId)?.currencyCode || formOptions?.baseCurrencyCode || ''})`}>
+                <input type="number" min="0" step="0.01" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length} aria-invalid={!paymentIsValid} />
+              </FormField>
+            ) : (
+              <div className="sales-entry__cash-default">
+                <span>وضعیت پرداخت</span>
+                <strong>نقدی — کل مبلغ فاکتور دریافت می‌شود</strong>
+              </div>
+            )}
             <FormField className="sales-entry__field" label="واریز به صندوق / بانک">
               <select
                 value={paymentMoneyLocationId}
                 onChange={(event) => setPaymentMoneyLocationId(event.target.value)}
-                disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length || Number(paymentAmount) <= 0}
+                disabled={!formOptions?.canReceivePayments || !(formOptions?.moneyLocations || []).length}
               >
                 <option value="">انتخاب صندوق یا بانک</option>
                 {(formOptions?.moneyLocations || []).map((location) => (
@@ -2423,7 +2439,7 @@ function SalesEntry({
               </select>
             </FormField>
           </div>
-          {Number(paymentAmount) > 0 && !paymentMoneyLocationId && (
+          {((!isCreditSale && Number(financialSummaryBase?.payableBase || 0) > 0) || (isCreditSale && Number(paymentAmount) > 0)) && !paymentMoneyLocationId && (
             <Alert variant="warning">برای ثبت دریافت وجه، صندوق یا بانک را انتخاب کن.</Alert>
           )}
           {financialSummaryBase && (
