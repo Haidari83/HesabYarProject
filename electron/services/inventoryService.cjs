@@ -561,7 +561,7 @@ function getInventoryEntryFormOptions(
                   ON return_doc.id = detail.return_document_id
                  AND return_doc.status = 'posted'
                 JOIN sales_return_item_links AS returned
-                  ON returned.return_item_id = return_doc.id
+                  ON returned.return_document_id = return_doc.id
                  AND returned.source_sale_item_id = sold.id
                 WHERE detail.source_sale_document_id = sale.id
               ), 0)
@@ -593,7 +593,7 @@ function getInventoryEntryFormOptions(
                 ON return_doc.id = detail.return_document_id
                AND return_doc.status = 'posted'
               JOIN sales_return_item_links AS returned
-                ON returned.return_item_id = return_doc.id
+                ON returned.return_document_id = return_doc.id
                AND returned.source_sale_item_id = sold.id
               WHERE detail.source_sale_document_id = sale.id
             ), 0) AS returnedBaseQuantityScaled
