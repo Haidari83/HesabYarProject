@@ -264,3 +264,19 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+.product-custom-margin-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.product-custom-margin-toggle input {
+  width: 16px;
+  height: 16px;
+  accent-color: #0f766e;
+}

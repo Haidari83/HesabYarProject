@@ -214,6 +214,12 @@ function ProductPricesModal({
       { maximumFractionDigits: 2 }
     )
   );
+  const [hasCustomProfitMargin, setHasCustomProfitMargin] = useState(
+    () => Boolean(
+      product?.hasCustomProfitMargin ??
+      (Number(product?.targetProfitMarginBasisPoints ?? 0) > 0)
+    )
+  );
 
   const baseCurrencyCode = product?.baseCurrencyCode || 'AFN';
   const baseCurrencyCost = (product?.unitCosts || []).find(
@@ -263,6 +269,33 @@ function ProductPricesModal({
     if (marginBasisPoints === null) return null;
 
     const costScaled = BigInt(baseCurrencyCost.unitCostScaled);
+    if (!hasCustomProfitMargin) {
+      const applicableRule = (product.categoryPricingRules || [])
+        .filter((rule) =>
+          rule.customerGroup === 'retail' &&
+          BigInt(rule.minimumCostScaled) <= costScaled
+        )
+        .sort((first, second) =>
+          first.minimumCostScaled === second.minimumCostScaled
+            ? 0
+            : first.minimumCostScaled > second.minimumCostScaled ? -1 : 1
+        )[0];
+      if (applicableRule?.adjustmentType === 'percentage') {
+        return (
+          costScaled * (10_000n + BigInt(applicableRule.adjustmentValue)) + 5_000n
+        ) / 10_000n <= MAX_SAFE_SCALED
+          ? (
+            costScaled * (10_000n + BigInt(applicableRule.adjustmentValue)) + 5_000n
+          ) / 10_000n
+          : null;
+      }
+      if (applicableRule?.adjustmentType === 'fixed') {
+        const fixedPrice = costScaled + BigInt(applicableRule.adjustmentValue);
+        return fixedPrice <= MAX_SAFE_SCALED ? fixedPrice : null;
+      }
+      return costScaled <= MAX_SAFE_SCALED ? costScaled : null;
+    }
+
     const saleScaled = (
       costScaled * (10_000n + BigInt(marginBasisPoints)) + 5_000n
     ) / 10_000n;
@@ -374,6 +407,7 @@ function ProductPricesModal({
         prices,
         removePrices,
         targetProfitMarginBasisPoints,
+        hasCustomProfitMargin,
       });
 
       if (!updatedProduct?.id) {
@@ -443,9 +477,19 @@ function ProductPricesModal({
             </div>
 
             <section className="product-profit-settings">
+              <label className="product-custom-margin-toggle">
+                <input
+                  type="checkbox"
+                  checked={hasCustomProfitMargin}
+                  onChange={(event) => setHasCustomProfitMargin(event.target.checked)}
+                  disabled={isSaving}
+                />
+                <span>برای این کالا درصد سود اختصاصی اعمال شود</span>
+              </label>
+
               <label className="product-prices-field">
                 <span className="product-prices-field-label">
-                  درصد سود هدف
+                  درصد سود اختصاصی کالا
                 </span>
                 <span className="product-prices-input-wrap product-profit-input-wrap">
                   <input
@@ -457,13 +501,16 @@ function ProductPricesModal({
                       setFormError('');
                     }}
                     aria-label="درصد سود هدف"
-                    disabled={isSaving}
+                    disabled={isSaving || !hasCustomProfitMargin}
                     autoComplete="off"
                   />
                   <small>٪</small>
                 </span>
                 <small className="product-prices-hint">
-                  این درصد به بهای تمام‌شده افزوده می‌شود. در صورت ثبت قیمت فروش دستی، قیمت دستی اولویت دارد.
+                  {hasCustomProfitMargin
+                    ? 'این درصد برای همین کالا و همه گروه‌های مشتری استفاده می‌شود.'
+                    : 'در حالت غیرفعال، قواعد سود دسته‌بندی برای هر گروه مشتری اعمال می‌شود.'}
+                  {' '}قیمت فروش دستی همچنان اولویت بالاتر دارد.
                 </small>
               </label>
 
@@ -479,7 +526,7 @@ function ProductPricesModal({
                 )}
                 {baseCurrencyCost && (
                   <>
-                    <span>قیمت فروش پیشنهادی با سود هدف</span>
+                    <span>قیمت فروش پیشنهادی خرده‌فروشی</span>
                     <strong>
                       {getAutomaticBasePriceScaled() === null
                         ? 'قابل محاسبه نیست'
@@ -567,7 +614,7 @@ function ProductPricesModal({
                             {value
                               ? 'قیمت فروش دستی؛ بر قیمت محاسبه‌شده اولویت دارد.'
                               : getDerivedValue(currency.code, unit) !== null
-                                ? 'خالی گذاشتن فیلد یعنی استفاده از قیمت بهای تمام‌شده به‌علاوه سود هدف.'
+                                ? 'خالی گذاشتن فیلد یعنی استفاده از قواعد دسته‌بندی یا سود اختصاصی کالا.'
                                 : 'مبنای محاسبه قیمت واحدهای دیگر'}
                           </small>
                         ) : value ? (

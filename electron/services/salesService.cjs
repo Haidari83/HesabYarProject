@@ -3,6 +3,9 @@ const crypto = require('node:crypto');
 const {
   getProductUnitCosts,
   calculateSalePriceScaled,
+  getCategoryPricingRules,
+  getApplicableCategoryPricingRule,
+  calculateCategorySalePriceScaled,
 } = require('./productPricingUtils.cjs');
 
 const {
@@ -320,8 +323,10 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
       product.id AS product_id,
       product.code AS product_code,
       product.name AS product_name,
+      product.category_id,
       product.base_quantity_decimal_places,
       product.target_profit_margin_basis_points,
+      product.has_custom_profit_margin,
 
       base_unit.id AS base_unit_id,
       base_unit.name AS base_unit_name,
@@ -377,6 +382,10 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
     database,
     Array.from(new Set(productRows.map((row) => row.product_id))),
     priceAsOf
+  );
+  const categoryPricingRulesByCategory = getCategoryPricingRules(
+    database,
+    productRows.map((row) => row.category_id)
   );
 
 
@@ -472,6 +481,7 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
         id: row.product_id,
         code: row.product_code,
         name: row.product_name,
+        categoryId: row.category_id,
 
         baseQuantityDecimalPlaces: Number(
           row.base_quantity_decimal_places
@@ -480,6 +490,8 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
         targetProfitMarginBasisPoints: Number(
           row.target_profit_margin_basis_points ?? 0
         ),
+        hasCustomProfitMargin: Boolean(row.has_custom_profit_margin),
+        categoryPricingRules: categoryPricingRulesByCategory.get(row.category_id) || [],
         unitCosts: unitCostsByProduct.get(row.product_id) || [],
 
         baseUnit: {
@@ -536,82 +548,101 @@ function getSalesFormOptions(database, actor, priceAsOfValue = new Date().toISOS
   }
 
 
-  // قیمت واحد پایه مرجع محاسبه قیمت سایر واحدها است.
-  // اگر قیمت مستقلی برای واحدی ثبت شده باشد، همان قیمت حفظ می‌شود.
+  // ساخت قیمت مستقل برای هر گروه؛ قیمت ثبت‌شده دستی همچنان بر قواعد سود اولویت دارد.
+  const customerGroups = ['retail', 'wholesale', 'partner'];
   for (const product of productsById.values()) {
-    const baseUnit = product.productUnits.find(
-      (unit) => unit.isBaseUnit
-    );
+    const baseUnit = product.productUnits.find((unit) => unit.isBaseUnit);
+    if (!baseUnit) continue;
 
-    if (!baseUnit) {
-      continue;
-    }
-
-    // در نبود قیمت فروش دستیِ واحد پایه، قیمت بهای تمام‌شده به‌علاوه سود هدف
-    // فقط در ارز مبنای سیستم محاسبه می‌شود.
-    const hasBaseCurrencySalePrice = baseUnit.salePrices.some(
-      (price) => price.currencyCode === baseCurrencyCode
-    );
     const baseCurrencyCost = product.unitCosts.find(
       (cost) => cost.currencyCode === baseCurrencyCode
     );
+    const baseCurrency = currencies.find(
+      (currency) => currency.code === baseCurrencyCode
+    );
+    const manualBasePrices = [...baseUnit.salePrices];
 
-    if (!hasBaseCurrencySalePrice && baseCurrencyCost) {
-      const baseCurrency = currencies.find(
-        (currency) => currency.code === baseCurrencyCode
-      );
-      const unitPriceScaled = calculateSalePriceScaled(
-        baseCurrencyCost.unitCostScaled,
-        product.targetProfitMarginBasisPoints
-      );
-
-      baseUnit.salePrices.push({
-        currencyCode: baseCurrencyCode,
-        currencyName: baseCurrency?.name || baseCurrencyCode,
-        currencySymbol: baseCurrency?.symbol || '',
-        minorUnitDigits: baseCurrency?.minorUnitDigits ?? 2,
-        unitPriceScaled,
-        unitPrice: unitPriceScaled / Number(VALUE_SCALE),
-        isDerived: true,
-        isCostBased: true,
-      });
-    }
-
-    if (baseUnit.salePrices.length === 0) {
-      continue;
-    }
-
-    for (const productUnit of product.productUnits) {
-      if (productUnit.isBaseUnit) continue;
-
-      const existingCurrencies = new Set(
-        productUnit.salePrices.map(
-          (price) => price.currencyCode
-        )
+    for (const customerGroup of customerGroups) {
+      const groupBasePrices = [...manualBasePrices];
+      const hasBaseCurrencyManualPrice = manualBasePrices.some(
+        (price) => price.currencyCode === baseCurrencyCode
       );
 
-      for (const basePrice of baseUnit.salePrices) {
-        if (existingCurrencies.has(basePrice.currencyCode)) {
-          continue;
+      if (!hasBaseCurrencyManualPrice && baseCurrencyCost) {
+        let unitPriceScaled;
+        let priceSource = 'product-margin';
+        if (product.hasCustomProfitMargin) {
+          unitPriceScaled = calculateSalePriceScaled(
+            baseCurrencyCost.unitCostScaled,
+            product.targetProfitMarginBasisPoints
+          );
+        } else {
+          const rule = getApplicableCategoryPricingRule(
+            product.categoryPricingRules,
+            customerGroup,
+            baseCurrencyCost.unitCostScaled
+          );
+          if (rule) {
+            unitPriceScaled = calculateCategorySalePriceScaled(
+              baseCurrencyCost.unitCostScaled,
+              rule
+            );
+            priceSource = rule.adjustmentType === 'fixed'
+              ? 'category-fixed'
+              : 'category-percentage';
+          } else {
+            unitPriceScaled = calculateSalePriceScaled(
+              baseCurrencyCost.unitCostScaled,
+              0
+            );
+          }
         }
-
-        const unitPriceScaled = calculateConvertedSalePriceScaled(
-          basePrice.unitPriceScaled,
-          productUnit.conversionNum,
-          productUnit.conversionDen
-        );
-
-        productUnit.salePrices.push({
-          ...basePrice,
+        groupBasePrices.push({
+          currencyCode: baseCurrencyCode,
+          currencyName: baseCurrency?.name || baseCurrencyCode,
+          currencySymbol: baseCurrency?.symbol || '',
+          minorUnitDigits: baseCurrency?.minorUnitDigits ?? 2,
           unitPriceScaled,
           unitPrice: unitPriceScaled / Number(VALUE_SCALE),
           isDerived: true,
+          isCostBased: true,
+          priceSource,
         });
       }
 
-      productUnit.salePrices.sort((first, second) =>
-        first.currencyCode.localeCompare(second.currencyCode)
-      );
+      for (const productUnit of product.productUnits) {
+        const manualUnitPrices = [...productUnit.salePrices];
+        const unitPrices = [...manualUnitPrices];
+        const existingCurrencies = new Set(
+          manualUnitPrices.map((price) => price.currencyCode)
+        );
+        if (!productUnit.isBaseUnit) {
+          for (const basePrice of groupBasePrices) {
+            if (existingCurrencies.has(basePrice.currencyCode)) continue;
+            const unitPriceScaled = calculateConvertedSalePriceScaled(
+              basePrice.unitPriceScaled,
+              productUnit.conversionNum,
+              productUnit.conversionDen
+            );
+            unitPrices.push({
+              ...basePrice,
+              unitPriceScaled,
+              unitPrice: unitPriceScaled / Number(VALUE_SCALE),
+              isDerived: true,
+            });
+          }
+        }
+        unitPrices.sort((first, second) =>
+          first.currencyCode.localeCompare(second.currencyCode)
+        );
+        if (!productUnit.salePricesByGroup) productUnit.salePricesByGroup = {};
+        productUnit.salePricesByGroup[customerGroup] = unitPrices;
+      }
+    }
+
+    // سازگاری با کدهای قدیمی فرم فروش؛ قیمت پیش‌فرض برابر خرده‌فروشی است.
+    for (const productUnit of product.productUnits) {
+      productUnit.salePrices = productUnit.salePricesByGroup?.retail || productUnit.salePrices;
     }
   }
 
@@ -1014,6 +1045,10 @@ function createSalesDraft(
     'نام مشتری',
     150
   );
+  const customerPriceGroup = input.customerPriceGroup ?? 'retail';
+  if (!['retail', 'wholesale', 'partner'].includes(customerPriceGroup)) {
+    throw new Error('گروه قیمت مشتری معتبر نیست.');
+  }
 
 
   // شماره مرجع یا فاکتور خارجی
@@ -1493,6 +1528,7 @@ function createSalesDraft(
         source_invoice_number,
         reason,
         notes,
+        customer_price_group,
 
         created_at,
         created_by_user_id
@@ -1501,7 +1537,7 @@ function createSalesDraft(
 
       VALUES (
         ?, ?, 'sale', ?, 'draft',
-        'customer', ?, ?, NULL, ?,
+        'customer', ?, ?, NULL, ?, ?,
         ?, ?
       )
     `).run(
@@ -1513,6 +1549,7 @@ function createSalesDraft(
       customerName,
       sourceInvoiceNumber,
       notes,
+      customerPriceGroup,
 
       createdAt,
       actor.id

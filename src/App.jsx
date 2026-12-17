@@ -17,6 +17,7 @@ import SalesDocuments from './pages/Sales/SalesDocuments';
 import SalesEntry from './pages/Sales/SalesEntry';
 import PartyList from './pages/Parties/PartyList';
 import UserManagement from './pages/Users/UserManagement';
+import CategoryPricingSettings from './pages/Settings/CategoryPricingSettings';
 import FinanceDashboard from './pages/Finance/FinanceDashboard';
 
 import {
@@ -154,6 +155,8 @@ function ApplicationShell({
               <PartyList currentUser={currentUser} />
             ) : activePageId === 'users' ? (
               <UserManagement />
+            ) : activePageId === 'category-pricing' ? (
+              <CategoryPricingSettings />
             ) : activePageId?.startsWith('finance-') ? (
               <FinanceDashboard
                 currentUser={currentUser}

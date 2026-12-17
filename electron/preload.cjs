@@ -307,6 +307,14 @@ contextBridge.exposeInMainWorld('hesabyar', {
 
   },
 
+  // API تنظیمات قواعد قیمت‌گذاری دسته‌بندی‌ها
+  categoryPricing: {
+    getSettings: () =>
+      ipcRenderer.invoke('category-pricing:get-settings'),
+    saveSettings: (input) =>
+      ipcRenderer.invoke('category-pricing:save-settings', input),
+  },
+
   // API مدیریت محصولات
   products: {
 

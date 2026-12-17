@@ -66,6 +66,11 @@ const {
   setProductActive,
 } = require('./services/productService.cjs');
 
+const {
+  getCategoryPricingSettings,
+  saveCategoryPricingSettings,
+} = require('./services/categoryPricingService.cjs');
+
 // سرویس مدیریت موجودی انبار
 const {
   getInventoryEntryFormOptions,
@@ -1164,18 +1169,21 @@ function registerIpcHandlers() {
   ipcMain.handle(
     'products:prices:save',
     (event, productId, input) => {
-      // دریافت کاربر دارای نشست معتبر
       const actor = requireAuthenticatedSession(event);
-
-      // اجرای عملیات مستقل مدیریت قیمت
-      return saveProductPrices(
-        database,
-        actor,
-        productId,
-        input
-      );
+      return saveProductPrices(database, actor, productId, input);
     }
   );
+
+  // دریافت و ذخیره قواعد سود دسته‌بندی‌ها
+  ipcMain.handle('category-pricing:get-settings', (event) => {
+    const actor = requireAuthenticatedSession(event);
+    return getCategoryPricingSettings(database, actor);
+  });
+
+  ipcMain.handle('category-pricing:save-settings', (event, input) => {
+    const actor = requireAuthenticatedSession(event);
+    return saveCategoryPricingSettings(database, actor, input);
+  });
 
   // فعال یا غیرفعال کردن محصول
   ipcMain.handle(

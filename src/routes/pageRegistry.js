@@ -210,7 +210,12 @@ export const navigationItems = [
         label: 'مدیریت کاربران',
         description: 'ایجاد و مدیریت حساب‌های کاربری و دسترسی‌ها.',
         adminOnly: true,
-
+      },
+      {
+        id: 'category-pricing',
+        label: 'قواعد سود و قیمت‌گذاری',
+        description: 'تعریف افزایش قیمت پلکانی برای گروه‌های مختلف مشتری بر اساس دسته‌بندی.',
+        adminOnly: true,
       }
     ]
   }

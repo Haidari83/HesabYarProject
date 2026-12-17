@@ -38,7 +38,7 @@ const PERMISSION_GROUPS = [
       },
       {
         key: 'products.prices.manage',
-        label: 'مدیریت قیمت محصولات',
+        label: 'مدیریت قیمت محصولات و قواعد سود',
       },
       {
         key: 'products.deactivate',

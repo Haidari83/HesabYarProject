@@ -796,3 +796,17 @@
   }
 
 }
+
+/* گروه قیمت مشتری در سربرگ فاکتور */
+.sales-entry__form-grid select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: #0f172a;
+  font: inherit;
+  font-size: 12px;
+}

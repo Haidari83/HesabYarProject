@@ -127,10 +127,13 @@ function getSalesErrorMessage(error) {
 function getPreferredSalePrice(
   productUnit,
   preferredCurrencyCode,
-  baseCurrencyCode
+  baseCurrencyCode,
+  customerPriceGroup = 'retail'
 ) {
 
-  const prices = productUnit?.salePrices || [];
+  const prices = productUnit?.salePricesByGroup?.[customerPriceGroup]
+    || productUnit?.salePrices
+    || [];
 
 
   // ابتدا قیمت ارز انتخاب‌شده قبلی را پیدا می‌کنیم.
@@ -514,6 +517,7 @@ function SalesEntry({
   );
 
   const [customerName, setCustomerName] = useState('');
+  const [customerPriceGroup, setCustomerPriceGroup] = useState('retail');
 
   const [sourceInvoiceNumber, setSourceInvoiceNumber] = useState('');
 
@@ -575,7 +579,7 @@ function SalesEntry({
 
 
   // همگام‌سازی نرخ‌های خودکار ردیف‌ها با قیمت‌های بازیابی‌شده برای تاریخ فاکتور.
-  function refreshAutoPricesFromOptions(options) {
+  function refreshAutoPricesFromOptions(options, priceGroup = customerPriceGroup) {
     if (!Array.isArray(options?.products)) return;
 
     setItems((previous) => previous.map((item) => {
@@ -592,7 +596,8 @@ function SalesEntry({
       const preferredPrice = getPreferredSalePrice(
         selectedUnit,
         item.currencyCode,
-        options.baseCurrencyCode
+        options.baseCurrencyCode,
+        priceGroup
       );
 
       return {
@@ -661,7 +666,7 @@ function SalesEntry({
 
 
         setFormOptions(result);
-        refreshAutoPricesFromOptions(result);
+        refreshAutoPricesFromOptions(result, customerPriceGroup);
 
         setLoadError('');
 
@@ -695,7 +700,7 @@ function SalesEntry({
       isCurrent = false;
     };
 
-  }, [reloadToken, documentDate]);
+  }, [reloadToken, documentDate, customerPriceGroup]);
 
 
   // حذف خودکار اعلان پس از سه ثانیه
@@ -792,6 +797,13 @@ function SalesEntry({
   }
 
 
+  // تغییر گروه قیمت مشتری؛ قیمت ردیف‌های ویرایش‌نشده دوباره پیشنهاد می‌شود.
+  function handleCustomerPriceGroupChange(priceGroup) {
+    setCustomerPriceGroup(priceGroup);
+    if (!formOptions) return;
+    refreshAutoPricesFromOptions(formOptions, priceGroup);
+  }
+
   // تغییر اطلاعات یک ردیف
   function updateItem(rowId, changes) {
 
@@ -859,7 +871,8 @@ function SalesEntry({
     const defaultPrice = getPreferredSalePrice(
       baseUnit,
       formOptions.baseCurrencyCode,
-      formOptions.baseCurrencyCode
+      formOptions.baseCurrencyCode,
+      customerPriceGroup
     );
 
 
@@ -909,7 +922,8 @@ function SalesEntry({
     const defaultPrice = getPreferredSalePrice(
       selectedUnit,
       item.currencyCode,
-      formOptions.baseCurrencyCode
+      formOptions.baseCurrencyCode,
+      customerPriceGroup
     );
 
 
@@ -946,7 +960,10 @@ function SalesEntry({
     );
 
 
-    const matchingPrice = selectedUnit?.salePrices.find(
+    const groupPrices = selectedUnit?.salePricesByGroup?.[customerPriceGroup]
+      || selectedUnit?.salePrices
+      || [];
+    const matchingPrice = groupPrices.find(
       (price) => price.currencyCode === currencyCode
     );
 
@@ -1240,6 +1257,7 @@ function SalesEntry({
       documentDate,
 
       customerName,
+      customerPriceGroup,
 
       sourceInvoiceNumber,
 
@@ -1604,6 +1622,23 @@ function SalesEntry({
               />
             </FormField>
 
+
+            {/* گروه قیمت مشتری */}
+            <FormField
+              className="sales-entry__field"
+              label="گروه قیمت مشتری"
+              hint="قیمت پیشنهادی کالاها با توجه به این گروه انتخاب می‌شود."
+            >
+              <select
+                value={customerPriceGroup}
+                onChange={(event) => handleCustomerPriceGroupChange(event.target.value)}
+                disabled={Boolean(savedDraft)}
+              >
+                <option value="retail">مشتری عادی و خرده‌فروشی</option>
+                <option value="wholesale">عمده‌فروش</option>
+                <option value="partner">همکار</option>
+              </select>
+            </FormField>
 
             {/* شماره فاکتور یا مرجع خارجی */}
             <FormField

@@ -159,7 +159,79 @@ function calculateSalePriceScaled(unitCostScaled, profitMarginBasisPoints = 0) {
   return Number(salePrice);
 }
 
+// دریافت قواعد فعال دسته‌بندی‌ها به شکل Map دسته‌بندی ← آستانه‌ها.
+function getCategoryPricingRules(database, categoryIds) {
+  const ids = [...new Set((categoryIds || []).filter(Boolean))];
+  if (ids.length === 0) return new Map();
+  const placeholders = ids.map(() => '?').join(', ');
+  const rows = database.prepare(`
+    SELECT
+      id,
+      category_id AS categoryId,
+      customer_group AS customerGroup,
+      minimum_cost_scaled AS minimumCostScaled,
+      adjustment_type AS adjustmentType,
+      adjustment_value AS adjustmentValue
+    FROM category_profit_rules
+    WHERE is_active = 1
+      AND category_id IN (${placeholders})
+    ORDER BY category_id, customer_group, minimum_cost_scaled ASC
+  `).all(...ids);
+  const result = new Map();
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.minimumCostScaled) || !Number.isSafeInteger(row.adjustmentValue)) {
+      throw new Error('یکی از قواعد قیمت‌گذاری خارج از محدوده مجاز است.');
+    }
+    const rules = result.get(row.categoryId) || [];
+    rules.push({
+      id: row.id,
+      customerGroup: row.customerGroup,
+      minimumCostScaled: row.minimumCostScaled,
+      adjustmentType: row.adjustmentType,
+      adjustmentValue: row.adjustmentValue,
+    });
+    result.set(row.categoryId, rules);
+  }
+  return result;
+}
+
+// انتخاب بالاترین آستانه‌ای که بهای تمام‌شده به آن رسیده است.
+function getApplicableCategoryPricingRule(rules, customerGroup, costScaled) {
+  const cost = BigInt(costScaled);
+  return (rules || [])
+    .filter((rule) =>
+      rule.customerGroup === customerGroup &&
+      BigInt(rule.minimumCostScaled) <= cost
+    )
+    .sort((first, second) =>
+      first.minimumCostScaled === second.minimumCostScaled
+        ? 0
+        : first.minimumCostScaled > second.minimumCostScaled ? -1 : 1
+    )[0] || null;
+}
+
+// محاسبه قیمت پیشنهادی از روی یک قاعده درصدی یا مبلغ ثابت.
+function calculateCategorySalePriceScaled(unitCostScaled, rule) {
+  const cost = BigInt(unitCostScaled);
+  if (!rule) return null;
+  let result;
+  if (rule.adjustmentType === 'percentage') {
+    result = (cost * (10_000n + BigInt(rule.adjustmentValue)) + 5_000n) / 10_000n;
+  } else if (rule.adjustmentType === 'fixed') {
+    result = cost + BigInt(rule.adjustmentValue);
+  } else {
+    throw new Error('نوع افزایش قیمت معتبر نیست.');
+  }
+  if (result < 0n || result > MAX_SAFE_SCALED) {
+    throw new Error('قیمت فروش محاسبه‌شده خارج از محدوده مجاز است.');
+  }
+  return Number(result);
+}
+
 module.exports = {
   getProductUnitCosts,
   calculateSalePriceScaled,
+  getCategoryPricingRules,
+  getApplicableCategoryPricingRule,
+  calculateCategorySalePriceScaled,
 };

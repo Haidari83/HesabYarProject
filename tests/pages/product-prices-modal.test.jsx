@@ -151,6 +151,7 @@ describe('قیمت فروش در فهرست محصولات', () => {
         ],
         removePrices: [],
         targetProfitMarginBasisPoints: 0,
+        hasCustomProfitMargin: false,
       });
     });
 
@@ -244,6 +245,7 @@ describe('قیمت فروش خودکار بر اساس بهای تمام‌شد�
         prices: [],
         removePrices: [],
         targetProfitMarginBasisPoints: 1500,
+        hasCustomProfitMargin: true,
       }));
     });
   });
