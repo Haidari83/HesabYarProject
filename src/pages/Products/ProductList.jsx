@@ -100,7 +100,7 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
       .map((price) => [price.currencyCode, price])
   );
 
-  if (priceType !== 'sale' || unit.isBaseUnit) {
+  if (priceType !== 'sale') {
     return Array.from(pricesByCurrency.values())
       .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
@@ -176,6 +176,18 @@ function getProductUnitPrices(product, unit, priceType, customerGroup = 'retail'
         priceSource,
       });
     }
+  }
+
+  // برای واحد پایه، قیمت دستی یا محاسبه‌شده مستقیماً نمایش داده می‌شود.
+  if (unit.isBaseUnit) {
+    for (const basePrice of basePrices) {
+      if (!pricesByCurrency.has(basePrice.currencyCode)) {
+        pricesByCurrency.set(basePrice.currencyCode, basePrice);
+      }
+    }
+
+    return Array.from(pricesByCurrency.values())
+      .sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
   }
 
   for (const basePrice of basePrices) {
