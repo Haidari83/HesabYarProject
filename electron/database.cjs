@@ -3979,9 +3979,9 @@ function migrateVersion15To16(database) {
           AND line.description = 'طرف بستانکار سند انبار'
         )
       )
-        AND incorrect_account.account_type <> 'expense'
+        AND incorrect_account.id <> ?
       ORDER BY entry.entry_date ASC, entry.created_at ASC, line.line_number ASC
-    `).all();
+    `).all(costOfGoodsSoldAccount.id);
 
     const insertEntry = database.prepare(`
       INSERT INTO journal_entries (
