@@ -807,6 +807,10 @@ describe('موتور حسابداری یکپارچه', () => {
         AND event_type = 'sales.invoice'
       LIMIT 1
     `).get(sale.id);
+    const saleJournalListEntry = getJournalEntries(database, admin, { limit: 100 })
+      .find((entry) => entry.id === saleJournal.id);
+    expect(saleJournalListEntry.totalBase).toBe(140);
+
     const cogsLine = database.prepare(`
       SELECT account.code AS accountCode,
         account.account_type AS accountType,
