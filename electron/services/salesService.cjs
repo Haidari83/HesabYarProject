@@ -3844,5 +3844,6 @@ module.exports = {
   createSalesDraft,
   postSalesDocument,
   getSalesDocuments,
+  getSalesDashboardSummary,
   getSalesDocumentDetails,
 };
