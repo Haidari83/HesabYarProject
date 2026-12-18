@@ -883,23 +883,26 @@ describe('موتور حسابداری یکپارچه', () => {
       WHERE mapping_key = 'cost_of_goods_sold'
     `).get();
     const correction = database.prepare(`
-      SELECT entry.id, entry.total_debit_base_scaled AS amountScaled,
-        GROUP_CONCAT(account.code) AS accountCodes
+      SELECT entry.id, entry.total_debit_base_scaled AS amountScaled
       FROM journal_entries AS entry
-      JOIN journal_lines AS line ON line.journal_entry_id = entry.id
-      JOIN chart_of_accounts AS account ON account.id = line.account_id
       WHERE entry.source_type = 'accounting_migration'
         AND entry.event_type = 'accounting.migration.cogs_reclassify.v16'
-      GROUP BY entry.id
       LIMIT 1
     `).get();
+    const correctionAccountCodes = correction
+      ? database.prepare(`
+          SELECT account.code AS code
+          FROM journal_lines AS line
+          JOIN chart_of_accounts AS account ON account.id = line.account_id
+          WHERE line.journal_entry_id = ?
+          ORDER BY line.line_number ASC
+        `).all(correction.id).map((row) => row.code)
+      : [];
 
     expect(Number(database.prepare('PRAGMA user_version').get().user_version)).toBe(16);
     expect(repairedMapping?.account_id).toBe('account-5101');
-    expect(correction).toMatchObject({
-      amountScaled: 20_000_000,
-      accountCodes: '4101,5101',
-    });
+    expect(correction).toMatchObject({ amountScaled: 20_000_000 });
+    expect(correctionAccountCodes).toEqual(['4101', '5101']);
 
     const repairedReport = getFinancialReports(database, admin, {
       fromDate: '2026-01-01',
