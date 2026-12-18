@@ -197,6 +197,9 @@ function Dashboard({ currentUser }) {
     () => getDashboardPeriodFilters(period, getTodayGregorianDate(), customRange),
     [period, customRange]
   );
+  const isReportRangeValid = period !== 'custom' || Boolean(
+    customRange.fromDate && customRange.toDate && customRange.fromDate <= customRange.toDate
+  );
   const filters = baseFilters;
   const activeRange = rangeHistory.length
     ? rangeHistory[rangeHistory.length - 1]
@@ -210,14 +213,7 @@ function Dashboard({ currentUser }) {
   useEffect(() => {
     let isCurrent = true;
 
-    if (period === 'custom' && (
-      !customRange.fromDate || !customRange.toDate || customRange.fromDate > customRange.toDate
-    )) {
-      setIsLoading(false);
-      setFinanceData(null);
-      setTrendData(null);
-      setSalesData(null);
-      setErrors({});
+    if (!isReportRangeValid) {
       return () => { isCurrent = false; };
     }
 
@@ -299,6 +295,7 @@ function Dashboard({ currentUser }) {
     period,
     customRange.fromDate,
     customRange.toDate,
+    isReportRangeValid,
   ]);
 
   // پیمایش نمودار فقط داده روند را دوباره می‌گیرد؛ شاخص‌ها، فاکتورها و کالاها در بازه اصلی می‌مانند.
@@ -338,7 +335,29 @@ function Dashboard({ currentUser }) {
     setRangeHistory([]);
     setTrendData(null);
     setTrendError('');
+    setFinanceData(null);
+    setSalesData(null);
+    setStockData(null);
+    setErrors({});
+    setIsLoading(nextPeriod !== 'custom' || Boolean(
+      customRange.fromDate && customRange.toDate && customRange.fromDate <= customRange.toDate
+    ));
     setPeriod(nextPeriod);
+  }
+
+  function handleCustomDateChange(field, selectedDate) {
+    const value = selectedDate ? toGregorianDate(selectedDate) : '';
+    const nextRange = { ...customRange, [field]: value };
+    const isValid = Boolean(
+      nextRange.fromDate && nextRange.toDate && nextRange.fromDate <= nextRange.toDate
+    );
+    setCustomRange(nextRange);
+    setFinanceData(null);
+    setTrendData(null);
+    setSalesData(null);
+    setStockData(null);
+    setErrors({});
+    setIsLoading(isValid);
   }
 
   function handleDrillDown(point) {
@@ -403,10 +422,10 @@ function Dashboard({ currentUser }) {
   );
   const topProducts = salesData?.topProducts || [];
   const hasAnySection = canViewFinance || canViewSales || canViewInventory;
-  const hasAnyData = Boolean(financeData || salesData || stockData);
+  const hasAnyData = isReportRangeValid && Boolean(financeData || salesData || stockData);
 
   const metrics = [];
-  if (financeData?.performance) {
+  if (isReportRangeValid && financeData?.performance) {
     metrics.push({
       id: 'revenue',
       title: 'درآمد ثبت‌شده',
@@ -420,7 +439,7 @@ function Dashboard({ currentUser }) {
       icon: 'profit',
     });
   }
-  if (salesData) {
+  if (isReportRangeValid && salesData) {
     metrics.push({
       id: 'invoices',
       title: 'فاکتورهای فروش',
@@ -429,7 +448,7 @@ function Dashboard({ currentUser }) {
       icon: 'invoice',
     });
   }
-  if (financeData?.cashFlow) {
+  if (isReportRangeValid && financeData?.cashFlow) {
     metrics.push({
       id: 'cash-in',
       title: 'ورودی نقدی و بانکی',
@@ -460,7 +479,7 @@ function Dashboard({ currentUser }) {
                 <span>از تاریخ</span>
                 <PersianDatePicker
                   value={customRange.fromDate ? toPersianDate(customRange.fromDate) : ''}
-                  onChange={(date) => setCustomRange((current) => ({ ...current, fromDate: date ? toGregorianDate(date) : '' }))}
+                  onChange={(date) => handleCustomDateChange('fromDate', date)}
                   maxDate={toPersianDate(getTodayGregorianDate())}
                   placeholder="تاریخ شروع"
                 />
@@ -469,7 +488,7 @@ function Dashboard({ currentUser }) {
                 <span>تا تاریخ</span>
                 <PersianDatePicker
                   value={customRange.toDate ? toPersianDate(customRange.toDate) : ''}
-                  onChange={(date) => setCustomRange((current) => ({ ...current, toDate: date ? toGregorianDate(date) : '' }))}
+                  onChange={(date) => handleCustomDateChange('toDate', date)}
                   minDate={customRange.fromDate ? toPersianDate(customRange.fromDate) : undefined}
                   maxDate={toPersianDate(getTodayGregorianDate())}
                   placeholder="تاریخ پایان"
@@ -496,7 +515,13 @@ function Dashboard({ currentUser }) {
         </button>
       </div>
 
-      {Object.entries(errors).map(([name, message]) => (
+      {!isReportRangeValid && period === 'custom' && (
+        <Alert variant="warning" inline role="alert">
+          برای نمایش گزارش، تاریخ شروع و پایان معتبر را انتخاب کن.
+        </Alert>
+      )}
+
+      {isReportRangeValid && Object.entries(errors).map(([name, message]) => (
         <Alert key={name} variant="danger" inline role="alert">
           خطا در دریافت {ERROR_LABELS[name]}: {message}
         </Alert>
@@ -523,7 +548,7 @@ function Dashboard({ currentUser }) {
       )}
 
       <div className="dashboard-main-grid">
-        {canViewFinance && (
+        {isReportRangeValid && canViewFinance && (
           <section className="dashboard-card dashboard-sales-card">
             <div className="dashboard-card-header">
               <div>
@@ -614,7 +639,7 @@ function Dashboard({ currentUser }) {
           </section>
         )}
 
-        {financeData?.position && (
+        {isReportRangeValid && financeData?.position && (
           <section className="dashboard-card dashboard-financial-card">
             <div className="dashboard-card-header">
               <div>
@@ -642,7 +667,7 @@ function Dashboard({ currentUser }) {
         )}
       </div>
 
-      {salesData && (
+      {isReportRangeValid && salesData && (
         <div className="dashboard-bottom-grid">
           <DataTableShell
             title="آخرین فاکتورهای فروش"
@@ -781,7 +806,7 @@ function Dashboard({ currentUser }) {
         </div>
       )}
 
-      {stockData && (
+      {isReportRangeValid && stockData && (
         <section className="dashboard-card dashboard-stock-card">
           <div className="dashboard-card-header">
             <div>
@@ -822,7 +847,7 @@ function Dashboard({ currentUser }) {
         </section>
       )}
 
-      {!isLoading && hasAnySection && !hasAnyData && Object.keys(errors).length === 0 && (
+      {isReportRangeValid && !isLoading && hasAnySection && !hasAnyData && Object.keys(errors).length === 0 && (
         <EmptyState
           title="هنوز داده‌ای برای نمایش وجود ندارد."
           description="با ثبت فاکتورهای فروش، اسناد انبار و رویدادهای حسابداری، اطلاعات واقعی در داشبورد ظاهر می‌شوند."
