@@ -1771,7 +1771,33 @@ function getJournalEntries(database, actor, filters = {}) {
         SELECT 1 FROM journal_entries AS reversal
         WHERE reversal.reversal_of_entry_id = entry.id
       ) AS isReversed,
-      entry.total_debit_base_scaled AS totalBaseScaled,
+      CASE
+        WHEN entry.event_type = 'sales.invoice' THEN COALESCE((
+          SELECT SUM(CASE WHEN line.side = 'credit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END)
+          FROM journal_lines AS line
+          JOIN chart_of_accounts AS account ON account.id = line.account_id
+          WHERE line.journal_entry_id = entry.id
+            AND account.account_type = 'revenue'
+        ), entry.total_debit_base_scaled)
+        WHEN entry.event_type = 'sales.return.settlement' THEN COALESCE((
+          SELECT SUM(CASE WHEN line.side = 'debit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END)
+          FROM journal_lines AS line
+          JOIN chart_of_accounts AS account ON account.id = line.account_id
+          WHERE line.journal_entry_id = entry.id
+            AND account.code = '4102'
+        ), entry.total_debit_base_scaled)
+        WHEN entry.event_type IN (
+          'inventory.purchase', 'inventory.opening',
+          'inventory.other_receipt', 'inventory.sales_return_cost'
+        ) THEN COALESCE((
+          SELECT SUM(CASE WHEN line.side = 'debit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END)
+          FROM journal_lines AS line
+          JOIN chart_of_accounts AS account ON account.id = line.account_id
+          WHERE line.journal_entry_id = entry.id
+            AND account.code = '1105'
+        ), entry.total_debit_base_scaled)
+        ELSE entry.total_debit_base_scaled
+      END AS totalBaseScaled,
       entry.created_at AS createdAt,
       user.display_name AS createdBy
     FROM journal_entries AS entry
