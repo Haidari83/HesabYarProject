@@ -89,26 +89,6 @@ const ERROR_LABELS = {
   inventory: 'اطلاعات انبار',
 };
 
-function getDashboardPeriodFilters(period, today = getTodayGregorianDate()) {
-  const [year, month, day] = today.split('-').map(Number);
-  let fromDate;
-  let groupBy = 'day';
-
-  if (period === 'week') {
-    const start = new Date(Date.UTC(year, month - 1, day));
-    const daysSinceSaturday = (start.getUTCDay() + 1) % 7;
-    start.setUTCDate(start.getUTCDate() - daysSinceSaturday);
-    fromDate = start.toISOString().slice(0, 10);
-  } else if (period === 'year') {
-    fromDate = `${year}-01-01`;
-    groupBy = 'month';
-  } else {
-    fromDate = `${year}-${String(month).padStart(2, '0')}-01`;
-  }
-
-  return { fromDate, toDate: today, groupBy };
-}
-
 function formatMoney(value) {
   return `${formatNumber(value, { locale: 'fa-AF' })} افغانی`;
 }
