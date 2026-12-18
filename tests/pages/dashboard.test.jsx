@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 
 import Dashboard from '../../src/pages/Dashboard/Dashboard.jsx';
-import { getTodayGregorianDate, getAfghanSolarYearStartGregorian } from '../../src/utils/dateUtils.js';
+import { getTodayGregorianDate, getAfghanSolarYearStartGregorian, getAfghanSolarMonthRange } from '../../src/utils/dateUtils.js';
 
 afterEach(() => {
   cleanup();
@@ -224,6 +224,10 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
     const expectedMonthStart = monthStartDate.toISOString().slice(0, 10);
     const expectedSolarYearStart = getAfghanSolarYearStartGregorian(today);
     expect(getAfghanSolarYearStartGregorian('2026-12-18')).toBe('2026-03-21');
+    expect(getAfghanSolarMonthRange('2026-04-05')).toEqual({
+      fromDate: '2026-03-21',
+      toDate: '2026-04-20',
+    });
 
     render(<Dashboard currentUser={adminUser} />);
     await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(1));
