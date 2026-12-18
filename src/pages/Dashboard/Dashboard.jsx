@@ -292,7 +292,6 @@ function Dashboard({ currentUser }) {
     customRange.toDate,
   ]);
 
-  const currencyCode = financeData?.baseCurrencyCode || 'AFN';
   const trendPoints = financeData?.trends?.points || [];
   const isCustomRange = period === 'custom';
   const canDrillDown = activeRange.groupBy !== 'day';
@@ -509,7 +508,7 @@ function Dashboard({ currentUser }) {
                 </div>
                 {isCustomRange ? (
                   <div className="dashboard-line-chart" role="img" aria-label="نمودار خطی درآمد ثبت‌شده">
-                    <svg viewBox={`0 0 ${Math.max(320, trendPoints.length * 58)} 220`} preserveAspectRatio="none">
+                    <svg viewBox={`0 0 ${Math.max(320, trendPoints.length * 58)} 220`} style={{ minWidth: `${Math.max(320, trendPoints.length * 58)}px` }} preserveAspectRatio="none">
                       <polyline
                         points={trendPoints.map((point, index) => {
                           const width = Math.max(320, trendPoints.length * 58);
