@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import PersianDatePicker from '../../components/ui/PersianDatePicker';
 
 import Alert from '../../components/ui/Alert';
 import DataTableShell from '../../components/ui/DataTableShell';
@@ -8,14 +9,74 @@ import { formatNumber } from '../../utils/numberFormat';
 import {
   formatPersianDate,
   getTodayGregorianDate,
+  getAfghanSolarYearStartGregorian,
+  toGregorianDate,
 } from '../../utils/dateUtils';
 import './dashboard.css';
 
 const PERIOD_OPTIONS = [
   { value: 'week', label: 'هفته جاری' },
-  { value: 'month', label: 'ماه جاری' },
-  { value: 'year', label: 'سال جاری' },
+  { value: 'month', label: 'یک ماه اخیر' },
+  { value: 'year', label: 'یک سال جاری' },
+  { value: 'custom', label: 'بازه زمانی مشخص' },
 ];
+
+function addDays(dateValue, days) {
+  const [year, month, day] = dateValue.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function daysBetween(fromDate, toDate) {
+  return Math.floor((Date.parse(`${toDate}T00:00:00Z`) - Date.parse(`${fromDate}T00:00:00Z`)) / 86400000) + 1;
+}
+
+function getDashboardPeriodFilters(period, today = getTodayGregorianDate(), customRange = {}) {
+  const [year, month, day] = today.split('-').map(Number);
+  if (period === 'custom') {
+    return {
+      fromDate: customRange.fromDate || today,
+      toDate: customRange.toDate || today,
+      groupBy: 'day',
+    };
+  }
+  if (period === 'year') {
+    const fromDate = getAfghanSolarYearStartGregorian(today);
+    const length = daysBetween(fromDate, today);
+    return {
+      fromDate,
+      toDate: today,
+      groupBy: length < 7 ? 'day' : length < 30 ? 'week' : 'month',
+    };
+  }
+  if (period === 'month') {
+    return { fromDate: addDays(today, -29), toDate: today, groupBy: 'week' };
+  }
+  const start = new Date(Date.UTC(year, month - 1, day));
+  const daysSinceSaturday = (start.getUTCDay() + 1) % 7;
+  start.setUTCDate(start.getUTCDate() - daysSinceSaturday);
+  return { fromDate: start.toISOString().slice(0, 10), toDate: today, groupBy: 'day' };
+}
+
+function getCustomGroupBy(fromDate, toDate) {
+  const length = daysBetween(fromDate, toDate);
+  return length <= 31 ? 'day' : length <= 120 ? 'week' : 'month';
+}
+
+function getBucketRange(point, groupBy, currentRange) {
+  const start = point.bucketStart;
+  let end = start;
+  if (groupBy === 'week') end = addDays(start, 6);
+  if (groupBy === 'month') {
+    const [year, month] = start.split('-').map(Number);
+    end = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  }
+  return {
+    fromDate: start < currentRange.fromDate ? currentRange.fromDate : start,
+    toDate: end > currentRange.toDate ? currentRange.toDate : end,
+  };
+}
 
 const ERROR_LABELS = {
   finance: 'اطلاعات مالی',
@@ -43,14 +104,14 @@ function getDashboardPeriodFilters(period, today = getTodayGregorianDate()) {
   return { fromDate, toDate: today, groupBy };
 }
 
-function formatMoney(value, currencyCode = 'AFN') {
-  return `${formatNumber(value, { locale: 'fa-AF' })} ${currencyCode}`;
+function formatMoney(value) {
+  return `${formatNumber(value, { locale: 'fa-AF' })} افغانی`;
 }
 
 function formatInvoiceTotal(totals = []) {
   if (!Array.isArray(totals) || totals.length === 0) return '—';
   return totals.map((item) => (
-    `${formatNumber(item.totalAmount, { locale: 'fa-AF' })} ${item.currencySymbol || item.currencyCode}`
+    `${formatNumber(item.totalAmount, { locale: 'fa-AF' })} ${item.currencyCode === 'AFN' ? 'افغانی' : (item.currencyName || item.currencyCode)}`
   )).join('، ');
 }
 
@@ -129,6 +190,11 @@ function Dashboard({ currentUser }) {
   const canViewInventory = hasPermission(currentUser, 'inventory.stock_list.view');
 
   const [period, setPeriod] = useState('week');
+  const [customRange, setCustomRange] = useState({ fromDate: '', toDate: '' });
+  const [rangeHistory, setRangeHistory] = useState([]);
+  const [openInvoiceId, setOpenInvoiceId] = useState(null);
+  const [invoiceDetails, setInvoiceDetails] = useState(null);
+  const [invoiceDetailsLoading, setInvoiceDetailsLoading] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [financeData, setFinanceData] = useState(null);
   const [salesData, setSalesData] = useState(null);
@@ -136,10 +202,18 @@ function Dashboard({ currentUser }) {
   const [errors, setErrors] = useState({});
   const [isLoading, setIsLoading] = useState(true);
 
-  const filters = useMemo(
-    () => getDashboardPeriodFilters(period),
-    [period]
+  const baseFilters = useMemo(
+    () => getDashboardPeriodFilters(period, getTodayGregorianDate(), customRange),
+    [period, customRange]
   );
+  const activeRange = rangeHistory.length
+    ? rangeHistory[rangeHistory.length - 1]
+    : { ...baseFilters, level: period === 'custom' ? 'custom' : baseFilters.groupBy };
+  const filters = useMemo(() => ({
+    fromDate: activeRange.fromDate,
+    toDate: activeRange.toDate,
+    groupBy: activeRange.groupBy,
+  }), [activeRange.fromDate, activeRange.toDate, activeRange.groupBy]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -221,6 +295,62 @@ function Dashboard({ currentUser }) {
 
   const currencyCode = financeData?.baseCurrencyCode || 'AFN';
   const trendPoints = financeData?.trends?.points || [];
+  const isCustomRange = period === 'custom';
+  const canDrillDown = activeRange.groupBy !== 'day';
+
+  function handlePeriodChange(nextPeriod) {
+    setRangeHistory([]);
+    setPeriod(nextPeriod);
+  }
+
+  function handleDrillDown(point) {
+    if (!canDrillDown) return;
+    const range = getBucketRange(point, activeRange.groupBy, activeRange);
+    if (range.fromDate > range.toDate) return;
+    const nextGroupBy = activeRange.groupBy === 'month' ? 'week' : 'day';
+    setRangeHistory((previous) => [...previous, {
+      ...range,
+      groupBy: nextGroupBy,
+      level: nextGroupBy,
+    }]);
+  }
+
+  useEffect(() => {
+    if (isCustomRange && customRange.fromDate && customRange.toDate && customRange.fromDate > customRange.toDate) return;
+    const handleKeyDown = (event) => {
+      if (event.key !== 'Backspace' || rangeHistory.length === 0) return;
+      const target = event.target;
+      const isTyping = target instanceof HTMLElement && (
+        target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+      );
+      if (isTyping) return;
+      event.preventDefault();
+      setRangeHistory((previous) => previous.slice(0, -1));
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [rangeHistory.length, isCustomRange, customRange.fromDate, customRange.toDate]);
+
+  async function handleInvoiceToggle(sale) {
+    if (openInvoiceId === sale.id) {
+      setOpenInvoiceId(null);
+      setInvoiceDetails(null);
+      return;
+    }
+    setOpenInvoiceId(sale.id);
+    setInvoiceDetails(null);
+    setInvoiceDetailsLoading(true);
+    try {
+      const api = window.hesabyar?.sales?.getDocumentDetails;
+      if (typeof api !== 'function') throw new Error('سرویس جزئیات فاکتور در دسترس نیست.');
+      const result = await api(sale.id);
+      setInvoiceDetails((current) => openInvoiceId === sale.id ? result : result);
+    } catch (error) {
+      setInvoiceDetails({ error: error?.message || 'دریافت جزئیات فاکتور ناموفق بود.' });
+    } finally {
+      setInvoiceDetailsLoading(false);
+    }
+  }
   const maxRevenue = Math.max(
     1,
     ...trendPoints.map((point) => Number(point.revenue || 0))
@@ -237,13 +367,13 @@ function Dashboard({ currentUser }) {
     metrics.push({
       id: 'revenue',
       title: 'درآمد ثبت‌شده',
-      value: formatMoney(financeData.performance.revenue, currencyCode),
+      value: formatMoney(financeData.performance.revenue),
       icon: 'sales',
     });
     metrics.push({
       id: 'profit',
       title: 'سود خالص',
-      value: formatMoney(financeData.performance.netProfit, currencyCode),
+      value: formatMoney(financeData.performance.netProfit),
       icon: 'profit',
     });
   }
@@ -260,7 +390,7 @@ function Dashboard({ currentUser }) {
     metrics.push({
       id: 'cash-in',
       title: 'ورودی نقدی و بانکی',
-      value: formatMoney(financeData.cashFlow.inflow, currencyCode),
+      value: formatMoney(financeData.cashFlow.inflow),
       icon: 'payment',
     });
   }
@@ -273,7 +403,7 @@ function Dashboard({ currentUser }) {
           <select
             id="dashboard-period"
             value={period}
-            onChange={(event) => setPeriod(event.target.value)}
+            onChange={(event) => handlePeriodChange(event.target.value)}
           >
             {PERIOD_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -281,7 +411,33 @@ function Dashboard({ currentUser }) {
               </option>
             ))}
           </select>
-          <span>
+          {period === 'custom' && (
+            <div className="dashboard-custom-range">
+              <label>
+                <span>از تاریخ</span>
+                <PersianDatePicker
+                  value={customRange.fromDate ? toGregorianDate(customRange.fromDate) : ''}
+                  onChange={(date) => setCustomRange((current) => ({ ...current, fromDate: date ? toGregorianDate(date) : '' }))}
+                  maxDate={customRange.toDate ? new Date(customRange.toDate) : new Date()}
+                  placeholder="تاریخ شروع"
+                />
+              </label>
+              <label>
+                <span>تا تاریخ</span>
+                <PersianDatePicker
+                  value={customRange.toDate ? toGregorianDate(customRange.toDate) : ''}
+                  onChange={(date) => setCustomRange((current) => ({ ...current, toDate: date ? toGregorianDate(date) : '' }))}
+                  minDate={customRange.fromDate ? new Date(customRange.fromDate) : undefined}
+                  maxDate={new Date()}
+                  placeholder="تاریخ پایان"
+                />
+              </label>
+              {customRange.fromDate && customRange.toDate && customRange.fromDate > customRange.toDate && (
+                <span className="dashboard-range-error" role="alert">تاریخ شروع نباید بعد از تاریخ پایان باشد.</span>
+              )}
+            </div>
+          )}
+          <span className="dashboard-range-label">
             {formatPersianDate(filters.fromDate, 'DD MMM YYYY')}
             {' تا '}
             {formatPersianDate(filters.toDate, 'DD MMM YYYY')}
@@ -336,37 +492,72 @@ function Dashboard({ currentUser }) {
               </span>
             </div>
 
-            {financeData && trendPoints.length > 0 ? (
-              <div className="dashboard-chart">
-                <div className="dashboard-chart-values" aria-hidden="true">
-                  <span>{formatNumber(maxRevenue, { locale: 'fa-AF' })}</span>
-                  <span>{formatNumber(maxRevenue * 0.66, { locale: 'fa-AF' })}</span>
-                  <span>{formatNumber(maxRevenue * 0.33, { locale: 'fa-AF' })}</span>
-                  <span>۰</span>
+            {financeData && trendPoints.length > 0 && !(isCustomRange && filters.fromDate > filters.toDate) ? (
+              <div className="dashboard-chart-frame" dir="ltr">
+                {rangeHistory.length > 0 && (
+                  <button type="button" className="dashboard-chart-back" onClick={() => setRangeHistory((previous) => previous.slice(0, -1))}>
+                    بازگشت به نمودار قبلی
+                  </button>
+                )}
+                <div className="dashboard-chart-context" dir="rtl">
+                  {activeRange.groupBy === 'month' ? 'نمای ماهانه' : activeRange.groupBy === 'week' ? 'نمای هفتگی' : 'نمای روزانه'}
+                  {rangeHistory.length > 0 ? ' · برای بازگشت Backspace را بزنید' : ''}
                 </div>
-                <div className="dashboard-chart-content">
-                  <div className="dashboard-chart-grid">
-                    <span></span><span></span><span></span><span></span>
+                {isCustomRange ? (
+                  <div className="dashboard-line-chart" role="img" aria-label="نمودار خطی درآمد ثبت‌شده">
+                    <svg viewBox={`0 0 ${Math.max(320, trendPoints.length * 58)} 220`} preserveAspectRatio="none">
+                      <polyline
+                        points={trendPoints.map((point, index) => {
+                          const width = Math.max(320, trendPoints.length * 58);
+                          const x = trendPoints.length === 1 ? width / 2 : 18 + index * ((width - 36) / (trendPoints.length - 1));
+                          const y = 188 - (Number(point.revenue || 0) / maxRevenue) * 160;
+                          return `${x},${y}`;
+                        }).join(' ')}
+                        fill="none" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round"
+                      />
+                      {trendPoints.map((point, index) => {
+                        const width = Math.max(320, trendPoints.length * 58);
+                        const x = trendPoints.length === 1 ? width / 2 : 18 + index * ((width - 36) / (trendPoints.length - 1));
+                        const y = 188 - (Number(point.revenue || 0) / maxRevenue) * 160;
+                        const label = activeRange.groupBy === 'month'
+                          ? formatPersianDate(point.bucketStart, 'MMM YYYY')
+                          : formatPersianDate(point.bucketStart, 'DD MMM');
+                        return <g key={point.bucketStart}>
+                          <title>{`${formatPersianDate(point.bucketStart, 'DD MMM YYYY')} · ${formatMoney(point.revenue)}`}</title>
+                          <circle cx={x} cy={y} r="5" fill="currentColor" />
+                          <text x={x} y="211" textAnchor="middle" fontSize="10" fill="currentColor">{label}</text>
+                        </g>;
+                      })}
+                    </svg>
                   </div>
-                  <div className="dashboard-chart-columns">
-                    {trendPoints.map((point) => {
-                      const revenue = Number(point.revenue || 0);
-                      const height = revenue > 0
-                        ? Math.max(2, (revenue / maxRevenue) * 100)
-                        : 0;
-                      return (
-                        <div className="dashboard-chart-column" key={point.bucketStart}>
-                          <div
-                            className="dashboard-chart-bar"
-                            style={{ height: `${height}%` }}
-                            title={`${formatPersianDate(point.bucketStart, 'DD MMM YYYY')}: ${formatMoney(revenue, currencyCode)}`}
-                          ></div>
-                          <span>{formatPersianDate(point.bucketStart, 'DD MMM')}</span>
-                        </div>
-                      );
-                    })}
+                ) : (
+                  <div className="dashboard-chart-scroll">
+                    <div className="dashboard-chart-columns" style={{ '--dashboard-chart-columns': trendPoints.length }}>
+                      {trendPoints.map((point) => {
+                        const revenue = Number(point.revenue || 0);
+                        const height = revenue > 0 ? Math.max(2, (revenue / maxRevenue) * 100) : 0;
+                        const label = activeRange.groupBy === 'month'
+                          ? formatPersianDate(point.bucketStart, 'MMM')
+                          : formatPersianDate(point.bucketStart, 'DD MMM');
+                        return (
+                          <div className="dashboard-chart-column" key={point.bucketStart}>
+                            <button
+                              type="button"
+                              className="dashboard-chart-bar"
+                              style={{ height: `${height}%` }}
+                              disabled={!canDrillDown}
+                              onClick={() => handleDrillDown(point)}
+                              aria-label={`${label}، درآمد ${formatMoney(revenue)}، مشاهده جزئیات`}
+                              title={`${formatPersianDate(point.bucketStart, 'DD MMM YYYY')}: ${formatMoney(revenue)}`}
+                            />
+                            <span title={label}>{label}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
+                <div className="dashboard-chart-unit" dir="rtl">مبالغ به افغانی</div>
               </div>
             ) : (
               <EmptyState
@@ -396,7 +587,7 @@ function Dashboard({ currentUser }) {
                   <span>{item.title}</span>
                   <strong>
                     {formatNumber(item.value, { locale: 'fa-AF' })}
-                    <small>{currencyCode}</small>
+                    <small>افغانی</small>
                   </strong>
                 </div>
               ))}
@@ -457,7 +648,7 @@ function Dashboard({ currentUser }) {
             <div className="dashboard-card-header">
               <div>
                 <h2>کالاهای پرفروش</h2>
-                <p>مجموع مقدار ثبت‌شده در فاکتورهای فروش</p>
+                <p>مقدار خالص فروش پس از کسر برگشت از فروش</p>
               </div>
             </div>
             {topProducts.length > 0 ? (
@@ -493,7 +684,7 @@ function Dashboard({ currentUser }) {
               />
             )}
             <p className="dashboard-data-note">
-              مقدارها بر اساس واحد پایه کالا هستند و برگشت فروش از این جمع کسر نشده است.
+              مقدارها بر اساس واحد پایه کالا و پس از کسر برگشت‌های ثبت‌نهایی‌شده محاسبه شده‌اند.
             </p>
           </section>
         </div>
