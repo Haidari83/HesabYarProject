@@ -198,7 +198,7 @@ function ApplicationShell({
             breadcrumbs={currentPage.breadcrumbs}
           >
             {activePageId === 'dashboard' ? (
-              <Dashboard />
+              <Dashboard currentUser={currentUser} />
             ) : activePageId === 'product-list' ? (
               <ProductList currentUser={currentUser} />
             ) : activePageId === 'categories' ? (

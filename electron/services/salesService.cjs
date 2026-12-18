@@ -3303,6 +3303,109 @@ function getSalesDocuments(
 }
 
 
+// دریافت خلاصه فروش موردنیاز داشبورد اصلی
+function getSalesDashboardSummary(database, actor, filters = {}) {
+  assertPermission(database, actor, 'sales.documents.view');
+
+  if (!filters || typeof filters !== 'object' || Array.isArray(filters)) {
+    throw new Error('فیلترهای داشبورد فروش معتبر نیستند.');
+  }
+
+  const fromDate = filters.fromDate
+    ? validateSalesDate(filters.fromDate)
+    : null;
+  const toDate = filters.toDate
+    ? validateSalesDate(filters.toDate)
+    : null;
+
+  if (fromDate && toDate && fromDate > toDate) {
+    throw new Error('تاریخ شروع داشبورد فروش نمی‌تواند بعد از تاریخ پایان باشد.');
+  }
+
+  const dateConditions = [];
+  const parameters = [];
+  if (fromDate) {
+    dateConditions.push('document.document_date >= ?');
+    parameters.push(fromDate);
+  }
+  if (toDate) {
+    dateConditions.push('document.document_date <= ?');
+    parameters.push(toDate);
+  }
+  const dateClause = dateConditions.length
+    ? `AND ${dateConditions.join(' AND ')}`
+    : '';
+
+  // فهرست فاکتورها از همان سرویس اصلی فروش و فقط با وضعیت ثبت‌نهایی‌شده دریافت می‌شود.
+  const salesPage = getSalesDocuments(database, actor, {
+    status: 'posted',
+    fromDate: fromDate || undefined,
+    toDate: toDate || undefined,
+    limit: 5,
+    offset: 0,
+  });
+
+  // مقدار فروش کالا از گردش واقعی اقلام فاکتورهای فروش ثبت‌نهایی‌شده محاسبه می‌شود.
+  // مقدارها در دیتابیس با مقیاس یک میلیون ذخیره شده‌اند.
+  const topProductRows = database.prepare(`
+    SELECT
+      item.product_id AS id,
+      item.product_code_snapshot AS code,
+      item.product_name_snapshot AS name,
+      SUM(item.base_quantity_scaled) AS quantityScaled,
+      COUNT(DISTINCT document.id) AS invoiceCount,
+      unit.name AS unitName,
+      unit.symbol AS unitSymbol,
+      product.base_quantity_decimal_places AS decimalPlaces
+    FROM inventory_document_items AS item
+    JOIN inventory_documents AS document
+      ON document.id = item.document_id
+    LEFT JOIN products AS product
+      ON product.id = item.product_id
+    LEFT JOIN units AS unit
+      ON unit.id = product.base_unit_id
+    WHERE document.document_type = 'sale'
+      AND document.status = 'posted'
+      ${dateClause}
+    GROUP BY
+      item.product_id,
+      item.product_code_snapshot,
+      item.product_name_snapshot,
+      unit.name,
+      unit.symbol,
+      product.base_quantity_decimal_places
+    ORDER BY quantityScaled DESC, name COLLATE NOCASE ASC
+    LIMIT 5
+  `).all(...parameters);
+
+  const topProducts = topProductRows.map((row) => {
+    const quantityScaled = Number(row.quantityScaled || 0);
+    if (!Number.isSafeInteger(quantityScaled) || quantityScaled < 0) {
+      throw new Error(`مقدار فروش کالای «${row.name}» خارج از محدوده مجاز است.`);
+    }
+
+    return {
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      quantityScaled,
+      soldQuantity: quantityScaled / 1_000_000,
+      invoiceCount: Number(row.invoiceCount || 0),
+      unitName: row.unitName || '',
+      unitSymbol: row.unitSymbol || '',
+      decimalPlaces: Number(row.decimalPlaces ?? 2),
+    };
+  });
+
+  return {
+    fromDate,
+    toDate,
+    invoiceCount: salesPage.totalCount,
+    recentSales: salesPage.documents,
+    topProducts,
+  };
+}
+
 // دریافت جزئیات یک فاکتور فروش
 function getSalesDocumentDetails(
   database,
@@ -3741,5 +3844,6 @@ module.exports = {
   createSalesDraft,
   postSalesDocument,
   getSalesDocuments,
+  getSalesDashboardSummary,
   getSalesDocumentDetails,
 };

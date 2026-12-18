@@ -88,6 +88,7 @@ const {
   createSalesDraft,
   postSalesDocument,
   getSalesDocuments,
+  getSalesDashboardSummary,
   getSalesDocumentDetails,
 } = require('./services/salesService.cjs');
 
@@ -1279,6 +1280,16 @@ function registerIpcHandlers() {
         filters
       );
 
+    }
+  );
+
+
+  // دریافت خلاصه واقعی فروش برای داشبورد اصلی
+  ipcMain.handle(
+    'sales:dashboard:summary:get',
+    (event, filters) => {
+      const actor = requireAuthenticatedSession(event);
+      return getSalesDashboardSummary(database, actor, filters);
     }
   );
 

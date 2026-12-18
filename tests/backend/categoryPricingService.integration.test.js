@@ -200,7 +200,8 @@ describe('قواعد سود پلکانی دسته‌بندی', () => {
     const options = getSalesFormOptions(
       database,
       admin,
-      '2026-12-18T00:00:00.000Z'
+      // قیمت دستی محصول باید تا لحظه‌ای پس از ایجاد آن ارزیابی شود.
+      new Date(Date.now() + 60_000).toISOString()
     );
     const salesProduct = options.products.find((item) => item.id === product.id);
     const listedBaseUnit = salesProduct.productUnits.find((unit) => unit.isBaseUnit);
