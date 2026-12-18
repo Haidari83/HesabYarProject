@@ -266,13 +266,12 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
     });
 
     fireEvent.keyDown(window, { key: 'Backspace' });
-    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(4));
-    expect(bridge.finance.getDashboardData.mock.calls[3][0]).toMatchObject({
-      fromDate: expect.any(String),
-      toDate: expect.any(String),
-      groupBy: 'week',
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /بازگشت به نمودار قبلی/ })).not.toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /بازگشت به نمودار قبلی/ })).not.toBeInTheDocument();
+    // بازگشت به بازه اصلی از داده‌های اصلی داشبورد استفاده می‌کند و درخواست تکراری نمی‌فرستد.
+    expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('نمای هفتگی')).toBeInTheDocument();
   });
 
   it('برای کاربری که مجوز بخش‌ها را ندارد، API آن بخش‌ها را فراخوانی نمی‌کند', async () => {
