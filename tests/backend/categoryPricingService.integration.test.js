@@ -107,7 +107,8 @@ describe('قواعد سود پلکانی دسته‌بندی', () => {
     const options = getSalesFormOptions(
       database,
       admin,
-      '2026-12-18T00:00:00.000Z'
+      // زمان واقعی پس از ایجاد قیمت؛ قیمت‌های دارای effective_at بعد از نیمه‌شب نیز در آزمون معتبر می‌مانند.
+      new Date(Date.now() + 60_000).toISOString()
     );
     const listedProduct = options.products.find((item) => item.id === product.id);
     expect(listedProduct.unitCosts).toEqual(expect.arrayContaining([
