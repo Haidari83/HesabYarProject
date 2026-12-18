@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import PersianDatePicker from '../../components/ui/PersianDatePicker';
 
 import Alert from '../../components/ui/Alert';
@@ -11,6 +11,7 @@ import {
   getTodayGregorianDate,
   getAfghanSolarYearStartGregorian,
   toGregorianDate,
+  toPersianDate,
 } from '../../utils/dateUtils';
 import './dashboard.css';
 
@@ -35,10 +36,14 @@ function daysBetween(fromDate, toDate) {
 function getDashboardPeriodFilters(period, today = getTodayGregorianDate(), customRange = {}) {
   const [year, month, day] = today.split('-').map(Number);
   if (period === 'custom') {
+    const fromDate = customRange.fromDate || today;
+    const toDate = customRange.toDate || today;
     return {
-      fromDate: customRange.fromDate || today,
-      toDate: customRange.toDate || today,
-      groupBy: 'day',
+      fromDate,
+      toDate,
+      groupBy: customRange.fromDate && customRange.toDate && fromDate <= toDate
+        ? getCustomGroupBy(fromDate, toDate)
+        : 'day',
     };
   }
   if (period === 'year') {
@@ -195,6 +200,7 @@ function Dashboard({ currentUser }) {
   const [openInvoiceId, setOpenInvoiceId] = useState(null);
   const [invoiceDetails, setInvoiceDetails] = useState(null);
   const [invoiceDetailsLoading, setInvoiceDetailsLoading] = useState(false);
+  const invoiceRequestRef = useRef(0);
   const [refreshKey, setRefreshKey] = useState(0);
   const [financeData, setFinanceData] = useState(null);
   const [salesData, setSalesData] = useState(null);
@@ -217,6 +223,16 @@ function Dashboard({ currentUser }) {
 
   useEffect(() => {
     let isCurrent = true;
+
+    if (period === 'custom' && (
+      !customRange.fromDate || !customRange.toDate || customRange.fromDate > customRange.toDate
+    )) {
+      setIsLoading(false);
+      setFinanceData(null);
+      setSalesData(null);
+      setErrors({});
+      return () => { isCurrent = false; };
+    }
 
     async function loadSection(name, enabled, loader) {
       if (!enabled) return { name, data: null, error: '' };
@@ -291,6 +307,9 @@ function Dashboard({ currentUser }) {
     canViewSales,
     canViewInventory,
     currentUser?.id,
+    period,
+    customRange.fromDate,
+    customRange.toDate,
   ]);
 
   const currencyCode = financeData?.baseCurrencyCode || 'AFN';
@@ -333,10 +352,13 @@ function Dashboard({ currentUser }) {
 
   async function handleInvoiceToggle(sale) {
     if (openInvoiceId === sale.id) {
+      invoiceRequestRef.current += 1;
       setOpenInvoiceId(null);
       setInvoiceDetails(null);
+      setInvoiceDetailsLoading(false);
       return;
     }
+    const requestId = ++invoiceRequestRef.current;
     setOpenInvoiceId(sale.id);
     setInvoiceDetails(null);
     setInvoiceDetailsLoading(true);
@@ -344,11 +366,13 @@ function Dashboard({ currentUser }) {
       const api = window.hesabyar?.sales?.getDocumentDetails;
       if (typeof api !== 'function') throw new Error('سرویس جزئیات فاکتور در دسترس نیست.');
       const result = await api(sale.id);
-      setInvoiceDetails((current) => openInvoiceId === sale.id ? result : result);
+      if (invoiceRequestRef.current === requestId) setInvoiceDetails(result);
     } catch (error) {
-      setInvoiceDetails({ error: error?.message || 'دریافت جزئیات فاکتور ناموفق بود.' });
+      if (invoiceRequestRef.current === requestId) {
+        setInvoiceDetails({ error: error?.message || 'دریافت جزئیات فاکتور ناموفق بود.' });
+      }
     } finally {
-      setInvoiceDetailsLoading(false);
+      if (invoiceRequestRef.current === requestId) setInvoiceDetailsLoading(false);
     }
   }
   const maxRevenue = Math.max(
@@ -416,19 +440,19 @@ function Dashboard({ currentUser }) {
               <label>
                 <span>از تاریخ</span>
                 <PersianDatePicker
-                  value={customRange.fromDate ? toGregorianDate(customRange.fromDate) : ''}
+                  value={customRange.fromDate ? toPersianDate(customRange.fromDate) : ''}
                   onChange={(date) => setCustomRange((current) => ({ ...current, fromDate: date ? toGregorianDate(date) : '' }))}
-                  maxDate={customRange.toDate ? new Date(customRange.toDate) : new Date()}
+                  maxDate={toPersianDate(getTodayGregorianDate())}
                   placeholder="تاریخ شروع"
                 />
               </label>
               <label>
                 <span>تا تاریخ</span>
                 <PersianDatePicker
-                  value={customRange.toDate ? toGregorianDate(customRange.toDate) : ''}
+                  value={customRange.toDate ? toPersianDate(customRange.toDate) : ''}
                   onChange={(date) => setCustomRange((current) => ({ ...current, toDate: date ? toGregorianDate(date) : '' }))}
-                  minDate={customRange.fromDate ? new Date(customRange.fromDate) : undefined}
-                  maxDate={new Date()}
+                  minDate={customRange.fromDate ? toPersianDate(customRange.fromDate) : undefined}
+                  maxDate={toPersianDate(getTodayGregorianDate())}
                   placeholder="تاریخ پایان"
                 />
               </label>
@@ -619,15 +643,56 @@ function Dashboard({ currentUser }) {
               </thead>
               <tbody>
                 {(salesData.recentSales || []).map((sale) => (
-                  <tr key={sale.id}>
-                    <td>{sale.documentNumber}</td>
-                    <td>{sale.customerName || 'مشتری عمومی'}</td>
-                    <td>{formatPersianDate(sale.documentDate, 'DD MMM YYYY')}</td>
-                    <td>{formatInvoiceTotal(sale.totalsByCurrency)}</td>
-                    <td>
-                      <span className="dashboard-status posted">ثبت نهایی</span>
-                    </td>
-                  </tr>
+                  <Fragment key={sale.id}>
+                    <tr>
+                      <td>
+                        <button
+                          type="button"
+                          className="dashboard-invoice-toggle"
+                          aria-expanded={openInvoiceId === sale.id}
+                          aria-controls={`dashboard-invoice-${sale.id}`}
+                          onClick={() => handleInvoiceToggle(sale)}
+                        >
+                          {sale.documentNumber}
+                        </button>
+                      </td>
+                      <td>{sale.customerName || 'مشتری عمومی'}</td>
+                      <td>{formatPersianDate(sale.documentDate, 'DD MMM YYYY')}</td>
+                      <td>{formatInvoiceTotal(sale.totalsByCurrency)}</td>
+                      <td><span className="dashboard-status posted">ثبت نهایی</span></td>
+                    </tr>
+                    {openInvoiceId === sale.id && (
+                      <tr className="dashboard-invoice-details-row">
+                        <td colSpan={5}>
+                          <div id={`dashboard-invoice-${sale.id}`} className="dashboard-invoice-details" role="region" aria-label={`جزئیات فاکتور ${sale.documentNumber}`}>
+                            {invoiceDetailsLoading ? (
+                              <p role="status">در حال دریافت جزئیات فاکتور...</p>
+                            ) : invoiceDetails?.error ? (
+                              <p role="alert">{invoiceDetails.error}</p>
+                            ) : invoiceDetails?.id === sale.id ? (
+                              <>
+                                <div className="dashboard-invoice-meta">
+                                  <span>مشتری: {invoiceDetails.customerName || 'مشتری عمومی'}</span>
+                                  <span>تاریخ: {formatPersianDate(invoiceDetails.documentDate, 'DD MMM YYYY')}</span>
+                                  <span>تعداد ردیف: {formatNumber(invoiceDetails.items?.length || 0, { locale: 'fa-AF' })}</span>
+                                </div>
+                                <div className="dashboard-invoice-items">
+                                  {(invoiceDetails.items || []).map((item) => (
+                                    <div className="dashboard-invoice-item" key={item.id}>
+                                      <span>{item.productName}</span>
+                                      <span>{formatQuantity(item.quantity, item.unitSymbol || item.unitName)}</span>
+                                      <strong>{formatMoney(item.lineTotal)} </strong>
+                                    </div>
+                                  ))}
+                                </div>
+                                {invoiceDetails.notes && <p className="dashboard-invoice-notes">یادداشت: {invoiceDetails.notes}</p>}
+                              </>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))}
                 {(salesData.recentSales || []).length === 0 && (
                   <tr>
