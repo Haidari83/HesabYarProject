@@ -52,6 +52,22 @@ function createDashboardBridge() {
       }),
     },
     sales: {
+      getDocumentDetails: vi.fn().mockResolvedValue({
+        id: 'sale-1',
+        documentNumber: 'SAL-0001',
+        documentDate: '2026-11-28',
+        customerName: 'مشتری واقعی',
+        items: [
+          {
+            id: 'sale-item-1',
+            productName: 'برنج آزمایشی',
+            quantity: 2,
+            unitName: 'کیلوگرام',
+            unitSymbol: 'kg',
+            lineTotal: 130,
+          },
+        ],
+      }),
       getDashboardSummary: vi.fn().mockResolvedValue({
         invoiceCount: 2,
         recentSales: [
@@ -159,6 +175,23 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
         groupBy: 'day',
       })
     );
+  });
+
+  it('جزئیات فاکتور را به‌صورت آکاردئونی باز می‌کند و واحد پول افغانی را متنی نشان می‌دهد', async () => {
+    const user = userEvent.setup();
+    render(<Dashboard currentUser={adminUser} />);
+
+    const invoiceButton = await screen.findByRole('button', { name: 'SAL-0001' });
+    expect(screen.getByText(/130 افغانی/)).toBeInTheDocument();
+    expect(screen.queryByText('؋')).not.toBeInTheDocument();
+
+    await user.click(invoiceButton);
+    expect(await screen.findByText('برنج آزمایشی')).toBeInTheDocument();
+    expect(bridge.sales.getDocumentDetails).toHaveBeenCalledWith('sale-1');
+    expect(invoiceButton).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(invoiceButton);
+    expect(invoiceButton).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('بازه گزارش را تغییر می‌دهد و داده‌ها را دوباره از سرویس‌ها می‌گیرد', async () => {
