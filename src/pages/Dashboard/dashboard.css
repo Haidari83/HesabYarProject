@@ -506,3 +506,72 @@
     text-align: left;
   }
 }
+
+/* نوار بازه گزارش و به‌روزرسانی داده‌ها */
+.dashboard-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 15px;
+  border: 1px solid var(--dashboard-border);
+  border-radius: 10px;
+  background: var(--dashboard-surface);
+}
+
+.dashboard-toolbar-period {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--dashboard-muted);
+  font-size: 12px;
+}
+
+.dashboard-toolbar-period label {
+  color: var(--dashboard-text);
+  font-weight: 600;
+}
+
+.dashboard-toolbar-period select {
+  min-width: 125px;
+  padding: 7px 10px;
+  border: 1px solid var(--dashboard-border);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--dashboard-text);
+  font: inherit;
+}
+
+.dashboard-toolbar-period span {
+  font-size: 11px;
+}
+
+.dashboard-refresh-button {
+  padding: 8px 13px;
+  border: 1px solid var(--dashboard-border);
+  border-radius: 7px;
+  background: #f8fafc;
+  color: var(--dashboard-primary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dashboard-refresh-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dashboard-data-note {
+  margin: 14px 0 0;
+  color: var(--dashboard-muted);
+  font-size: 10px;
+  line-height: 1.8;
+}
+
+.dashboard-status.posted {
+  background-color: #ecfdf5;
+  color: #047857;
+}
