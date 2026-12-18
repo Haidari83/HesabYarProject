@@ -919,6 +919,33 @@ describe('موتور حسابداری یکپارچه', () => {
     });
     expect(repairedReport.balanceSheet.difference).toBe(0);
     expect(repairedReport.trialBalance.difference).toBe(0);
+
+    // اگر پس از مهاجرت هم نگاشت به حساب درآمد تغییر داده شود، ثبت فروش تازه باید متوقف شود.
+    const guardedDraft = createSalesDraft(database, admin, {
+      documentDate: '2026-12-15',
+      customerName: 'مشتری آزمون جلوگیری از نگاشت نادرست',
+      customerPartyId: 'customer-cogs-classification',
+      items: [{
+        productId: product.id,
+        productUnitId,
+        quantity: '1',
+        unitPrice: '70',
+        currencyCode: 'AFN',
+      }],
+    });
+    database.prepare(`
+      UPDATE account_mappings
+      SET account_id = 'account-4101'
+      WHERE mapping_key = 'cost_of_goods_sold'
+    `).run();
+    expect(() => postSalesDocument(database, admin, guardedDraft.id))
+      .toThrow(/باید از نوع/);
+    expect(database.prepare(
+      'SELECT status FROM inventory_documents WHERE id = ?'
+    ).get(guardedDraft.id)?.status).toBe('draft');
+    expect(database.prepare(
+      'SELECT COUNT(*) AS total FROM inventory_movements WHERE document_id = ?'
+    ).get(guardedDraft.id).total).toBe(0);
   });
 
   it('تفاوت نرخ ارز در زمان تسویه دریافتنی را به سود تحقق‌یافته تبدیل می‌کند', () => {
