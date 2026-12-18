@@ -247,6 +247,7 @@ function FinanceDashboard({
   const [quickAction, setQuickAction] = useState('');
   const [isOperationsOpen, setIsOperationsOpen] = useState(false);
   const operationsToggleRef = useRef(null);
+  const operationsPanelRef = useRef(null);
   const [voucher, setVoucher] = useState(getEmptyVoucher('income'));
   const [isSaving, setIsSaving] = useState(false);
   const [requiresExcessConfirmation, setRequiresExcessConfirmation] = useState(false);
@@ -258,6 +259,8 @@ function FinanceDashboard({
 
   useEffect(() => {
     if (!isOperationsOpen) return undefined;
+
+    operationsPanelRef.current?.querySelector('button:not([disabled])')?.focus();
 
     const handleOperationsKeyDown = (event) => {
       if (event.key !== 'Escape') return;
@@ -1493,8 +1496,10 @@ function FinanceDashboard({
 
           <div className="finance-unified__operations-fab">
             <div
+              ref={operationsPanelRef}
               id="finance-unified-operations-panel"
               className={'finance-unified__operations-panel' + (isOperationsOpen ? ' is-open' : '')}
+              role="group"
               aria-hidden={!isOperationsOpen}
               aria-label="گزینه‌های عملیات مالی"
             >
