@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
@@ -245,6 +245,9 @@ function FinanceDashboard({
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [quickAction, setQuickAction] = useState('');
+  const [isOperationsOpen, setIsOperationsOpen] = useState(false);
+  const operationsToggleRef = useRef(null);
+  const operationsPanelRef = useRef(null);
   const [voucher, setVoucher] = useState(getEmptyVoucher('income'));
   const [isSaving, setIsSaving] = useState(false);
   const [requiresExcessConfirmation, setRequiresExcessConfirmation] = useState(false);
@@ -253,6 +256,22 @@ function FinanceDashboard({
   const [detailView, setDetailView] = useState(initialView || '');
   const [ledger, setLedger] = useState(null);
   const [isLedgerLoading, setIsLedgerLoading] = useState(false);
+
+  useEffect(() => {
+    if (!isOperationsOpen) return undefined;
+
+    operationsPanelRef.current?.querySelector('button:not([disabled])')?.focus();
+
+    const handleOperationsKeyDown = (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setIsOperationsOpen(false);
+      operationsToggleRef.current?.focus();
+    };
+
+    window.addEventListener('keydown', handleOperationsKeyDown);
+    return () => window.removeEventListener('keydown', handleOperationsKeyDown);
+  }, [isOperationsOpen]);
 
   const activeLocations = useMemo(
     () => (dashboard?.position?.cashLocations || []).filter((item) => item.isActive),
@@ -1429,7 +1448,6 @@ function FinanceDashboard({
                 <span>{card.label}</span>
                 <strong>{formatMoney(card.value, baseCurrency)}</strong>
                 <small>{card.note}</small>
-                <span className="finance-unified__kpi-link">مشاهده گزارش ←</span>
               </button>
             ))}
           </section>
@@ -1476,23 +1494,43 @@ function FinanceDashboard({
             </article>
           </section>
 
-          <section className="finance-unified__operations">
-            <div>
-              <h2>عملیات مالی</h2>
-              <p>هر عملیات در دفتر حسابداری با ماهیت صحیح خود ثبت می‌شود.</p>
-            </div>
-            {canCreateTransactions ? (
-              <div className="finance-unified__operation-buttons">
-                <Button onClick={() => openOperation('receive')}>↓ پول گرفتم</Button>
-                <Button onClick={() => openOperation('pay')} variant="secondary">↑ پول دادم</Button>
-                <Button onClick={() => openOperation('income')} variant="secondary">+ ثبت درآمد</Button>
-                <Button onClick={() => openOperation('expense')} variant="secondary">− ثبت هزینه</Button>
-                <Button onClick={() => openOperation('transfer')} variant="secondary">↔ انتقال بین صندوق‌ها</Button>
+          <div className="finance-unified__operations-fab">
+            <div
+              ref={operationsPanelRef}
+              id="finance-unified-operations-panel"
+              className={'finance-unified__operations-panel' + (isOperationsOpen ? ' is-open' : '')}
+              role="group"
+              aria-hidden={!isOperationsOpen}
+              aria-label="گزینه‌های عملیات مالی"
+            >
+              <div>
+                <h2>عملیات مالی</h2>
+                <p>هر عملیات در دفتر حسابداری با ماهیت صحیح خود ثبت می‌شود.</p>
               </div>
-            ) : (
-              <span className="finance-unified__muted">برای ثبت عملیات، مجوز ثبت تراکنش مالی لازم است.</span>
-            )}
-          </section>
+              {canCreateTransactions ? (
+                <div className="finance-unified__operation-buttons" role="group" aria-label="انتخاب عملیات مالی">
+                  <Button onClick={() => { setIsOperationsOpen(false); openOperation('receive'); }}>↓ پول گرفتم</Button>
+                  <Button onClick={() => { setIsOperationsOpen(false); openOperation('pay'); }} variant="secondary">↑ پول دادم</Button>
+                  <Button onClick={() => { setIsOperationsOpen(false); openOperation('income'); }} variant="secondary">+ ثبت درآمد</Button>
+                  <Button onClick={() => { setIsOperationsOpen(false); openOperation('expense'); }} variant="secondary">− ثبت هزینه</Button>
+                  <Button onClick={() => { setIsOperationsOpen(false); openOperation('transfer'); }} variant="secondary">↔ انتقال بین صندوق‌ها</Button>
+                </div>
+              ) : (
+                <span className="finance-unified__muted">برای ثبت عملیات، مجوز ثبت تراکنش مالی لازم است.</span>
+              )}
+            </div>
+            <button
+              ref={operationsToggleRef}
+              type="button"
+              className="finance-unified__operations-toggle"
+              aria-expanded={isOperationsOpen}
+              aria-controls="finance-unified-operations-panel"
+              aria-label={isOperationsOpen ? 'بستن عملیات مالی' : 'باز کردن عملیات مالی'}
+              onClick={() => setIsOperationsOpen((open) => !open)}
+            >
+              <span aria-hidden="true">{isOperationsOpen ? '−' : '+'}</span>
+            </button>
+          </div>
 
           {(canAccounts || canJournal || canMoney || canReports) && (
             <section className="finance-unified__tools">
