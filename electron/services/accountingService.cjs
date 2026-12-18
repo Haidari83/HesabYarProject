@@ -2771,6 +2771,26 @@ function getFinancialReports(database, actor, filters = {}, options = {}) {
   };
 }
 
+// تاریخ شروع ماه شمسی افغانستان را برای یک تاریخ میلادی محاسبه می‌کند.
+function getAfghanSolarMonthStart(dateValue) {
+  const referenceDate = new Date(`${dateValue}T12:00:00.000Z`);
+  const parts = new Intl.DateTimeFormat('en-US-u-ca-persian-nu-latn', {
+    timeZone: 'Asia/Kabul',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(referenceDate);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const solarDay = Number(values.day);
+  if (!Number.isInteger(solarDay) || solarDay < 1 || solarDay > 31) {
+    throw new Error('تاریخ ماه شمسی برای گروه‌بندی نمودار معتبر نیست.');
+  }
+
+  const monthStart = new Date(`${dateValue}T00:00:00.000Z`);
+  monthStart.setUTCDate(monthStart.getUTCDate() - solarDay + 1);
+  return monthStart.toISOString().slice(0, 10);
+}
+
 function getDashboardAnalytics(database, actor, filters = {}) {
   assertPermission(database, actor, 'finance.overview.view');
 
@@ -2814,7 +2834,8 @@ function getDashboardAnalytics(database, actor, filters = {}) {
       )
     `,
 
-    month: `strftime('%Y-%m-01', entry.entry_date)`,
+    // برای ماه شمسی، ردیف‌ها ابتدا روزانه خوانده و در ادامه با تقویم Asia/Kabul تجمیع می‌شوند.
+    month: `date(entry.entry_date)`,
   };
 
   const bucketExpression = bucketExpressions[groupBy];
@@ -2886,7 +2907,23 @@ function getDashboardAnalytics(database, actor, filters = {}) {
 
   `).all(fromDate, toDate);
 
-  const pointsByBucket = new Map(rows.map((row) => [row.bucketStart, row]));
+  const pointsByBucket = new Map();
+  for (const row of rows) {
+    const bucketStart = groupBy === 'month'
+      ? getAfghanSolarMonthStart(row.bucketStart)
+      : row.bucketStart;
+    const accumulated = pointsByBucket.get(bucketStart) || {
+      revenueScaled: 0,
+      expenseScaled: 0,
+      cashInflowScaled: 0,
+      cashOutflowScaled: 0,
+    };
+    accumulated.revenueScaled += Number(row.revenueScaled || 0);
+    accumulated.expenseScaled += Number(row.expenseScaled || 0);
+    accumulated.cashInflowScaled += Number(row.cashInflowScaled || 0);
+    accumulated.cashOutflowScaled += Number(row.cashOutflowScaled || 0);
+    pointsByBucket.set(bucketStart, accumulated);
+  }
   const startCursor = new Date(fromDate + 'T00:00:00.000Z');
   const endCursor = new Date(toDate + 'T00:00:00.000Z');
   const completeBucketKeys = new Set();
@@ -2902,7 +2939,7 @@ function getDashboardAnalytics(database, actor, filters = {}) {
       weekStart.setUTCDate(weekStart.getUTCDate() - daysSinceSaturday);
       bucketKey = weekStart.toISOString().slice(0, 10);
     } else if (groupBy === 'month') {
-      bucketKey = isoDate.slice(0, 7) + '-01';
+      bucketKey = getAfghanSolarMonthStart(isoDate);
     }
 
     completeBucketKeys.add(bucketKey);
