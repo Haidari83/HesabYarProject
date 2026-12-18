@@ -10,6 +10,7 @@ import {
   formatPersianDate,
   getTodayGregorianDate,
   getAfghanSolarYearStartGregorian,
+  getAfghanSolarMonthRange,
   toGregorianDate,
   toPersianDate,
 } from '../../utils/dateUtils';
@@ -74,8 +75,8 @@ function getBucketRange(point, groupBy, currentRange) {
   let end = start;
   if (groupBy === 'week') end = addDays(start, 6);
   if (groupBy === 'month') {
-    const [year, month] = start.split('-').map(Number);
-    end = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+    const solarMonth = getAfghanSolarMonthRange(start);
+    end = solarMonth.toDate;
   }
   return {
     fromDate: start < currentRange.fromDate ? currentRange.fromDate : start,
