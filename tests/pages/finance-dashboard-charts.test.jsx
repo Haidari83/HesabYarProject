@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import FinanceDashboardCharts from '../../src/pages/Finance/FinanceDashboardCharts';
+
+afterEach(cleanup);
 
 function makeDashboard(overrides = {}) {
   return {
