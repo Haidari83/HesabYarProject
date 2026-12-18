@@ -185,6 +185,9 @@ function Dashboard({ currentUser }) {
   const invoiceRequestRef = useRef(0);
   const [refreshKey, setRefreshKey] = useState(0);
   const [financeData, setFinanceData] = useState(null);
+  const [trendData, setTrendData] = useState(null);
+  const [trendError, setTrendError] = useState('');
+  const [isTrendLoading, setIsTrendLoading] = useState(false);
   const [salesData, setSalesData] = useState(null);
   const [stockData, setStockData] = useState(null);
   const [errors, setErrors] = useState({});
@@ -194,10 +197,11 @@ function Dashboard({ currentUser }) {
     () => getDashboardPeriodFilters(period, getTodayGregorianDate(), customRange),
     [period, customRange]
   );
+  const filters = baseFilters;
   const activeRange = rangeHistory.length
     ? rangeHistory[rangeHistory.length - 1]
     : { ...baseFilters, level: period === 'custom' ? 'custom' : baseFilters.groupBy };
-  const filters = useMemo(() => ({
+  const chartFilters = useMemo(() => ({
     fromDate: activeRange.fromDate,
     toDate: activeRange.toDate,
     groupBy: activeRange.groupBy,
@@ -211,6 +215,7 @@ function Dashboard({ currentUser }) {
     )) {
       setIsLoading(false);
       setFinanceData(null);
+      setTrendData(null);
       setSalesData(null);
       setErrors({});
       return () => { isCurrent = false; };
@@ -271,6 +276,8 @@ function Dashboard({ currentUser }) {
       );
 
       setFinanceData(nextData.finance);
+      setTrendData(nextData.finance?.trends || null);
+      setTrendError('');
       setSalesData(nextData.sales);
       setStockData(nextData.inventory);
       setErrors(nextErrors);
@@ -294,12 +301,43 @@ function Dashboard({ currentUser }) {
     customRange.toDate,
   ]);
 
-  const trendPoints = financeData?.trends?.points || [];
+  // پیمایش نمودار فقط داده روند را دوباره می‌گیرد؛ شاخص‌ها، فاکتورها و کالاها در بازه اصلی می‌مانند.
+  useEffect(() => {
+    if (rangeHistory.length === 0 || !canViewFinance) return undefined;
+
+    let isCurrent = true;
+    async function loadTrendDetail() {
+      setIsTrendLoading(true);
+      setTrendError('');
+      try {
+        const api = window.hesabyar?.finance?.getDashboardData;
+        if (typeof api !== 'function') {
+          throw new Error('سرویس نمودار درآمد در دسترس نیست.');
+        }
+        const result = await api(chartFilters);
+        if (isCurrent) setTrendData(result?.trends || { points: [] });
+      } catch (error) {
+        if (isCurrent) {
+          setTrendError(error?.message || 'دریافت جزئیات نمودار ناموفق بود.');
+          setTrendData({ points: [] });
+        }
+      } finally {
+        if (isCurrent) setIsTrendLoading(false);
+      }
+    }
+
+    void loadTrendDetail();
+    return () => { isCurrent = false; };
+  }, [chartFilters, rangeHistory.length, canViewFinance]);
+
+  const trendPoints = trendData?.points || [];
   const isCustomRange = period === 'custom';
   const canDrillDown = activeRange.groupBy !== 'day';
 
   function handlePeriodChange(nextPeriod) {
     setRangeHistory([]);
+    setTrendData(null);
+    setTrendError('');
     setPeriod(nextPeriod);
   }
 
@@ -504,6 +542,8 @@ function Dashboard({ currentUser }) {
                     بازگشت به نمودار قبلی
                   </button>
                 )}
+                {isTrendLoading && <p className="dashboard-chart-loading" role="status">در حال دریافت جزئیات نمودار...</p>}
+                {trendError && <p className="dashboard-chart-error" role="alert">{trendError}</p>}
                 <div className="dashboard-chart-context" dir="rtl">
                   {activeRange.groupBy === 'month' ? 'نمای ماهانه' : activeRange.groupBy === 'week' ? 'نمای هفتگی' : 'نمای روزانه'}
                   {rangeHistory.length > 0 ? ' · برای بازگشت Backspace را بزنید' : ''}
