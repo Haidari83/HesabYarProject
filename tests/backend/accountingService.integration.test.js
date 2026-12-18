@@ -129,7 +129,7 @@ describe('موتور حسابداری یکپارچه', () => {
 
   it('روند ماهانه داشبورد را بر اساس مرز ماه‌های شمسی افغانستان گروه‌بندی می‌کند', () => {
     const incomeAccount = createCustomAccount(database, admin, {
-      accountType: 'revenue',
+      accountType: 'income',
       name: 'درآمد آزمون تقویم شمسی',
     });
     const cash = getMoneyLocations(database, admin)[0];
