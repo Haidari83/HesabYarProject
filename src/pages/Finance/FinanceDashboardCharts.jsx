@@ -21,6 +21,8 @@ function formatMoney(value, currencyLabel) {
 
 function formatAxisValue(value) {
   const absolute = Math.abs(value);
+  if (absolute >= 1_000_000_000_000) return formatNumber(value / 1_000_000_000_000, 1) + ' تریلیون';
+  if (absolute >= 1_000_000_000) return formatNumber(value / 1_000_000_000, 1) + ' میلیارد';
   if (absolute >= 1_000_000) return formatNumber(value / 1_000_000, 1) + ' میلیون';
   if (absolute >= 1_000) return formatNumber(value / 1_000, 1) + ' هزار';
   return formatNumber(value, 0);
@@ -28,8 +30,8 @@ function formatAxisValue(value) {
 
 function getNiceScale(values) {
   const finiteValues = values.map(Number).filter(Number.isFinite);
-  const minimum = Math.min(0, ...finiteValues);
-  const maximum = Math.max(0, ...finiteValues);
+  const minimum = finiteValues.reduce((current, value) => Math.min(current, value), 0);
+  const maximum = finiteValues.reduce((current, value) => Math.max(current, value), 0);
   const rawRange = maximum - minimum || 1;
   const roughStep = rawRange / 5;
   const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep)));
