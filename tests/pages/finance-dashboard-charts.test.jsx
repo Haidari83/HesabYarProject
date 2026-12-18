@@ -91,8 +91,8 @@ describe('FinanceDashboardCharts', () => {
     const { container } = render(<FinanceDashboardCharts data={makeDashboard()}/>);
     const cashBar = screen.getByRole('img', { name: /پول موجود/ });
 
-    expect(cashBar).toHaveAttribute('title', expect.stringContaining('افغانی'));
-    expect(container.querySelector('.finance-unified__legend')).toHaveTextContent('۱٬۲۵۰٬۰۰۰ افغانی');
+    expect(cashBar.getAttribute('title')).toContain('افغانی');
+    expect(container.querySelectorAll('.finance-unified__legend')[2]).toHaveTextContent('۱٬۲۵۰٬۰۰۰ افغانی');
     expect(cashBar).toHaveAttribute('dir', 'ltr');
   });
 });
