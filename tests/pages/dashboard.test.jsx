@@ -182,7 +182,7 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
     render(<Dashboard currentUser={adminUser} />);
 
     const invoiceButton = await screen.findByRole('button', { name: 'SAL-0001' });
-    expect(screen.getByText(/130 افغانی/)).toBeInTheDocument();
+    expect(screen.getByText(/۱۳۰ افغانی/)).toBeInTheDocument();
     expect(screen.queryByText('؋')).not.toBeInTheDocument();
 
     await user.click(invoiceButton);
