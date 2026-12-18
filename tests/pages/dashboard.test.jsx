@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import Dashboard from '../../src/pages/Dashboard/Dashboard.jsx';
@@ -186,7 +186,7 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
     expect(screen.queryByText('؋')).not.toBeInTheDocument();
 
     await user.click(invoiceButton);
-    expect(await screen.findByText('برنج آزمایشی')).toBeInTheDocument();
+    expect(await screen.findByText(/تعداد ردیف:/)).toBeInTheDocument();
     expect(bridge.sales.getDocumentDetails).toHaveBeenCalledWith('sale-1');
     expect(invoiceButton).toHaveAttribute('aria-expanded', 'true');
 
@@ -241,6 +241,33 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
       fromDate: expectedSolarYearStart,
       toDate: today,
     });
+  });
+
+  it('با کلیک روی ستون هفتگی وارد جزئیات روزانه می‌شود و Backspace بازه قبلی را بازیابی می‌کند', async () => {
+    const user = userEvent.setup();
+    render(<Dashboard currentUser={adminUser} />);
+
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(1));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'بازه گزارش' }), 'month');
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(2));
+
+    const weekBar = screen.getByRole('button', { name: /مشاهده جزئیات/ });
+    await user.click(weekBar);
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(3));
+    expect(bridge.finance.getDashboardData.mock.calls[2][0]).toMatchObject({
+      fromDate: '2026-11-28',
+      toDate: '2026-12-04',
+      groupBy: 'day',
+    });
+
+    fireEvent.keyDown(window, { key: 'Backspace' });
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(4));
+    expect(bridge.finance.getDashboardData.mock.calls[3][0]).toMatchObject({
+      fromDate: expect.any(String),
+      toDate: expect.any(String),
+      groupBy: 'week',
+    });
+    expect(screen.getByRole('button', { name: /بازگشت به نمودار قبلی/ })).toBeInTheDocument();
   });
 
   it('برای کاربری که مجوز بخش‌ها را ندارد، API آن بخش‌ها را فراخوانی نمی‌کند', async () => {
