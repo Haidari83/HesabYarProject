@@ -223,6 +223,7 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
     monthStartDate.setUTCDate(monthStartDate.getUTCDate() - 29);
     const expectedMonthStart = monthStartDate.toISOString().slice(0, 10);
     const expectedSolarYearStart = getAfghanSolarYearStartGregorian(today);
+    expect(getAfghanSolarYearStartGregorian('2026-12-18')).toBe('2026-03-21');
 
     render(<Dashboard currentUser={adminUser} />);
     await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(1));
