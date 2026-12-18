@@ -126,6 +126,51 @@ function createTestProduct(name = 'کالای آزمون') {
 }
 
 describe('موتور حسابداری یکپارچه', () => {
+
+  it('روند ماهانه داشبورد را بر اساس مرز ماه‌های شمسی افغانستان گروه‌بندی می‌کند', () => {
+    const incomeAccount = createCustomAccount(database, admin, {
+      accountType: 'income',
+      name: 'درآمد آزمون تقویم شمسی',
+    });
+    const cash = getMoneyLocations(database, admin)[0];
+
+    createFinancialVoucher(database, admin, {
+      transactionType: 'owner_contribution',
+      entryDate: '2026-03-20',
+      moneyLocationId: cash.id,
+      amount: '1000',
+      memo: 'تأمین وجه آزمون تقویم',
+    });
+    createFinancialVoucher(database, admin, {
+      transactionType: 'income',
+      entryDate: '2026-03-21',
+      moneyLocationId: cash.id,
+      categoryAccountId: incomeAccount.id,
+      amount: '100',
+      memo: 'درآمد اول حمل',
+    });
+    createFinancialVoucher(database, admin, {
+      transactionType: 'income',
+      entryDate: '2026-04-21',
+      moneyLocationId: cash.id,
+      categoryAccountId: incomeAccount.id,
+      amount: '200',
+      memo: 'درآمد اول ثور',
+    });
+
+    const dashboard = getDashboardData(database, admin, {
+      fromDate: '2026-03-21',
+      toDate: '2026-04-21',
+      groupBy: 'month',
+    });
+
+    expect(dashboard.trends.points.map((point) => point.bucketStart)).toEqual([
+      '2026-03-21',
+      '2026-04-21',
+    ]);
+    expect(dashboard.trends.points.map((point) => point.revenue)).toEqual([100, 200]);
+  });
+
   it('پایگاه داده نسخه ۲ را بدون حذف اطلاعات تا آخرین نسخه مهاجرت می‌دهد', () => {
     // ستون‌های نسخه‌های ۵ و ۶ حذف می‌شوند تا هر دو مهاجرت افزایشی آزمایش شوند.
     database.exec('ALTER TABLE journal_entries DROP COLUMN loan_id');

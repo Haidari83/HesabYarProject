@@ -20,6 +20,71 @@ export function getTodayGregorianDate(now = new Date()) {
 }
 
 // تبدیل تاریخ میلادی به تاریخ شمسی افغانستان
+
+/**
+ * تاریخ شروع سال شمسی افغانستان را به تاریخ میلادی قابل‌استفاده در API تبدیل می‌کند.
+ * ورودی today باید تاریخ میلادی YYYY-MM-DD بر اساس Asia/Kabul باشد.
+ */
+export function getAfghanSolarYearStartGregorian(today = getTodayGregorianDate()) {
+  const persianToday = toPersianDate(today);
+  if (!persianToday?.isValid) {
+    throw new Error('تاریخ امروز برای محاسبه شروع سال شمسی معتبر نیست.');
+  }
+
+  const yearStart = new DateObject({
+    year: persianToday.year,
+    month: 1,
+    day: 1,
+    calendar: persianCalendar,
+    locale: persianAfghanistan,
+  });
+
+  return yearStart
+    .convert(gregorianCalendar, gregorianEnglish)
+    .format('YYYY-MM-DD');
+}
+
+/**
+ * محدوده دقیق یک ماه شمسی افغانستان را برای یک تاریخ میلادی برمی‌گرداند.
+ * خروجی برای فیلترهای API به‌صورت میلادی YYYY-MM-DD است.
+ */
+export function getAfghanSolarMonthRange(gregorianDate) {
+  const selected = toPersianDate(gregorianDate);
+  if (!selected?.isValid) {
+    throw new Error('تاریخ برای محاسبه ماه شمسی معتبر نیست.');
+  }
+
+  const monthStart = new DateObject({
+    year: selected.year,
+    month: selected.month.number,
+    day: 1,
+    calendar: persianCalendar,
+    locale: persianAfghanistan,
+  }).convert(gregorianCalendar, gregorianEnglish).format('YYYY-MM-DD');
+
+  const [year, month, day] = monthStart.split('-').map(Number);
+  const cursor = new Date(Date.UTC(year, month - 1, day));
+  for (let offset = 1; offset <= 32; offset += 1) {
+    const candidate = new Date(cursor);
+    candidate.setUTCDate(candidate.getUTCDate() + offset);
+    const candidateDate = candidate.toISOString().slice(0, 10);
+    const candidatePersian = toPersianDate(candidateDate);
+    if (
+      candidatePersian.year !== selected.year ||
+      candidatePersian.month.number !== selected.month.number
+    ) {
+      const end = new Date(candidate);
+      end.setUTCDate(end.getUTCDate() - 1);
+      return {
+        fromDate: monthStart,
+        toDate: end.toISOString().slice(0, 10),
+      };
+    }
+  }
+
+  throw new Error('پایان ماه شمسی افغانستان محاسبه نشد.');
+}
+
 export function toPersianDate(gregorianDate) {
   if (!gregorianDate) return null;
   return new DateObject({ date: gregorianDate, format: 'YYYY-MM-DD' })

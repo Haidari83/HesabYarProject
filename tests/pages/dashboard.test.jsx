@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import Dashboard from '../../src/pages/Dashboard/Dashboard.jsx';
+import { getTodayGregorianDate, getAfghanSolarYearStartGregorian, getAfghanSolarMonthRange } from '../../src/utils/dateUtils.js';
 
 afterEach(() => {
   cleanup();
@@ -51,6 +52,22 @@ function createDashboardBridge() {
       }),
     },
     sales: {
+      getDocumentDetails: vi.fn().mockResolvedValue({
+        id: 'sale-1',
+        documentNumber: 'SAL-0001',
+        documentDate: '2026-11-28',
+        customerName: 'مشتری واقعی',
+        items: [
+          {
+            id: 'sale-item-1',
+            productName: 'برنج آزمایشی',
+            quantity: 2,
+            unitName: 'کیلوگرام',
+            unitSymbol: 'kg',
+            lineTotal: 130,
+          },
+        ],
+      }),
       getDashboardSummary: vi.fn().mockResolvedValue({
         invoiceCount: 2,
         recentSales: [
@@ -160,6 +177,23 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
     );
   });
 
+  it('جزئیات فاکتور را به‌صورت آکاردئونی باز می‌کند و واحد پول افغانی را متنی نشان می‌دهد', async () => {
+    const user = userEvent.setup();
+    render(<Dashboard currentUser={adminUser} />);
+
+    const invoiceButton = await screen.findByRole('button', { name: 'SAL-0001' });
+    expect(screen.getByText(/۱۳۰ افغانی/)).toBeInTheDocument();
+    expect(screen.queryByText('؋')).not.toBeInTheDocument();
+
+    await user.click(invoiceButton);
+    expect(await screen.findByText(/تعداد ردیف:/)).toBeInTheDocument();
+    expect(bridge.sales.getDocumentDetails).toHaveBeenCalledWith('sale-1');
+    expect(invoiceButton).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(invoiceButton);
+    expect(invoiceButton).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('بازه گزارش را تغییر می‌دهد و داده‌ها را دوباره از سرویس‌ها می‌گیرد', async () => {
     const user = userEvent.setup();
     render(<Dashboard currentUser={adminUser} />);
@@ -180,6 +214,64 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
     expect(bridge.finance.getDashboardData.mock.calls[1][0]).toMatchObject({
       groupBy: 'month',
     });
+  });
+
+  it('۳۰ روز تقویمی اخیر و سال شمسی افغانستان را دقیق به سرویس ارسال می‌کند', async () => {
+    const user = userEvent.setup();
+    const today = getTodayGregorianDate();
+    const monthStartDate = new Date(`${today}T00:00:00.000Z`);
+    monthStartDate.setUTCDate(monthStartDate.getUTCDate() - 29);
+    const expectedMonthStart = monthStartDate.toISOString().slice(0, 10);
+    const expectedSolarYearStart = getAfghanSolarYearStartGregorian(today);
+    expect(getAfghanSolarYearStartGregorian('2026-12-18')).toBe('2026-03-21');
+    expect(getAfghanSolarMonthRange('2026-04-05')).toEqual({
+      fromDate: '2026-03-21',
+      toDate: '2026-04-20',
+    });
+
+    render(<Dashboard currentUser={adminUser} />);
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(1));
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'بازه گزارش' }), 'month');
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(2));
+    expect(bridge.finance.getDashboardData.mock.calls[1][0]).toMatchObject({
+      fromDate: expectedMonthStart,
+      toDate: today,
+      groupBy: 'week',
+    });
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'بازه گزارش' }), 'year');
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(3));
+    expect(bridge.finance.getDashboardData.mock.calls[2][0]).toMatchObject({
+      fromDate: expectedSolarYearStart,
+      toDate: today,
+    });
+  });
+
+  it('با کلیک روی ستون هفتگی وارد جزئیات روزانه می‌شود و Backspace بازه قبلی را بازیابی می‌کند', async () => {
+    const user = userEvent.setup();
+    render(<Dashboard currentUser={adminUser} />);
+
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(1));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'بازه گزارش' }), 'month');
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(2));
+
+    const weekBar = screen.getByRole('button', { name: /مشاهده جزئیات/ });
+    await user.click(weekBar);
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(3));
+    expect(bridge.finance.getDashboardData.mock.calls[2][0]).toMatchObject({
+      fromDate: '2026-11-28',
+      toDate: '2026-12-04',
+      groupBy: 'day',
+    });
+
+    fireEvent.keyDown(window, { key: 'Backspace' });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /بازگشت به نمودار قبلی/ })).not.toBeInTheDocument();
+    });
+    // بازگشت به بازه اصلی از داده‌های اصلی داشبورد استفاده می‌کند و درخواست تکراری نمی‌فرستد.
+    expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('نمای هفتگی')).toBeInTheDocument();
   });
 
   it('برای کاربری که مجوز بخش‌ها را ندارد، API آن بخش‌ها را فراخوانی نمی‌کند', async () => {

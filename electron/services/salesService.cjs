@@ -3347,41 +3347,75 @@ function getSalesDashboardSummary(database, actor, filters = {}) {
 
   // مقدار فروش کالا از گردش واقعی اقلام فاکتورهای فروش ثبت‌نهایی‌شده محاسبه می‌شود.
   // مقدارها در دیتابیس با مقیاس یک میلیون ذخیره شده‌اند.
+  // فروش خالص کالا با کسر برگشت‌های ثبت‌نهایی‌شده در همان بازه گزارش محاسبه می‌شود.
+  // برگشت به ردیف فروش اصلی متصل است؛ بنابراین نام و واحد کالا از snapshot همان فروش خوانده می‌شود.
   const topProductRows = database.prepare(`
+    WITH product_movements AS (
+      SELECT
+        item.product_id AS id,
+        item.product_code_snapshot AS code,
+        item.product_name_snapshot AS name,
+        item.base_quantity_scaled AS quantityScaled,
+        document.id AS invoiceId,
+        unit.name AS unitName,
+        unit.symbol AS unitSymbol,
+        product.base_quantity_decimal_places AS decimalPlaces
+      FROM inventory_document_items AS item
+      JOIN inventory_documents AS document
+        ON document.id = item.document_id
+      LEFT JOIN products AS product
+        ON product.id = item.product_id
+      LEFT JOIN units AS unit
+        ON unit.id = product.base_unit_id
+      WHERE document.document_type = 'sale'
+        AND document.status = 'posted'
+        ${dateClause}
+
+      UNION ALL
+
+      SELECT
+        source_item.product_id AS id,
+        source_item.product_code_snapshot AS code,
+        source_item.product_name_snapshot AS name,
+        -returned.returned_base_quantity_scaled AS quantityScaled,
+        NULL AS invoiceId,
+        unit.name AS unitName,
+        unit.symbol AS unitSymbol,
+        product.base_quantity_decimal_places AS decimalPlaces
+      FROM sales_return_item_links AS returned
+      JOIN inventory_documents AS return_document
+        ON return_document.id = returned.return_document_id
+       AND return_document.document_type = 'sales_return'
+       AND return_document.status = 'posted'
+      JOIN inventory_document_items AS source_item
+        ON source_item.id = returned.source_sale_item_id
+      LEFT JOIN products AS product
+        ON product.id = source_item.product_id
+      LEFT JOIN units AS unit
+        ON unit.id = product.base_unit_id
+      WHERE 1 = 1
+        ${dateClause.replaceAll('document.document_date', 'return_document.document_date')}
+    )
     SELECT
-      item.product_id AS id,
-      item.product_code_snapshot AS code,
-      item.product_name_snapshot AS name,
-      SUM(item.base_quantity_scaled) AS quantityScaled,
-      COUNT(DISTINCT document.id) AS invoiceCount,
-      unit.name AS unitName,
-      unit.symbol AS unitSymbol,
-      product.base_quantity_decimal_places AS decimalPlaces
-    FROM inventory_document_items AS item
-    JOIN inventory_documents AS document
-      ON document.id = item.document_id
-    LEFT JOIN products AS product
-      ON product.id = item.product_id
-    LEFT JOIN units AS unit
-      ON unit.id = product.base_unit_id
-    WHERE document.document_type = 'sale'
-      AND document.status = 'posted'
-      ${dateClause}
-    GROUP BY
-      item.product_id,
-      item.product_code_snapshot,
-      item.product_name_snapshot,
-      unit.name,
-      unit.symbol,
-      product.base_quantity_decimal_places
+      id,
+      code,
+      name,
+      SUM(quantityScaled) AS quantityScaled,
+      COUNT(DISTINCT invoiceId) AS invoiceCount,
+      unitName,
+      unitSymbol,
+      decimalPlaces
+    FROM product_movements
+    GROUP BY id, code, name, unitName, unitSymbol, decimalPlaces
+    HAVING SUM(quantityScaled) > 0
     ORDER BY quantityScaled DESC, name COLLATE NOCASE ASC
     LIMIT 5
-  `).all(...parameters);
+  `).all(...parameters, ...parameters);
 
   const topProducts = topProductRows.map((row) => {
     const quantityScaled = Number(row.quantityScaled || 0);
     if (!Number.isSafeInteger(quantityScaled) || quantityScaled < 0) {
-      throw new Error(`مقدار فروش کالای «${row.name}» خارج از محدوده مجاز است.`);
+      throw new Error(`مقدار خالص فروش کالای «${row.name}» خارج از محدوده مجاز است.`);
     }
 
     return {
