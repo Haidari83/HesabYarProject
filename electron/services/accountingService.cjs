@@ -1777,14 +1777,20 @@ function getJournalEntries(database, actor, filters = {}) {
           FROM journal_lines AS line
           JOIN chart_of_accounts AS account ON account.id = line.account_id
           WHERE line.journal_entry_id = entry.id
-            AND account.account_type = 'revenue'
+            AND account.id = (
+              SELECT account_id FROM account_mappings
+              WHERE mapping_key = 'sales_revenue' LIMIT 1
+            )
         ), entry.total_debit_base_scaled)
         WHEN entry.event_type = 'sales.return.settlement' THEN COALESCE((
           SELECT SUM(CASE WHEN line.side = 'debit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END)
           FROM journal_lines AS line
           JOIN chart_of_accounts AS account ON account.id = line.account_id
           WHERE line.journal_entry_id = entry.id
-            AND account.code = '4102'
+            AND account.id = (
+              SELECT account_id FROM account_mappings
+              WHERE mapping_key = 'sales_returns' LIMIT 1
+            )
         ), entry.total_debit_base_scaled)
         WHEN entry.event_type IN (
           'inventory.purchase', 'inventory.opening',
@@ -1794,7 +1800,10 @@ function getJournalEntries(database, actor, filters = {}) {
           FROM journal_lines AS line
           JOIN chart_of_accounts AS account ON account.id = line.account_id
           WHERE line.journal_entry_id = entry.id
-            AND account.code = '1105'
+            AND account.id = (
+              SELECT account_id FROM account_mappings
+              WHERE mapping_key = 'inventory' LIMIT 1
+            )
         ), entry.total_debit_base_scaled)
         ELSE entry.total_debit_base_scaled
       END AS totalBaseScaled,
