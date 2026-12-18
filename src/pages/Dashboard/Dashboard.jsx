@@ -330,7 +330,7 @@ function Dashboard({ currentUser }) {
     return () => { isCurrent = false; };
   }, [chartFilters, rangeHistory.length, canViewFinance]);
 
-  const trendPoints = trendData?.points || [];
+  const trendPoints = (rangeHistory.length > 0 ? trendData?.points : financeData?.trends?.points) || [];
   const isCustomRange = period === 'custom';
   const canDrillDown = activeRange.groupBy !== 'day';
 
@@ -543,7 +543,7 @@ function Dashboard({ currentUser }) {
                   </button>
                 )}
                 {isTrendLoading && <p className="dashboard-chart-loading" role="status">در حال دریافت جزئیات نمودار...</p>}
-                {trendError && <p className="dashboard-chart-error" role="alert">{trendError}</p>}
+                {rangeHistory.length > 0 && trendError && <p className="dashboard-chart-error" role="alert">{trendError}</p>}
                 <div className="dashboard-chart-context" dir="rtl">
                   {activeRange.groupBy === 'month' ? 'نمای ماهانه' : activeRange.groupBy === 'week' ? 'نمای هفتگی' : 'نمای روزانه'}
                   {rangeHistory.length > 0 ? ' · برای بازگشت Backspace را بزنید' : ''}
