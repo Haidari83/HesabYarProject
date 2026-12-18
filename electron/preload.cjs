@@ -401,6 +401,13 @@ contextBridge.exposeInMainWorld('hesabyar', {
         filters
       ),
 
+    // دریافت داده‌های واقعی فروش برای داشبورد اصلی
+    getDashboardSummary: (filters) =>
+      ipcRenderer.invoke(
+        'sales:dashboard:summary:get',
+        filters
+      ),
+
 
     // دریافت جزئیات یک فاکتور فروش
     getDocumentDetails: (documentId) =>
