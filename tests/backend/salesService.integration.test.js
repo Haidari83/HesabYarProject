@@ -45,6 +45,7 @@ const {
   createSalesDraft,
   postSalesDocument,
   getSalesDocuments,
+  getSalesDashboardSummary,
   getSalesDocumentDetails,
 } = salesService;
 
@@ -1935,6 +1936,121 @@ describe('سرویس فروش حساب‌یار', () => {
         side: 'debit',
         money_location_id: 'money-location-main-afn',
       });
+    }
+  );
+
+
+  it(
+    'خلاصه داشبورد را فقط از فاکتورهای فروش ثبت‌نهایی‌شده و اقلام واقعی SQLite می‌سازد',
+    () => {
+      const admin = createInitialAdmin(database, adminInput).user;
+      const category = createCategory(database, admin, {
+        name: 'کالاهای آزمون داشبورد',
+        description: 'آزمون داده‌های داشبورد فروش',
+      });
+      const unit = database.prepare(
+        "SELECT id FROM units WHERE code = 'KG' AND is_active = 1 LIMIT 1"
+      ).get();
+      const product = createProduct(database, admin, {
+        name: 'برنج داشبوردی',
+        categoryId: category.id,
+        baseUnitId: unit.id,
+        unitOptions: [],
+        prices: [
+          { unitId: unit.id, currencyCode: 'AFN', priceType: 'purchase', unitPrice: '40' },
+          { unitId: unit.id, currencyCode: 'AFN', priceType: 'sale', unitPrice: '65' },
+        ],
+      });
+      const productUnit = product.units.find((item) => item.isBaseUnit);
+
+      const purchaseDraft = createInventoryEntryDraft(database, admin, {
+        documentType: 'purchase',
+        documentDate: '2026-11-27',
+        hasOutstandingBalance: true,
+        paymentAmount: '0',
+        paymentCurrencyCode: 'AFN',
+        paymentAccountId: 'account-1101',
+        items: [{
+          productId: product.id,
+          productUnitId: productUnit.productUnitId,
+          quantity: '10',
+          unitPrice: '40',
+          currencyCode: 'AFN',
+        }],
+      });
+      postInventoryDocument(database, admin, purchaseDraft.id);
+
+      const customer = createSalesTestCustomer(admin, 'مشتری داشبورد');
+      const postedDraft = createSalesDraft(database, admin, {
+        documentDate: '2026-11-28',
+        customerName: 'مشتری داشبورد',
+        customerPartyId: customer.id,
+        items: [{
+          productId: product.id,
+          productUnitId: productUnit.productUnitId,
+          quantity: '2',
+          unitPrice: '65',
+          currencyCode: 'AFN',
+        }],
+      });
+      postSalesDocument(database, admin, postedDraft.id);
+
+      // پیش‌نویس فروش نباید در تعداد یا مقدار فروش ثبت‌شده وارد شود.
+      const unpostedDraft = createSalesDraft(database, admin, {
+        documentDate: '2026-11-29',
+        customerName: 'مشتری پیش‌نویس',
+        customerPartyId: createSalesTestCustomer(admin, 'مشتری پیش‌نویس').id,
+        items: [{
+          productId: product.id,
+          productUnitId: productUnit.productUnitId,
+          quantity: '3',
+          unitPrice: '65',
+          currencyCode: 'AFN',
+        }],
+      });
+
+      const summary = getSalesDashboardSummary(database, admin, {
+        fromDate: '2026-11-01',
+        toDate: '2026-11-30',
+      });
+
+      expect(summary.invoiceCount).toBe(1);
+      expect(summary.recentSales).toHaveLength(1);
+      expect(summary.recentSales[0]).toMatchObject({
+        id: postedDraft.id,
+        documentNumber: postedDraft.documentNumber,
+        status: 'posted',
+        customerName: 'مشتری داشبورد',
+      });
+      expect(summary.topProducts).toEqual([
+        expect.objectContaining({
+          id: product.id,
+          code: product.code,
+          name: 'برنج داشبوردی',
+          quantityScaled: 2_000_000,
+          soldQuantity: 2,
+          invoiceCount: 1,
+          unitName: expect.any(String),
+        }),
+      ]);
+      expect(summary.recentSales.some((sale) => sale.id === unpostedDraft.id)).toBe(false);
+
+      const outsideRange = getSalesDashboardSummary(database, admin, {
+        fromDate: '2026-12-01',
+        toDate: '2026-12-31',
+      });
+      expect(outsideRange.invoiceCount).toBe(0);
+      expect(outsideRange.recentSales).toHaveLength(0);
+      expect(outsideRange.topProducts).toHaveLength(0);
+
+      const restrictedUser = {
+        id: 'dashboard-sales-restricted',
+        role: 'user',
+      };
+      expect(() => getSalesDashboardSummary(database, restrictedUser, {
+        fromDate: '2026-11-01',
+        toDate: '2026-11-30',
+      })).toThrow('برای انجام این عملیات مجوز لازم را نداری.');
     }
   );
 
