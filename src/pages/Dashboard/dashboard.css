@@ -649,6 +649,20 @@
   white-space: nowrap;
 }
 
+.dashboard-chart-loading,
+.dashboard-chart-error {
+  margin: 0 0 8px;
+  font-size: 11px;
+}
+
+.dashboard-chart-loading {
+  color: var(--dashboard-muted);
+}
+
+.dashboard-chart-error {
+  color: #b91c1c;
+}
+
 .dashboard-chart-context,
 .dashboard-chart-unit {
   margin: 0 0 8px;
