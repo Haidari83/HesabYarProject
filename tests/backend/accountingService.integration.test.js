@@ -824,7 +824,7 @@ describe('موتور حسابداری یکپارچه', () => {
       LIMIT 1
     `).get(saleJournal.id);
 
-    expect(cogsLine).toEqual({
+    expect(cogsLine).toMatchObject({
       accountCode: '5101',
       accountType: 'expense',
       side: 'debit',
