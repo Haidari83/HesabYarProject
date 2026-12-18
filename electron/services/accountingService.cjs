@@ -146,16 +146,33 @@ function getAccount(database, code) {
   return row;
 }
 
-function getMappedAccountCode(database, mappingKey) {
+function getMappedAccountCode(database, mappingKey, expectations = {}) {
   const row = database.prepare(`
-    SELECT account.code
+    SELECT
+      account.code,
+      account.account_type AS accountType,
+      account.normal_side AS normalSide,
+      account.is_active AS isActive,
+      account.is_postable AS isPostable
     FROM account_mappings AS mapping
     JOIN chart_of_accounts AS account ON account.id = mapping.account_id
     WHERE mapping.mapping_key = ?
     LIMIT 1
   `).get(mappingKey);
 
-  if (!row) throw new Error(`نگاشت حسابداری «${mappingKey}» تعریف نشده است.`);
+  if (!row || Number(row.isActive) !== 1 || Number(row.isPostable) !== 1) {
+    throw new Error(`نگاشت حسابداری «${mappingKey}» تعریف نشده، غیرفعال یا غیرقابل ثبت است.`);
+  }
+  if (expectations.accountType && row.accountType !== expectations.accountType) {
+    throw new Error(
+      `حساب نگاشت‌شده «${mappingKey}» باید از نوع «${expectations.accountType}» باشد؛ برای جلوگیری از ثبت اشتباه سود و زیان، عملیات متوقف شد.`
+    );
+  }
+  if (expectations.normalSide && row.normalSide !== expectations.normalSide) {
+    throw new Error(
+      `ماهیت حساب نگاشت‌شده «${mappingKey}» باید «${expectations.normalSide}» باشد.`
+    );
+  }
   return row.code;
 }
 
@@ -1133,7 +1150,7 @@ function postInventoryDocumentAccounting(database, actor, document, validatedIte
   } else if (document.document_type === 'sales_return') {
     // این سند فقط بهای موجودی را بازمی‌گرداند؛ برگشت درآمد و تسویه مشتری
     // هنوز باید با سند برگشت فروش متصل به فاکتور اصلی تکمیل شود.
-    creditCode = getMappedAccountCode(database, 'cost_of_goods_sold');
+    creditCode = getMappedAccountCode(database, 'cost_of_goods_sold', { accountType: 'expense', normalSide: 'debit' });
     partyId = resolvePartyId(database, document.party_id, document.source_party_name, 'customer');
     eventType = 'inventory.sales_return_cost';
     memo = `بازگشت بهای موجودی از برگشت فروش ${document.document_number}`;
@@ -1241,7 +1258,7 @@ function postSalesDocumentAccounting(database, actor, document) {
   const baseCurrency = getBaseCurrency(database);
   const receivableCode = getMappedAccountCode(database, 'receivables');
   const revenueCode = getMappedAccountCode(database, 'sales_revenue');
-  const cogsCode = getMappedAccountCode(database, 'cost_of_goods_sold');
+  const cogsCode = getMappedAccountCode(database, 'cost_of_goods_sold', { accountType: 'expense', normalSide: 'debit' });
   const inventoryCode = getMappedAccountCode(database, 'inventory');
 
   const partyId = resolvePartyId(
@@ -1490,31 +1507,28 @@ function postSalesDocumentAccounting(database, actor, document) {
     });
   }
 
-  const cogsRows = database.prepare(`
-    SELECT
-      layer.valuation_currency_code AS currencyCode,
-      SUM(allocation.allocated_cost_scaled) AS totalCostScaled
+  // مبلغ تخصیص FIFO از ابتدا بر مبنای ارز ارزش‌گذاری موجودی و ارز مبنای حسابیار ذخیره می‌شود.
+  // بنابراین تمام لایه‌ها باید در یک مبلغ واحد جمع شوند؛ گروه‌بندی و برچسب‌گذاری مجدد با ارز هر ردیف
+  // می‌تواند مبلغ مبنا را به‌اشتباه به‌عنوان مبلغ ارزی نمایش دهد.
+  const cogsTotal = database.prepare(`
+    SELECT COALESCE(SUM(allocation.allocated_cost_scaled), 0) AS totalCostScaled
     FROM inventory_fifo_allocations AS allocation
     JOIN inventory_movements AS movement
       ON movement.id = allocation.outbound_movement_id
-    JOIN inventory_cost_layers AS layer
-      ON layer.id = allocation.cost_layer_id
     WHERE movement.document_id = ?
-    GROUP BY layer.valuation_currency_code
-  `).all(document.id);
-
-  for (const row of cogsRows) {
-    const amount = Number(row.totalCostScaled);
-    if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('جمع بهای تمام‌شده فروش معتبر نیست.');
-    if (amount === 0) continue;
-
+  `).get(document.id);
+  const cogsAmount = Number(cogsTotal?.totalCostScaled || 0);
+  if (!Number.isSafeInteger(cogsAmount) || cogsAmount < 0) {
+    throw new Error('جمع بهای تمام‌شده فروش معتبر نیست.');
+  }
+  if (cogsAmount > 0) {
     lines.push(
-      createBaseCurrencyLine(cogsCode, 'debit', amount, {
-        currencyCode: row.currencyCode,
+      createBaseCurrencyLine(cogsCode, 'debit', cogsAmount, {
+        currencyCode: baseCurrency,
         description: 'بهای تمام‌شده کالای فروش‌رفته',
       }),
-      createBaseCurrencyLine(inventoryCode, 'credit', amount, {
-        currencyCode: row.currencyCode,
+      createBaseCurrencyLine(inventoryCode, 'credit', cogsAmount, {
+        currencyCode: baseCurrency,
         description: 'کاهش ارزش موجودی کالا',
       })
     );
@@ -2970,6 +2984,15 @@ function getDashboardData(database, actor, filters = {}) {
         entry.memo,
         entry.event_type AS eventType,
         entry.total_debit_base_scaled AS amountBaseScaled,
+        COALESCE(SUM(CASE WHEN account.account_type = 'revenue' THEN
+          CASE WHEN line.side = 'credit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END
+          ELSE 0 END), 0) AS revenueAmountBaseScaled,
+        COALESCE(SUM(CASE WHEN account.account_type = 'expense' THEN
+          CASE WHEN line.side = 'debit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END
+          ELSE 0 END), 0) AS expenseAmountBaseScaled,
+        COALESCE(SUM(CASE WHEN account.code = '1105' THEN
+          CASE WHEN line.side = 'debit' THEN line.base_amount_scaled ELSE -line.base_amount_scaled END
+          ELSE 0 END), 0) AS inventoryMovementBaseScaled,
         GROUP_CONCAT(DISTINCT party.name) AS partyNames,
         GROUP_CONCAT(DISTINCT account.code) AS accountCodes
       FROM journal_entries AS entry
@@ -2981,12 +3004,20 @@ function getDashboardData(database, actor, filters = {}) {
       GROUP BY entry.id
       ORDER BY date(entry.entry_date) DESC, entry.created_at DESC
       LIMIT 150
-    `).all(fromDate, toDate).map((row) => ({
-      ...row,
-      amountBase: Number(row.amountBaseScaled || 0) / Number(VALUE_SCALE),
-      accountCodes: String(row.accountCodes || '').split(',').filter(Boolean),
-      partyNames: String(row.partyNames || '').split(',').filter(Boolean),
-    })),
+    `).all(fromDate, toDate).map((row) => {
+      const revenueAmountBase = Number(row.revenueAmountBaseScaled || 0) / Number(VALUE_SCALE);
+      const expenseAmountBase = Number(row.expenseAmountBaseScaled || 0) / Number(VALUE_SCALE);
+      return {
+        ...row,
+        amountBase: Number(row.amountBaseScaled || 0) / Number(VALUE_SCALE),
+        revenueAmountBase,
+        expenseAmountBase,
+        inventoryMovementBase: Number(row.inventoryMovementBaseScaled || 0) / Number(VALUE_SCALE),
+        netProfitImpactBase: revenueAmountBase - expenseAmountBase,
+        accountCodes: String(row.accountCodes || '').split(',').filter(Boolean),
+        partyNames: String(row.partyNames || '').split(',').filter(Boolean),
+      };
+    }),
     trialBalance: report.trialBalance,
     inventoryValuation: report.inventoryValuation,
     balanceSheet: report.balanceSheet,
