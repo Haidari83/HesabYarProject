@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 // نسخه ساختار پایگاه داده
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 16;
 
 
 /* =========================================
@@ -3918,6 +3918,149 @@ function migrateVersion14To15(database) {
   }
 }
 
+
+/* =========================================
+   مهاجرت نسخه ۱۵ به ۱۶؛ اصلاح طبقه‌بندی بهای تمام‌شده فروش
+========================================= */
+function migrateVersion15To16(database) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const costOfGoodsSoldAccount = database.prepare(`
+      SELECT id
+      FROM chart_of_accounts
+      WHERE system_key = 'cost_of_goods_sold'
+        AND account_type = 'expense'
+        AND normal_side = 'debit'
+        AND is_postable = 1
+        AND is_active = 1
+      LIMIT 1
+    `).get();
+
+    if (!costOfGoodsSoldAccount) {
+      throw new Error('حساب استاندارد بهای تمام‌شده فروش (5101) برای اصلاح اطلاعات مالی پیدا نشد.');
+    }
+
+    // اسناد فروش قدیمی ممکن است در زمانی ثبت شده باشند که نگاشت بهای تمام‌شده
+    // به حساب درآمد یا دارایی اشاره می‌کرده است. سند اصلی تغییر نمی‌کند؛
+    // یک سند اصلاحی متوازن در همان تاریخ ثبت می‌شود تا اثر اشتباه خنثی و هزینه درست ثبت شود.
+    const misplacedCostLines = database.prepare(`
+      SELECT
+        line.id AS lineId,
+        line.account_id AS incorrectAccountId,
+        line.amount_scaled AS amountScaled,
+        line.currency_code AS currencyCode,
+        line.rate_num AS rateNum,
+        line.rate_den AS rateDen,
+        line.base_amount_scaled AS baseAmountScaled,
+        line.party_id AS partyId,
+        line.money_location_id AS moneyLocationId,
+        entry.id AS originalEntryId,
+        entry.entry_number AS originalEntryNumber,
+        entry.entry_date AS entryDate,
+        entry.created_by_user_id AS createdByUserId
+      FROM journal_lines AS line
+      JOIN journal_entries AS entry
+        ON entry.id = line.journal_entry_id
+       AND entry.status = 'posted'
+      JOIN chart_of_accounts AS incorrect_account
+        ON incorrect_account.id = line.account_id
+      WHERE entry.source_type = 'sales_document'
+        AND entry.event_type = 'sales.invoice'
+        AND line.side = 'debit'
+        AND line.description = 'بهای تمام‌شده کالای فروش‌رفته'
+        AND incorrect_account.account_type <> 'expense'
+      ORDER BY entry.entry_date ASC, entry.created_at ASC, line.line_number ASC
+    `).all();
+
+    const insertEntry = database.prepare(`
+      INSERT INTO journal_entries (
+        id, entry_number, entry_date, loan_due_date, loan_id, memo,
+        source_type, source_id, event_type,
+        total_debit_base_scaled, total_credit_base_scaled,
+        status, reversal_of_entry_id, created_at, created_by_user_id
+      ) VALUES (?, ?, ?, NULL, NULL, ?, 'accounting_migration', ?,
+        'accounting.migration.cogs_reclassify.v16', ?, ?, 'posted', NULL, ?, ?)
+    `);
+    const insertLine = database.prepare(`
+      INSERT INTO journal_lines (
+        id, journal_entry_id, line_number, account_id, side,
+        amount_scaled, currency_code, rate_num, rate_den,
+        base_amount_scaled, party_id, money_location_id, description
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const row of misplacedCostLines) {
+      const amountScaled = Number(row.amountScaled);
+      const baseAmountScaled = Number(row.baseAmountScaled);
+      if (
+        !Number.isSafeInteger(amountScaled) || amountScaled <= 0
+        || !Number.isSafeInteger(baseAmountScaled) || baseAmountScaled <= 0
+        || !Number.isSafeInteger(Number(row.rateNum)) || Number(row.rateNum) <= 0
+        || !Number.isSafeInteger(Number(row.rateDen)) || Number(row.rateDen) <= 0
+      ) {
+        throw new Error(`مبلغ بهای تمام‌شده در سند ${row.originalEntryNumber} برای اصلاح معتبر نیست.`);
+      }
+
+      const entryDateToken = String(row.entryDate).replaceAll('-', '');
+      const dailyCount = Number(database.prepare(`
+        SELECT COUNT(*) AS total
+        FROM journal_entries
+        WHERE entry_date = ?
+      `).get(row.entryDate).total);
+      const correctionEntryId = randomUUID();
+      const correctionEntryNumber = `JE-${entryDateToken}-${String(dailyCount + 1).padStart(4, '0')}`;
+      const correctionSourceId = `cogs-line-${row.lineId}`;
+      const createdAt = new Date().toISOString();
+      const memo = `اصلاح طبقه‌بندی بهای تمام‌شده فاکتور فروش ${row.originalEntryNumber}`;
+      const description = 'اصلاح طبقه‌بندی بهای تمام‌شده فروش';
+
+      insertEntry.run(
+        correctionEntryId,
+        correctionEntryNumber,
+        row.entryDate,
+        memo,
+        correctionSourceId,
+        baseAmountScaled,
+        baseAmountScaled,
+        createdAt,
+        row.createdByUserId
+      );
+
+      // ردیف اول اثر اشتباه حساب قبلی را معکوس می‌کند؛ ردیف دوم همان مبلغ را
+      // به حساب هزینه بهای تمام‌شده انتقال می‌دهد. مبلغ و نرخ اصلی عیناً حفظ می‌شوند.
+      insertLine.run(
+        randomUUID(), correctionEntryId, 1, row.incorrectAccountId, 'credit',
+        amountScaled, row.currencyCode, row.rateNum, row.rateDen,
+        baseAmountScaled, row.partyId, row.moneyLocationId, description
+      );
+      insertLine.run(
+        randomUUID(), correctionEntryId, 2, costOfGoodsSoldAccount.id, 'debit',
+        amountScaled, row.currencyCode, row.rateNum, row.rateDen,
+        baseAmountScaled, row.partyId, null, description
+      );
+    }
+
+    // نگاشت سیستمی بهای تمام‌شده را حتی در پایگاه‌های قدیمی اصلاح می‌کنیم.
+    const mappingUpdate = database.prepare(`
+      UPDATE account_mappings
+      SET account_id = ?, updated_at = ?
+      WHERE mapping_key = 'cost_of_goods_sold'
+    `).run(costOfGoodsSoldAccount.id, new Date().toISOString());
+    if (mappingUpdate.changes === 0) {
+      database.prepare(`
+        INSERT INTO account_mappings (mapping_key, account_id, updated_at)
+        VALUES ('cost_of_goods_sold', ?, ?)
+      `).run(costOfGoodsSoldAccount.id, new Date().toISOString());
+    }
+
+    database.exec('PRAGMA user_version = 16');
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch { /* rollback best effort */ }
+    throw error;
+  }
+}
+
 function openDatabase(databasePath) {
 
   const database = new DatabaseSync(databasePath);
@@ -4004,6 +4147,9 @@ function openDatabase(databasePath) {
       } else if (appliedVersion === 14) {
         migrateVersion14To15(database);
         appliedVersion = 15;
+      } else if (appliedVersion === 15) {
+        migrateVersion15To16(database);
+        appliedVersion = 16;
       } else {
         throw new Error(
           `مهاجرت از نسخه ${appliedVersion} پایگاه داده پشتیبانی نمی‌شود.`
