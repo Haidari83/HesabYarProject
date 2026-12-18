@@ -112,6 +112,93 @@ afterEach(() => {
 
 describe('سرویس فروش حساب‌یار', () => {
 
+  it('مقدار برگشت‌های ثبت‌نهایی‌شده را از فروش خالص کالاهای پرفروش کسر می‌کند', () => {
+    const admin = createInitialAdmin(database, adminInput).user;
+    const category = createCategory(database, admin, {
+      name: 'دسته‌بندی آزمون فروش خالص',
+      description: 'آزمون کسر برگشت فروش از کالاهای پرفروش',
+    });
+    const unit = database.prepare(
+      'SELECT id FROM units WHERE code = ? AND is_active = 1 LIMIT 1'
+    ).get('KG');
+    const product = createProduct(database, admin, {
+      name: 'کالای آزمون فروش خالص',
+      categoryId: category.id,
+      baseUnitId: unit.id,
+      unitOptions: [],
+      prices: [
+        { unitId: unit.id, currencyCode: 'AFN', priceType: 'purchase', unitPrice: '10' },
+        { unitId: unit.id, currencyCode: 'AFN', priceType: 'sale', unitPrice: '20' },
+      ],
+    });
+    const baseUnit = product.units.find((item) => item.isBaseUnit);
+    const purchase = createInventoryEntryDraft(database, admin, {
+      documentType: 'purchase',
+      documentDate: '2026-11-27',
+      hasOutstandingBalance: true,
+      paymentAmount: '0',
+      paymentCurrencyCode: 'AFN',
+      paymentAccountId: 'account-1101',
+      items: [{
+        productId: product.id,
+        productUnitId: baseUnit.productUnitId,
+        quantity: '10',
+        unitPrice: '10',
+        currencyCode: 'AFN',
+      }],
+    });
+    postInventoryDocument(database, admin, purchase.id);
+
+    const customer = createSalesTestCustomer(admin, 'مشتری آزمون برگشت');
+    const sale = createSalesDraft(database, admin, {
+      documentDate: '2026-11-28',
+      customerName: customer.name,
+      customerPartyId: customer.id,
+      items: [{
+        productId: product.id,
+        productUnitId: baseUnit.productUnitId,
+        quantity: '8',
+        unitPrice: '20',
+        currencyCode: 'AFN',
+      }],
+    });
+    postSalesDocument(database, admin, sale.id);
+    const sourceItem = database.prepare(
+      'SELECT id FROM inventory_document_items WHERE document_id = ? LIMIT 1'
+    ).get(sale.id);
+
+    const salesReturn = createInventoryEntryDraft(database, admin, {
+      documentType: 'sales-return',
+      documentDate: '2026-11-29',
+      sourcePartyId: customer.id,
+      sourceSaleDocumentId: sale.id,
+      returnSettlementMethod: 'customer_credit',
+      items: [{
+        productId: product.id,
+        productUnitId: baseUnit.productUnitId,
+        quantity: '2',
+        unitPrice: '20',
+        currencyCode: 'AFN',
+        sourceSaleItemId: sourceItem.id,
+      }],
+    });
+    postInventoryDocument(database, admin, salesReturn.id);
+
+    const summary = getSalesDashboardSummary(database, admin, {
+      fromDate: '2026-11-27',
+      toDate: '2026-11-29',
+    });
+
+    expect(summary.topProducts).toEqual([
+      expect.objectContaining({
+        id: product.id,
+        soldQuantity: 6,
+        quantityScaled: 6_000_000,
+      }),
+    ]);
+  });
+
+
 
   it(
     'اطلاعات کالا، قیمت فروش و موجودی واقعی را برای فرم فروش دریافت می‌کند',
