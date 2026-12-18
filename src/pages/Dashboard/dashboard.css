@@ -768,6 +768,19 @@
   font-weight: 600;
 }
 
+.dashboard-invoice-total {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dashboard-border);
+  color: var(--dashboard-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .dashboard-invoice-notes {
   margin: 10px 0 0;
   color: var(--dashboard-muted);
