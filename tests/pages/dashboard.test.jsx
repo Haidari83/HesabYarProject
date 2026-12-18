@@ -267,7 +267,7 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
       toDate: expect.any(String),
       groupBy: 'week',
     });
-    expect(screen.getByRole('button', { name: /بازگشت به نمودار قبلی/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /بازگشت به نمودار قبلی/ })).not.toBeInTheDocument();
   });
 
   it('برای کاربری که مجوز بخش‌ها را ندارد، API آن بخش‌ها را فراخوانی نمی‌کند', async () => {
