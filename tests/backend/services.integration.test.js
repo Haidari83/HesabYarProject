@@ -421,7 +421,7 @@ describe('پایگاه داده و سرویس‌های اصلی', () => {
     database.prepare(
       'UPDATE product_prices SET is_current = 0 WHERE id = ?'
     ).run(purchasePriceRecord.id);
-    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 5}`);
+    database.exec('PRAGMA user_version = 10');
     database.close();
     database = openDatabase(path.join(temporaryDirectory, 'hesabyar-test.sqlite'));
 
