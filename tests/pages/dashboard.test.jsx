@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import Dashboard from '../../src/pages/Dashboard/Dashboard.jsx';
+import { getTodayGregorianDate, getAfghanSolarYearStartGregorian } from '../../src/utils/dateUtils.js';
 
 afterEach(() => {
   cleanup();
@@ -179,6 +180,33 @@ describe('داشبورد اصلی متصل به داده‌های واقعی', (
 
     expect(bridge.finance.getDashboardData.mock.calls[1][0]).toMatchObject({
       groupBy: 'month',
+    });
+  });
+
+  it('۳۰ روز تقویمی اخیر و سال شمسی افغانستان را دقیق به سرویس ارسال می‌کند', async () => {
+    const user = userEvent.setup();
+    const today = getTodayGregorianDate();
+    const monthStartDate = new Date(`${today}T00:00:00.000Z`);
+    monthStartDate.setUTCDate(monthStartDate.getUTCDate() - 29);
+    const expectedMonthStart = monthStartDate.toISOString().slice(0, 10);
+    const expectedSolarYearStart = getAfghanSolarYearStartGregorian(today);
+
+    render(<Dashboard currentUser={adminUser} />);
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(1));
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'بازه گزارش' }), 'month');
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(2));
+    expect(bridge.finance.getDashboardData.mock.calls[1][0]).toMatchObject({
+      fromDate: expectedMonthStart,
+      toDate: today,
+      groupBy: 'week',
+    });
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'بازه گزارش' }), 'year');
+    await waitFor(() => expect(bridge.finance.getDashboardData).toHaveBeenCalledTimes(3));
+    expect(bridge.finance.getDashboardData.mock.calls[2][0]).toMatchObject({
+      fromDate: expectedSolarYearStart,
+      toDate: today,
     });
   });
 
