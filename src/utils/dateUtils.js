@@ -20,6 +20,30 @@ export function getTodayGregorianDate(now = new Date()) {
 }
 
 // تبدیل تاریخ میلادی به تاریخ شمسی افغانستان
+
+/**
+ * تاریخ شروع سال شمسی افغانستان را به تاریخ میلادی قابل‌استفاده در API تبدیل می‌کند.
+ * ورودی today باید تاریخ میلادی YYYY-MM-DD بر اساس Asia/Kabul باشد.
+ */
+export function getAfghanSolarYearStartGregorian(today = getTodayGregorianDate()) {
+  const persianToday = toPersianDate(today);
+  if (!persianToday?.isValid) {
+    throw new Error('تاریخ امروز برای محاسبه شروع سال شمسی معتبر نیست.');
+  }
+
+  const yearStart = new DateObject({
+    year: persianToday.year,
+    month: 1,
+    day: 1,
+    calendar: persianCalendar,
+    locale: persianAfghanistan,
+  });
+
+  return yearStart
+    .convert(gregorianCalendar, gregorianEnglish)
+    .format('YYYY-MM-DD');
+}
+
 export function toPersianDate(gregorianDate) {
   if (!gregorianDate) return null;
   return new DateObject({ date: gregorianDate, format: 'YYYY-MM-DD' })
