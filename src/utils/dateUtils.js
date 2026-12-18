@@ -56,7 +56,7 @@ export function getAfghanSolarMonthRange(gregorianDate) {
 
   const monthStart = new DateObject({
     year: selected.year,
-    month: selected.month,
+    month: selected.month.number,
     day: 1,
     calendar: persianCalendar,
     locale: persianAfghanistan,
@@ -71,7 +71,7 @@ export function getAfghanSolarMonthRange(gregorianDate) {
     const candidatePersian = toPersianDate(candidateDate);
     if (
       candidatePersian.year !== selected.year ||
-      candidatePersian.month !== selected.month
+      candidatePersian.month.number !== selected.month.number
     ) {
       const end = new Date(candidate);
       end.setUTCDate(end.getUTCDate() - 1);
