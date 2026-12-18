@@ -661,9 +661,13 @@ function Dashboard({ currentUser }) {
                                     <div className="dashboard-invoice-item" key={item.id}>
                                       <span>{item.productName}</span>
                                       <span>{formatQuantity(item.quantity, item.unitSymbol || item.unitName)}</span>
-                                      <strong>{formatMoney(item.lineTotal)} </strong>
+                                      <strong>{formatMoney(item.lineTotal)}</strong>
                                     </div>
                                   ))}
+                                </div>
+                                <div className="dashboard-invoice-total">
+                                  <span>جمع فاکتور</span>
+                                  <strong>{formatInvoiceTotal(invoiceDetails.totalsByCurrency)}</strong>
                                 </div>
                                 {invoiceDetails.notes && <p className="dashboard-invoice-notes">یادداشت: {invoiceDetails.notes}</p>}
                               </>
