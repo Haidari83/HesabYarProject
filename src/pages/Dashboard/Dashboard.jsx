@@ -409,7 +409,7 @@ function Dashboard({ currentUser }) {
         <div className="dashboard-bottom-grid">
           <DataTableShell
             title="آخرین فاکتورهای فروش"
-            description="آخرین فاکتورهای فروش ثبت‌نهایی‌شده در بازه انتخابی"
+            description="آخرین فاکتورهای فروش ثبت‌نهایی‌شده؛ جمع ردیف‌ها پیش از تخفیف سند"
             actions={(
               <span className="dashboard-count-badge">
                 {formatNumber(salesData.invoiceCount || 0, { locale: 'fa-AF' })} فاکتور
@@ -422,7 +422,7 @@ function Dashboard({ currentUser }) {
                   <th>شماره فاکتور</th>
                   <th>مشتری</th>
                   <th>تاریخ</th>
-                  <th>مبلغ</th>
+                  <th>جمع ردیف‌ها پیش از تخفیف</th>
                   <th>وضعیت</th>
                 </tr>
               </thead>
