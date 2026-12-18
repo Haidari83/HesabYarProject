@@ -90,8 +90,9 @@ const ERROR_LABELS = {
   inventory: 'اطلاعات انبار',
 };
 
-function formatMoney(value) {
-  return `${formatNumber(value, { locale: 'fa-AF' })} افغانی`;
+function formatMoney(value, currencyCode = 'AFN') {
+  const currencyLabel = currencyCode === 'AFN' ? 'افغانی' : currencyCode;
+  return `${formatNumber(value, { locale: 'fa-AF' })} ${currencyLabel}`;
 }
 
 function formatInvoiceTotal(totals = []) {
@@ -661,7 +662,7 @@ function Dashboard({ currentUser }) {
                                     <div className="dashboard-invoice-item" key={item.id}>
                                       <span>{item.productName}</span>
                                       <span>{formatQuantity(item.quantity, item.unitSymbol || item.unitName)}</span>
-                                      <strong>{formatMoney(item.lineTotal)}</strong>
+                                      <strong>{formatMoney(item.lineTotal, item.currency?.code)}</strong>
                                     </div>
                                   ))}
                                 </div>
