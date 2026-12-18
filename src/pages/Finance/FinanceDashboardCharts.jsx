@@ -39,7 +39,8 @@ function getNiceScale(values) {
       : normalizedStep <= 2.5 ? 2.5
         : normalizedStep <= 5 ? 5 : 10) * magnitude;
   const min = Math.floor(minimum / niceStep) * niceStep;
-  const max = Math.ceil(maximum / niceStep) * niceStep || niceStep;
+  let max = Math.ceil(maximum / niceStep) * niceStep;
+  if (max <= min) max = min + niceStep;
   const ticks = [];
   for (let value = min; value <= max + niceStep * 0.0001 && ticks.length < 8; value += niceStep) {
     ticks.push(Math.abs(value) < niceStep * 0.000001 ? 0 : value);
