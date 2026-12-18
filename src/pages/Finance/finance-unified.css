@@ -20,8 +20,7 @@
 
 .finance-unified__welcome,
 .finance-unified__period,
-.finance-unified__detail-heading,
-.finance-unified__operations {
+.finance-unified__detail-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -543,10 +542,11 @@ button.finance-unified__metric-row:hover {
   pointer-events: none;
   transform: translateY(10px) scale(.98);
   transform-origin: bottom left;
-  transition: opacity 180ms ease, transform 180ms ease, visibility 180ms ease;
+  transition: opacity 180ms ease, transform 180ms ease, visibility 0s linear 180ms;
 }
 
 .finance-unified__operations-panel.is-open {
+  transition-delay: 0s;
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
