@@ -3947,6 +3947,7 @@ function migrateVersion15To16(database) {
       SELECT
         line.id AS lineId,
         line.account_id AS incorrectAccountId,
+        line.side AS originalSide,
         line.amount_scaled AS amountScaled,
         line.currency_code AS currencyCode,
         line.rate_num AS rateNum,
@@ -3964,10 +3965,20 @@ function migrateVersion15To16(database) {
        AND entry.status = 'posted'
       JOIN chart_of_accounts AS incorrect_account
         ON incorrect_account.id = line.account_id
-      WHERE entry.source_type = 'sales_document'
-        AND entry.event_type = 'sales.invoice'
-        AND line.side = 'debit'
-        AND line.description = 'بهای تمام‌شده کالای فروش‌رفته'
+      WHERE (
+        (
+          entry.source_type = 'sales_document'
+          AND entry.event_type = 'sales.invoice'
+          AND line.side = 'debit'
+          AND line.description = 'بهای تمام‌شده کالای فروش‌رفته'
+        )
+        OR (
+          entry.source_type = 'inventory_document'
+          AND entry.event_type = 'inventory.sales_return_cost'
+          AND line.side = 'credit'
+          AND line.description = 'طرف بستانکار سند انبار'
+        )
+      )
         AND incorrect_account.account_type <> 'expense'
       ORDER BY entry.entry_date ASC, entry.created_at ASC, line.line_number ASC
     `).all();
@@ -4028,13 +4039,14 @@ function migrateVersion15To16(database) {
 
       // ردیف اول اثر اشتباه حساب قبلی را معکوس می‌کند؛ ردیف دوم همان مبلغ را
       // به حساب هزینه بهای تمام‌شده انتقال می‌دهد. مبلغ و نرخ اصلی عیناً حفظ می‌شوند.
+      const reversalSide = row.originalSide === 'debit' ? 'credit' : 'debit';
       insertLine.run(
-        randomUUID(), correctionEntryId, 1, row.incorrectAccountId, 'credit',
+        randomUUID(), correctionEntryId, 1, row.incorrectAccountId, reversalSide,
         amountScaled, row.currencyCode, row.rateNum, row.rateDen,
         baseAmountScaled, row.partyId, row.moneyLocationId, description
       );
       insertLine.run(
-        randomUUID(), correctionEntryId, 2, costOfGoodsSoldAccount.id, 'debit',
+        randomUUID(), correctionEntryId, 2, costOfGoodsSoldAccount.id, row.originalSide,
         amountScaled, row.currencyCode, row.rateNum, row.rateDen,
         baseAmountScaled, row.partyId, null, description
       );
