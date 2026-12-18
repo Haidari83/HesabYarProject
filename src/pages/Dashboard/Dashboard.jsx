@@ -535,6 +535,7 @@ function Dashboard({ currentUser }) {
               </span>
             </div>
 
+            {rangeHistory.length > 0 && trendError && <p className="dashboard-chart-error" role="alert">{trendError}</p>}
             {financeData && trendPoints.length > 0 && !(isCustomRange && filters.fromDate > filters.toDate) ? (
               <div className="dashboard-chart-frame" dir="ltr">
                 {rangeHistory.length > 0 && (
@@ -543,7 +544,7 @@ function Dashboard({ currentUser }) {
                   </button>
                 )}
                 {isTrendLoading && <p className="dashboard-chart-loading" role="status">در حال دریافت جزئیات نمودار...</p>}
-                {rangeHistory.length > 0 && trendError && <p className="dashboard-chart-error" role="alert">{trendError}</p>}
+                
                 <div className="dashboard-chart-context" dir="rtl">
                   {activeRange.groupBy === 'month' ? 'نمای ماهانه' : activeRange.groupBy === 'week' ? 'نمای هفتگی' : 'نمای روزانه'}
                   {rangeHistory.length > 0 ? ' · برای بازگشت Backspace را بزنید' : ''}
