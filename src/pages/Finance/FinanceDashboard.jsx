@@ -1236,6 +1236,8 @@ function FinanceDashboard({
                 row.accountCodes?.some((code) => code === '1105' || code === '5101')
               )}
               currency={baseCurrency}
+              amountField="inventoryMovementBase"
+              amountLabel="تغییر ارزش موجودی"
               title="تاریخچه اسناد موجودی و بهای تمام‌شده"
             />
           </div>
@@ -1247,6 +1249,8 @@ function FinanceDashboard({
             <FinanceTransactionHistory
               rows={(dashboard?.transactionHistory || []).filter((row) => row.accountCodes?.some((code) => code.startsWith('4')))}
               currency={baseCurrency}
+              amountField="revenueAmountBase"
+              amountLabel="اثر خالص بر درآمد"
               title="تاریخچه اسناد درآمدی"
             />
           </>
@@ -1268,6 +1272,8 @@ function FinanceDashboard({
                 row.accountCodes?.some((code) => code.startsWith('5'))
               )}
               currency={baseCurrency}
+              amountField="expenseAmountBase"
+              amountLabel="اثر خالص بر هزینه"
               title="تاریخچه هزینه‌های دوره"
             />
           </>
@@ -1290,6 +1296,8 @@ function FinanceDashboard({
                 row.accountCodes?.some((code) => code.startsWith('4') || code.startsWith('5'))
               )}
               currency={baseCurrency}
+              amountField="netProfitImpactBase"
+              amountLabel="اثر خالص بر سود"
               title="تاریخچه سود و زیان"
             />
           </>
@@ -1778,7 +1786,13 @@ function FinanceDashboard({
   );
 }
 
-function FinanceTransactionHistory({ rows, currency, title }) {
+function FinanceTransactionHistory({
+  rows,
+  currency,
+  title,
+  amountField = 'amountBase',
+  amountLabel = 'مبلغ سند',
+}) {
   if (!rows?.length) {
     return <EmptyState title="سندی در این بازه برای نمایش تاریخچه پیدا نشد." />;
   }
@@ -1787,7 +1801,7 @@ function FinanceTransactionHistory({ rows, currency, title }) {
       {title && <h3>{title}</h3>}
       <div className="finance-unified__table-wrap">
         <table className="finance-unified__table">
-          <thead><tr><th>تاریخ</th><th>شماره سند</th><th>شرح</th><th>طرف‌حساب</th><th>مبلغ سند</th></tr></thead>
+          <thead><tr><th>تاریخ</th><th>شماره سند</th><th>شرح</th><th>طرف‌حساب</th><th>{amountLabel}</th></tr></thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
@@ -1795,7 +1809,7 @@ function FinanceTransactionHistory({ rows, currency, title }) {
                 <td>{row.entryNumber}</td>
                 <td>{row.memo}</td>
                 <td>{row.partyNames?.join('، ') || '—'}</td>
-                <td>{formatMoney(row.amountBase, currency)}</td>
+                <td>{formatMoney(row[amountField] ?? 0, currency)}</td>
               </tr>
             ))}
           </tbody>

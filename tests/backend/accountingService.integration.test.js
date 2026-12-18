@@ -759,6 +759,195 @@ describe('موتور حسابداری یکپارچه', () => {
     expect(reports.inventoryValuation[0].remainingQuantity).toBe(8);
   });
 
+
+  it('بهای تمام‌شده فروش را به‌عنوان هزینه ثبت و تاریخچه و اسناد قدیمی اشتباه را اصلاح می‌کند', () => {
+    const { product, productUnitId } = createTestProduct('کالای آزمون اصلاح بهای تمام‌شده');
+    const purchase = createInventoryEntryDraft(database, admin, {
+      documentType: 'purchase',
+      documentDate: '2026-12-14',
+      hasOutstandingBalance: true,
+      paymentAmount: '0',
+      paymentCurrencyCode: 'AFN',
+      paymentAccountId: 'account-1101',
+      items: [{
+        productId: product.id,
+        productUnitId,
+        quantity: '10',
+        unitPrice: '10',
+        currencyCode: 'AFN',
+      }],
+    });
+    postInventoryDocument(database, admin, purchase.id);
+
+    addParty({
+      id: 'customer-cogs-classification',
+      code: 'CUS-COGS-CLASSIFICATION',
+      name: 'مشتری آزمون بهای تمام‌شده',
+      role: 'customer',
+    });
+    const sale = createSalesDraft(database, admin, {
+      documentDate: '2026-12-14',
+      customerName: 'مشتری آزمون بهای تمام‌شده',
+      customerPartyId: 'customer-cogs-classification',
+      items: [{
+        productId: product.id,
+        productUnitId,
+        quantity: '2',
+        unitPrice: '70',
+        currencyCode: 'AFN',
+      }],
+    });
+    postSalesDocument(database, admin, sale.id);
+
+    const saleJournal = database.prepare(`
+      SELECT id, entry_number
+      FROM journal_entries
+      WHERE source_type = 'sales_document'
+        AND source_id = ?
+        AND event_type = 'sales.invoice'
+      LIMIT 1
+    `).get(sale.id);
+    const saleJournalListEntry = getJournalEntries(database, admin, { limit: 100 })
+      .find((entry) => entry.id === saleJournal.id);
+    expect(saleJournalListEntry.totalBase).toBe(140);
+
+    const cogsLine = database.prepare(`
+      SELECT account.code AS accountCode,
+        account.account_type AS accountType,
+        line.side,
+        line.amount_scaled AS amountScaled,
+        line.base_amount_scaled AS baseAmountScaled
+      FROM journal_lines AS line
+      JOIN chart_of_accounts AS account ON account.id = line.account_id
+      WHERE line.journal_entry_id = ?
+        AND line.description = 'بهای تمام‌شده کالای فروش‌رفته'
+      LIMIT 1
+    `).get(saleJournal.id);
+
+    expect(cogsLine).toMatchObject({
+      accountCode: '5101',
+      accountType: 'expense',
+      side: 'debit',
+      amountScaled: 20_000_000,
+      baseAmountScaled: 20_000_000,
+    });
+
+    const beforeMigration = getDashboardData(database, admin, {
+      fromDate: '2026-01-01',
+      toDate: '2026-12-14',
+      groupBy: 'day',
+    });
+    const saleHistory = beforeMigration.transactionHistory.find((row) => row.id === saleJournal.id);
+    expect(beforeMigration.performance).toMatchObject({
+      revenue: 140,
+      expenses: 20,
+      netProfit: 120,
+    });
+    expect(saleHistory).toMatchObject({
+      amountBase: 160,
+      revenueAmountBase: 140,
+      expenseAmountBase: 20,
+      inventoryMovementBase: -20,
+      netProfitImpactBase: 120,
+    });
+
+    // وضعیت یک داده قدیمی معیوب را شبیه‌سازی می‌کنیم:
+    // بهای تمام‌شده به‌جای حساب هزینه 5101 به حساب درآمد 4101 متصل شده است.
+    const cogsLineId = database.prepare(`
+      SELECT id
+      FROM journal_lines
+      WHERE journal_entry_id = ?
+        AND description = 'بهای تمام‌شده کالای فروش‌رفته'
+      LIMIT 1
+    `).get(saleJournal.id).id;
+    database.exec('DROP TRIGGER prevent_journal_line_update');
+    database.prepare('UPDATE journal_lines SET account_id = ? WHERE id = ?')
+      .run('account-4101', cogsLineId);
+    database.exec(`
+      CREATE TRIGGER prevent_journal_line_update
+      BEFORE UPDATE ON journal_lines BEGIN
+        SELECT RAISE(ABORT, 'Posted journal lines are immutable.');
+      END;
+    `);
+    database.prepare(`
+      UPDATE account_mappings
+      SET account_id = 'account-4101'
+      WHERE mapping_key = 'cost_of_goods_sold'
+    `).run();
+
+    // پایگاه داده نسخه ۱۵ را بازسازی می‌کنیم تا مهاجرت اصلاحی واقعی اجرا شود.
+    const databasePath = path.join(temporaryDirectory, 'hesabyar-test.sqlite');
+    database.exec('PRAGMA user_version = 15');
+    database.close();
+    database = openDatabase(databasePath);
+
+    const repairedMapping = database.prepare(`
+      SELECT account_id
+      FROM account_mappings
+      WHERE mapping_key = 'cost_of_goods_sold'
+    `).get();
+    const correction = database.prepare(`
+      SELECT entry.id, entry.total_debit_base_scaled AS amountScaled
+      FROM journal_entries AS entry
+      WHERE entry.source_type = 'accounting_migration'
+        AND entry.event_type = 'accounting.migration.cogs_reclassify.v16'
+      LIMIT 1
+    `).get();
+    const correctionAccountCodes = correction
+      ? database.prepare(`
+          SELECT account.code AS code
+          FROM journal_lines AS line
+          JOIN chart_of_accounts AS account ON account.id = line.account_id
+          WHERE line.journal_entry_id = ?
+          ORDER BY line.line_number ASC
+        `).all(correction.id).map((row) => row.code)
+      : [];
+
+    expect(Number(database.prepare('PRAGMA user_version').get().user_version)).toBe(16);
+    expect(repairedMapping?.account_id).toBe('account-5101');
+    expect(correction).toMatchObject({ amountScaled: 20_000_000 });
+    expect(correctionAccountCodes).toEqual(['4101', '5101']);
+
+    const repairedReport = getFinancialReports(database, admin, {
+      fromDate: '2026-01-01',
+      toDate: '2026-12-14',
+    });
+    expect(repairedReport.profitLoss).toMatchObject({
+      revenue: 140,
+      expenses: 20,
+      netProfit: 120,
+    });
+    expect(repairedReport.balanceSheet.difference).toBe(0);
+    expect(repairedReport.trialBalance.difference).toBe(0);
+
+    // اگر پس از مهاجرت هم نگاشت به حساب درآمد تغییر داده شود، ثبت فروش تازه باید متوقف شود.
+    const guardedDraft = createSalesDraft(database, admin, {
+      documentDate: '2026-12-15',
+      customerName: 'مشتری آزمون جلوگیری از نگاشت نادرست',
+      customerPartyId: 'customer-cogs-classification',
+      items: [{
+        productId: product.id,
+        productUnitId,
+        quantity: '1',
+        unitPrice: '70',
+        currencyCode: 'AFN',
+      }],
+    });
+    database.prepare(`
+      UPDATE account_mappings
+      SET account_id = 'account-4101'
+      WHERE mapping_key = 'cost_of_goods_sold'
+    `).run();
+    expect(() => postSalesDocument(database, admin, guardedDraft.id))
+      .toThrow(/باید از نوع/);
+    expect(database.prepare(
+      'SELECT status FROM inventory_documents WHERE id = ?'
+    ).get(guardedDraft.id)?.status).toBe('draft');
+    expect(database.prepare(
+      'SELECT COUNT(*) AS total FROM inventory_movements WHERE document_id = ?'
+    ).get(guardedDraft.id).total).toBe(0);
+  });
+
   it('تفاوت نرخ ارز در زمان تسویه دریافتنی را به سود تحقق‌یافته تبدیل می‌کند', () => {
     addExchangeRate('usd-afn-70', '2026-12-01', 70);
     addExchangeRate('usd-afn-72', '2026-12-14', 72);
