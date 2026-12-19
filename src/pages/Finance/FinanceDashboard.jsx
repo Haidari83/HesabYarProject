@@ -192,7 +192,7 @@ function getPartyBalance(data, partyId, accountCode, currencyCode) {
 function FinanceDashboard({
   currentUser,
   initialView = '',
-  onPageNavigate = () => {},
+  onPageNavigate = () => { },
 }) {
   const hasFinancePermission = (permission) =>
     hasPermission(currentUser, permission);
@@ -944,7 +944,6 @@ function FinanceDashboard({
         {detailView === 'debtors' && (
           <section className="finance-unified__balance-management">
             <div className="finance-unified__balance-navigation">
-              <p>اشخاصی که باید پول، قرض یا پیش‌پرداخت را به کسب‌وکار برگردانند.</p>
               <Button variant="secondary" onClick={() => onPageNavigate('creditors')}>
                 مشاهده بستانکاران و بدهی‌ها
               </Button>
@@ -964,7 +963,6 @@ function FinanceDashboard({
         {detailView === 'creditors' && (
           <section className="finance-unified__balance-management">
             <div className="finance-unified__balance-navigation">
-              <p>اشخاصی که کسب‌وکار باید بدهی یا قرض خود را به آن‌ها پرداخت کند.</p>
               <Button variant="secondary" onClick={() => onPageNavigate('debtors')}>
                 مشاهده بدهکاران و مطالبات
               </Button>
@@ -1264,7 +1262,7 @@ function FinanceDashboard({
 
         {detailView === 'revenue' && (
           <>
-            <FinanceAccountRows rows={performance?.revenueAccounts || []} currency={baseCurrency} empty="در این بازه درآمدی ثبت نشده است."/>
+            <FinanceAccountRows rows={performance?.revenueAccounts || []} currency={baseCurrency} empty="در این بازه درآمدی ثبت نشده است." />
             <FinanceTransactionHistory
               rows={(dashboard?.transactionHistory || []).filter((row) => row.accountCodes?.some((code) => code.startsWith('4')))}
               currency={baseCurrency}
@@ -1306,9 +1304,9 @@ function FinanceDashboard({
               <span>سود خالص: <strong>{formatMoney(performance?.netProfit, baseCurrency)}</strong></span>
             </div>
             <h3>درآمدها</h3>
-            <FinanceAccountRows rows={performance?.revenueAccounts || []} currency={baseCurrency} empty="درآمدی ثبت نشده است." onOpenAccount={canJournal ? handleOpenAccountLedger : null}/>
+            <FinanceAccountRows rows={performance?.revenueAccounts || []} currency={baseCurrency} empty="درآمدی ثبت نشده است." onOpenAccount={canJournal ? handleOpenAccountLedger : null} />
             <h3>هزینه‌ها و بهای تمام‌شده</h3>
-            <FinanceAccountRows rows={performance?.expenseAccounts || []} currency={baseCurrency} empty="هزینه‌ای ثبت نشده است." onOpenAccount={canJournal ? handleOpenAccountLedger : null}/>
+            <FinanceAccountRows rows={performance?.expenseAccounts || []} currency={baseCurrency} empty="هزینه‌ای ثبت نشده است." onOpenAccount={canJournal ? handleOpenAccountLedger : null} />
             <h3>تاریخچه تراکنش‌های دوره</h3>
             <FinanceTransactionHistory
               rows={(dashboard?.transactionHistory || []).filter((row) =>
@@ -1323,11 +1321,11 @@ function FinanceDashboard({
         )}
 
         {detailView === 'assets' && (
-          <FinanceAccountRows rows={dashboard?.balanceSheet?.assetAccounts || []} currency={baseCurrency} empty="دارایی ثبت‌شده‌ای وجود ندارد." onOpenAccount={canJournal ? handleOpenAccountLedger : null}/>
+          <FinanceAccountRows rows={dashboard?.balanceSheet?.assetAccounts || []} currency={baseCurrency} empty="دارایی ثبت‌شده‌ای وجود ندارد." onOpenAccount={canJournal ? handleOpenAccountLedger : null} />
         )}
 
         {detailView === 'liabilities' && (
-          <FinanceAccountRows rows={dashboard?.balanceSheet?.liabilityAccounts || []} currency={baseCurrency} empty="بدهی ثبت‌شده‌ای وجود ندارد." onOpenAccount={canJournal ? handleOpenAccountLedger : null}/>
+          <FinanceAccountRows rows={dashboard?.balanceSheet?.liabilityAccounts || []} currency={baseCurrency} empty="بدهی ثبت‌شده‌ای وجود ندارد." onOpenAccount={canJournal ? handleOpenAccountLedger : null} />
         )}
       </section>
     );
@@ -1490,7 +1488,7 @@ function FinanceDashboard({
                   <strong>{formatMoney(location.balance, location.currencyCode)}</strong>
                 </button>
               ))}
-              {!activeLocations.length && <EmptyState title="صندوق فعالی ثبت نشده است."/>}
+              {!activeLocations.length && <EmptyState title="صندوق فعالی ثبت نشده است." />}
             </article>
           </section>
 
@@ -1712,18 +1710,18 @@ function FinanceDashboard({
 
             <FormField label={voucher.transactionType === 'transfer' ? 'صندوق یا حساب بانکی مبدأ' : 'صندوق یا حساب بانکی'} required>
               <select required value={voucher.moneyLocationId} onChange={(event) => {
-                  setRequiresExcessConfirmation(false);
-                  const nextLocation = activeLocations.find((location) => location.id === event.target.value);
-                  setVoucher((previous) => ({
-                    ...previous,
-                    moneyLocationId: event.target.value,
-                    destinationMoneyLocationId: '',
-                    ...(selectedLocation?.currencyCode !== nextLocation?.currencyCode
-                      ? { loanId: '', loanDueDate: '', loanAccountCode: '' }
-                      : {}),
-                    confirmExcessAdvance: false,
-                  }));
-                }}>
+                setRequiresExcessConfirmation(false);
+                const nextLocation = activeLocations.find((location) => location.id === event.target.value);
+                setVoucher((previous) => ({
+                  ...previous,
+                  moneyLocationId: event.target.value,
+                  destinationMoneyLocationId: '',
+                  ...(selectedLocation?.currencyCode !== nextLocation?.currencyCode
+                    ? { loanId: '', loanDueDate: '', loanAccountCode: '' }
+                    : {}),
+                  confirmExcessAdvance: false,
+                }));
+              }}>
                 <option value="">انتخاب محل پول</option>
                 {activeLocations.map((location) => (
                   <option key={location.id} value={location.id}>{location.name} ـ {location.currencyCode}</option>

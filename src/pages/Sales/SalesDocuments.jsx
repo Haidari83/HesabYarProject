@@ -528,11 +528,6 @@ function SalesDocuments({ onEditDraft }) {
             جست‌وجو و فیلتر فاکتورها
           </h2>
 
-          <p className="ui-data-table-card__description">
-            فاکتور موردنظر را بر اساس شماره، مشتری، شماره مرجع،
-            وضعیت یا تاریخ پیدا کن.
-          </p>
-
         </div>
 
 

@@ -595,17 +595,8 @@ function InventoryDocuments() {
       <section className="documents-filter-section">
 
         <div className="documents-section-heading">
-
-
           <h2 className='ui-data-table-card__title'>جست‌وجو و فیلتر اسناد</h2>
-
-          <p className='ui-data-table-card__description'>
-            سند موردنظر را بر اساس شماره، نوع، وضعیت یا تاریخ پیدا کن.
-          </p>
-
-
         </div>
-
 
         <form
           className="documents-filter-form"

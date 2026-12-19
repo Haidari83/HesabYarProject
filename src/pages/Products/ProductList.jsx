@@ -270,11 +270,6 @@ function ProductCostSummary({ product, currencies }) {
               })}
             </strong>
             {currency?.symbol && <small>{currency.symbol}</small>}
-            <small className="product-price-source">
-              {cost.sourceLabel || (cost.isLastKnown
-                ? 'آخرین بهای ثبت‌شده؛ بدون موجودی'
-                : 'میانگین موزون موجودی FIFO')}
-            </small>
           </div>
         );
       })}
@@ -339,12 +334,6 @@ function ProductPriceSummary({
 
             {currency?.symbol && (
               <small>{currency.symbol}</small>
-            )}
-
-            {price.isDerived && (
-              <small className="product-price-source">
-                محاسبه‌شده
-              </small>
             )}
           </div>
         );
@@ -970,7 +959,6 @@ function ProductList({ currentUser }) {
                   <th>واحد پایه</th>
                   <th>واحدهای دیگر</th>
                   <th title="بهای موزون موجودی یا بهای ثبت‌شده در موجودی اولیه">بهای تمام‌شده پایه</th>
-                  <th>سود هدف</th>
                   <th>قیمت فروش تکی</th>
                   <th>وضعیت</th>
                   <th>عملیات</th>
@@ -1040,10 +1028,6 @@ function ProductList({ currentUser }) {
                           product={product}
                           currencies={currencies}
                         />
-                      </td>
-
-                      <td className="product-price-cell">
-                        <ProductProfitMargin product={product} />
                       </td>
 
                       <td className="product-price-cell">
@@ -1228,13 +1212,6 @@ function ProductList({ currentUser }) {
                 </strong>
                 {' '}اطمینان داری؟
               </p>
-
-              {/* توضیح پیامد عملیات */}
-              <div className="product-status-warning">
-                {productToChangeStatus.isActive
-                  ? 'غیرفعال‌سازی محصول به معنای حذف آن نیست. اطلاعات محصول و سوابق ثبت‌شده آن حفظ می‌شوند و امکان فعال‌سازی مجدد وجود دارد.'
-                  : 'با فعال‌سازی مجدد، محصول دوباره در فهرست محصولات فعال قرار می‌گیرد.'}
-              </div>
 
               {/* نمایش خطای عملیات */}
               {statusChangeError && (

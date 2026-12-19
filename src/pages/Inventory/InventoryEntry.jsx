@@ -1171,27 +1171,27 @@ function InventoryEntry() {
       hasOutstandingBalance: entryType === 'purchase' && hasOutstandingBalance,
       paymentAllocations: entryType === 'purchase'
         ? paymentAllocations.map((allocation, index) => {
-            const source = paymentSources.find((item) => item.id === allocation.sourceId);
-            const autoAmount = !hasOutstandingBalance
-              && index === paymentAllocations.length - 1
-              && source?.sourceType === 'money_location';
-            return {
-              sourceId: allocation.sourceId,
-              sourceType: allocation.sourceType,
-              currencyCode: source?.sourceType === 'money_location'
-                ? source.currencyCode
-                : allocation.currencyCode,
-              amount: autoAmount ? undefined : allocation.amount,
-              autoAmount,
-            };
-          })
+          const source = paymentSources.find((item) => item.id === allocation.sourceId);
+          const autoAmount = !hasOutstandingBalance
+            && index === paymentAllocations.length - 1
+            && source?.sourceType === 'money_location';
+          return {
+            sourceId: allocation.sourceId,
+            sourceType: allocation.sourceType,
+            currencyCode: source?.sourceType === 'money_location'
+              ? source.currencyCode
+              : allocation.currencyCode,
+            amount: autoAmount ? undefined : allocation.amount,
+            autoAmount,
+          };
+        })
         : undefined,
       additionalCosts: entryType === 'purchase'
         ? additionalCosts.map(({ description, amount, currencyCode }) => ({
-            description,
-            amount,
-            currencyCode,
-          }))
+          description,
+          amount,
+          currencyCode,
+        }))
         : [],
 
       sourceInvoiceNumber,
@@ -1651,9 +1651,6 @@ function InventoryEntry() {
           variant="info"
           title={`پیش‌نویس سند ${savedDraft.documentNumber} ذخیره شد.`}
         >
-          اطلاعات سند ذخیره شده‌اند. برای جلوگیری از اختلاف
-          اطلاعات صفحه با پایگاه داده، فرم تا زمان ثبت نهایی
-          قفل است.
         </Alert>
       )}
 
@@ -1907,69 +1904,69 @@ function InventoryEntry() {
 
             {entryType === 'purchase' && (
 
-                <>
-                  <FormField
-                    className="ui-field"
-                    label={entryType === 'purchase' ? 'تأمین‌کننده' : 'مشتری'}
-                  >
-                    {entryType === 'purchase' ? (
-                      <div className="entry-supplier-control">
-                        <select
-                          value={sourcePartyId}
-                          onChange={(event) => {
-                            const selected = suppliers.find((party) => party.id === event.target.value);
-                            setSourcePartyId(event.target.value);
-                            setSourcePartyName(selected?.name || '');
-                          }}
+              <>
+                <FormField
+                  className="ui-field"
+                  label={entryType === 'purchase' ? 'تأمین‌کننده' : 'مشتری'}
+                >
+                  {entryType === 'purchase' ? (
+                    <div className="entry-supplier-control">
+                      <select
+                        value={sourcePartyId}
+                        onChange={(event) => {
+                          const selected = suppliers.find((party) => party.id === event.target.value);
+                          setSourcePartyId(event.target.value);
+                          setSourcePartyName(selected?.name || '');
+                        }}
+                      >
+                        <option value="">انتخاب تأمین‌کننده (در صورت خالی‌بودن، عمومی ثبت می‌شود)</option>
+                        {suppliers.map((party) => (
+                          <option key={party.id} value={party.id}>{party.name}</option>
+                        ))}
+                      </select>
+                      {formOptions?.canCreateParty && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="small"
+                          onClick={() => setIsSupplierCreateOpen(true)}
                         >
-                          <option value="">انتخاب تأمین‌کننده (در صورت خالی‌بودن، عمومی ثبت می‌شود)</option>
-                          {suppliers.map((party) => (
-                            <option key={party.id} value={party.id}>{party.name}</option>
-                          ))}
-                        </select>
-                        {formOptions?.canCreateParty && (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="small"
-                            onClick={() => setIsSupplierCreateOpen(true)}
-                          >
-                            + افزودن طرف حساب جدید
-                          </Button>
-                        )}
-                      </div>
-                    ) : (
-                      <input
-                        type="text"
-                        value={sourcePartyName}
-                        onChange={(event) => setSourcePartyName(event.target.value)}
-                        placeholder="نام مشتری..."
-                      />
-                    )}
-                  </FormField>
-
-
-                  <FormField
-                    className="ui-field"
-                    label={
-                      entryType === 'purchase'
-                        ? 'شماره فاکتور خرید'
-                        : 'شماره فاکتور فروش'
-                    }
-                  >
+                          + افزودن طرف حساب جدید
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
                     <input
                       type="text"
-                      value={sourceInvoiceNumber}
-                      onChange={(event) =>
-                        setSourceInvoiceNumber(event.target.value)
-                      }
-                      placeholder="شماره فاکتور (اختیاری)"
+                      value={sourcePartyName}
+                      onChange={(event) => setSourcePartyName(event.target.value)}
+                      placeholder="نام مشتری..."
                     />
-                  </FormField>
+                  )}
+                </FormField>
 
-                </>
 
-              )}
+                <FormField
+                  className="ui-field"
+                  label={
+                    entryType === 'purchase'
+                      ? 'شماره فاکتور خرید'
+                      : 'شماره فاکتور فروش'
+                  }
+                >
+                  <input
+                    type="text"
+                    value={sourceInvoiceNumber}
+                    onChange={(event) =>
+                      setSourceInvoiceNumber(event.target.value)
+                    }
+                    placeholder="شماره فاکتور (اختیاری)"
+                  />
+                </FormField>
+
+              </>
+
+            )}
 
 
             {entryType === 'other' && (
@@ -2019,29 +2016,29 @@ function InventoryEntry() {
               </span>
 
               {entryType !== 'sales-return' && <>{/* ورود کالا از فایل Excel */}
-              <Button
-                type="button"
-                variant="secondary"
-                startIcon="⇧"
-                onClick={handleOpenExcelImport}
-                disabled={
-                  Boolean(savedDraft) ||
-                  isSaving ||
-                  isPosting ||
-                  isCheckingEntryType
-                }
-              >
-                ورود از Excel
-              </Button>
-              {/* دکمه افزودن کالا در بالای فهرست */}
-              <Button
-                type="button"
-                variant="secondary"
-                startIcon="＋"
-                onClick={addItemRow}
-              >
-                افزودن کالا
-              </Button></>}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  startIcon="⇧"
+                  onClick={handleOpenExcelImport}
+                  disabled={
+                    Boolean(savedDraft) ||
+                    isSaving ||
+                    isPosting ||
+                    isCheckingEntryType
+                  }
+                >
+                  ورود از Excel
+                </Button>
+                {/* دکمه افزودن کالا در بالای فهرست */}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  startIcon="＋"
+                  onClick={addItemRow}
+                >
+                  افزودن کالا
+                </Button></>}
 
             </div>
 
@@ -2152,20 +2149,20 @@ function InventoryEntry() {
                               {entryType === 'sales-return' ? (
                                 <div className="entry-return-product-name">{item.productSearch}</div>
                               ) : (
-                                                              <ProductPicker
-                                                                value={item.productSearch}
-                                                                products={activeProducts}
-                                                                onQueryChange={(value) =>
-                                                                  handleProductSearch(item.id, value)
-                                                                }
-                                                                onSelect={(selectedProduct) =>
-                                                                  handleProductSelect(
-                                                                    item.id,
-                                                                    selectedProduct
-                                                                  )
-                                                                }
-                                                                renderMeta={(product) => product.categoryName || 'بدون دسته‌بندی'}
-                                                              />
+                                <ProductPicker
+                                  value={item.productSearch}
+                                  products={activeProducts}
+                                  onQueryChange={(value) =>
+                                    handleProductSearch(item.id, value)
+                                  }
+                                  onSelect={(selectedProduct) =>
+                                    handleProductSelect(
+                                      item.id,
+                                      selectedProduct
+                                    )
+                                  }
+                                  renderMeta={(product) => product.categoryName || 'بدون دسته‌بندی'}
+                                />
                               )}
 
 
@@ -2433,7 +2430,6 @@ function InventoryEntry() {
               <div className="entry-section-header">
                 <div>
                   <h2>سایر هزینه‌های خرید</h2>
-                  <p>هزینه‌های مستقیم مانند حمل، بارگیری، جابه‌جایی و بسته‌بندی را برای محاسبه بهای تمام‌شده وارد کن.</p>
                 </div>
                 <Button
                   type="button"
@@ -2496,16 +2492,12 @@ function InventoryEntry() {
                   ))}
                 </div>
               )}
-              <p className="entry-summary-note">
-                هزینه‌ها با نرخ روز سند به ارز مبنا تبدیل و به نسبت ارزش خرید بین اقلام سرشکن می‌شوند؛ سهم هر هزینه در بهای FIFO کالاها لحاظ خواهد شد.
-              </p>
             </section>
 
             <section className="entry-section entry-payment-panel">
               <div className="entry-section-header">
                 <div>
                   <h2>پرداخت خرید</h2>
-                  <p>پرداخت می‌تواند از چند صندوق یا بانک انجام شود؛ پیش‌پرداخت تأمین‌کننده نیز جداگانه قابل تخصیص است.</p>
                 </div>
               </div>
 
@@ -2629,15 +2621,6 @@ function InventoryEntry() {
                 </Button>
               </div>
 
-              {hasOutstandingBalance ? (
-                <p className="entry-payment-balance">
-                  مبلغ هر منبع را وارد کن؛ جمع پرداخت‌ها از بدهی پس از کسر پیش‌پرداخت‌های انتخاب‌شده بیشتر نمی‌تواند باشد و مانده باقی‌مانده خودکار ثبت می‌شود.
-                </p>
-              ) : (
-                <p className="entry-payment-balance">
-                  در حالت بدون مانده، مبالغ ردیف‌های قبل را وارد کن؛ آخرین صندوق یا بانک به‌طور خودکار باقی‌مانده بدهی را تسویه می‌کند. پیش‌پرداخت تأمین‌کننده باید به‌صورت دستی و به ارز بدهی ثبت شود.
-                </p>
-              )}
             </section>
           </>
         )}

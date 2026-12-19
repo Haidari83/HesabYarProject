@@ -1810,14 +1810,13 @@ function SalesEntry({
             <FormField
               className="sales-entry__field"
               label="مشتری / طرف‌حساب"
-              hint="با انتخاب مشتری، گروه قیمت‌گذاری از پرونده او دریافت می‌شود."
             >
               <div className="sales-entry__customer-control">
                 <select
                   value={customerPartyId}
                   onChange={(event) => handleCustomerPartyChange(event.target.value)}
                 >
-                  <option value="">بدون انتخاب پرونده مشتری</option>
+                  <option value="">انتخاب مشتری</option>
                   {(formOptions?.customers || []).map((customer) => (
                     <option key={customer.id} value={customer.id}>{customer.name}</option>
                   ))}
@@ -1969,18 +1968,18 @@ function SalesEntry({
                     return (
 
                       <tr
-                      key={item.id}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Tab' && !event.shiftKey &&
+                        key={item.id}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Tab' && !event.shiftKey &&
                             event.target.closest('td') === event.currentTarget.lastElementChild) {
-                          event.preventDefault();
-                          addItemRow();
-                          window.setTimeout(() => {
-                            document.querySelector('.sales-entry__items-table tbody tr:last-child input[type="search"]')?.focus();
-                          }, 0);
-                        }
-                      }}
-                    >
+                            event.preventDefault();
+                            addItemRow();
+                            window.setTimeout(() => {
+                              document.querySelector('.sales-entry__items-table tbody tr:last-child input[type="search"]')?.focus();
+                            }, 0);
+                          }
+                        }}
+                      >
 
                         {/* شماره ردیف */}
                         <td data-label="ردیف">
@@ -2005,7 +2004,7 @@ function SalesEntry({
                             onSelect={(selectedProduct) => handleProductSelect(item.id, selectedProduct)}
                             isOptionDisabled={(product) => !product.canSell}
                             renderMeta={(product) => product.canSell
-                              ? <>موجودی: {formatNumber(product.availableStock, {...SALES_NUMBER_OPTIONS, maximumFractionDigits: product.baseQuantityDecimalPlaces})} {product.baseUnit.symbol}</>
+                              ? <>موجودی: {formatNumber(product.availableStock, { ...SALES_NUMBER_OPTIONS, maximumFractionDigits: product.baseQuantityDecimalPlaces })} {product.baseUnit.symbol}</>
                               : 'موجودی ندارد'}
                           />
 
@@ -2390,7 +2389,7 @@ function SalesEntry({
                 onChange={(event) => setDiscountType(event.target.value)}
               >
                 <option value="percent">درصدی</option>
-                <option value="amount">مبلغ ثابت به ارز مبنا ({formOptions?.baseCurrencyCode || ''})</option>
+                <option value="amount">مبلغ ثابت ({formOptions?.baseCurrencyCode || ''})</option>
               </select>
             </FormField>
             {discountType === 'percent' ? (
@@ -2420,7 +2419,7 @@ function SalesEntry({
             <FormField className="sales-entry__field" label="نوع فروش">
               <label className="sales-entry__credit-toggle">
                 <input type="checkbox" checked={isCreditSale} onChange={(event) => setIsCreditSale(event.target.checked)} />
-                فروش نسیه (دریافت بخشی از مبلغ)
+                فروش نسیه
               </label>
             </FormField>
             {isCreditSale ? (
@@ -2430,7 +2429,7 @@ function SalesEntry({
             ) : (
               <div className="sales-entry__cash-default">
                 <span>وضعیت پرداخت</span>
-                <strong>نقدی — کل مبلغ فاکتور دریافت می‌شود</strong>
+                <strong>نقدی</strong>
               </div>
             )}
             <FormField className="sales-entry__field" label="واریز به صندوق / بانک">
@@ -2454,23 +2453,23 @@ function SalesEntry({
           {financialSummaryBase && (
             <div className="sales-entry__summary sales-entry__summary--base">
               <div className="sales-entry__summary-item">
-                <span>جمع ناخالص به ارز مبنا</span>
+                <span>جمع ناخالص</span>
                 <strong>{formatSalesCurrency(financialSummaryBase.grossBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
               </div>
               <div className="sales-entry__summary-item">
-                <span>تخفیف به ارز مبنا</span>
+                <span>تخفیف</span>
                 <strong>{formatSalesCurrency(financialSummaryBase.discountBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
               </div>
               <div className="sales-entry__summary-item">
-                <span>مبلغ قابل پرداخت به ارز مبنا</span>
+                <span>مبلغ قابل پرداخت</span>
                 <strong>{formatSalesCurrency(financialSummaryBase.payableBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
               </div>
               <div className="sales-entry__summary-item">
-                <span>پرداخت‌شده به ارز مبنا</span>
+                <span>پرداخت‌شده</span>
                 <strong>{formatSalesCurrency(financialSummaryBase.paidBase, currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
               </div>
               <div className="sales-entry__summary-item">
-                <span>مانده بدهی به ارز مبنا</span>
+                <span>مانده بدهی</span>
                 <strong>{formatSalesCurrency(Math.max(0, financialSummaryBase.balanceBase), currencies.find((currency) => currency.code === formOptions.baseCurrencyCode))}</strong>
               </div>
             </div>

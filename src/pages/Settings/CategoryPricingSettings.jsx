@@ -366,13 +366,9 @@ function CategoryPricingSettings() {
       <section className="category-pricing-intro">
         <div>
           <h2>قواعد سود و قیمت‌گذاری</h2>
-          <p>
-            یک مجموعه قاعده تعریف کن و آن را هم‌زمان روی یک، چند یا تمام دسته‌بندی‌های فعال اعمال کن.
-            قیمت‌های عادی، عمده و همکار جداگانه محاسبه می‌شوند.
-          </p>
         </div>
         <span className="category-pricing-currency">
-          ارز مبنا: {settings.baseCurrencyCode}
+          {settings.baseCurrencyCode}
         </span>
       </section>
 
@@ -381,7 +377,6 @@ function CategoryPricingSettings() {
           <div className="category-pricing-custom-heading">
             <div>
               <strong>قیمت‌گذاری اختصاصی کالاها</strong>
-              <p>قیمت‌هایی که مستقیماً برای یک کالا ثبت شده‌اند، همیشه بر قواعد دسته‌بندی و سود هدف اولویت دارند.</p>
             </div>
             <Button
               type="button"
@@ -436,7 +431,6 @@ function CategoryPricingSettings() {
           <div className="category-pricing-custom-heading">
             <div>
               <strong>ایجاد قیمت اختصاصی برای کالاهای دیگر</strong>
-              <p>برای شروع، فهرست کالاهای فاقد قیمت اختصاصی را باز کن؛ سپس کالاها را انتخاب و قیمت همه را در یک صفحه ثبت کن.</p>
             </div>
             <div className="category-pricing-bulk-heading-actions">
               <span className="category-pricing-available-count">
@@ -624,23 +618,9 @@ function CategoryPricingSettings() {
           ))}
         </div>
 
-        <div className="category-pricing-cost-explainer">
-          <strong>منظور از بهای تمام‌شده پایه چیست؟</strong>
-          <p>
-            این مبلغ فقط قیمت خرید نیست؛ هزینه خرید کالا به‌علاوه سهم سرشکن‌شده هزینه‌های جانبی خرید،
-            مانند کرایه حمل است. برای موجودی باقی‌مانده، میانگین موزون لایه‌های FIFO محاسبه می‌شود.
-            بهای موجودی اولیه نیز از سند افتتاحیه خوانده می‌شود. اگر موجودی صفر باشد،
-            آخرین بهای ثبت‌شده به‌عنوان مبنای تخمینی استفاده می‌شود. آستانه‌ها با ارز مبنای سیستم سنجیده می‌شوند.
-          </p>
-        </div>
-
         <div className="category-pricing-rule-heading">
           <div>
             <h3>{GROUPS.find((group) => group.id === activeGroup)?.label}</h3>
-            <p>
-              هرگاه بهای تمام‌شده پایه به آستانه برسد یا از آن بیشتر شود، قاعده مربوط اعمال می‌شود.
-              فقط بالاترین آستانه واجد شرایط انتخاب می‌شود؛ درصدها و مبالغ با هم جمع نمی‌شوند.
-            </p>
           </div>
           <Button
             type="button"
@@ -742,11 +722,7 @@ function CategoryPricingSettings() {
         {error && <Alert variant="danger" role="alert">{error}</Alert>}
 
         <div className="category-pricing-footer">
-          <span>
-            {selectedCategoryIds.length > 0
-              ? `با ذخیره، قواعد این گروه‌ها روی ${formatNumber(selectedCategoryIds.length)} دسته‌بندی اعمال می‌شود.`
-              : 'ابتدا دسته‌بندی موردنظر را انتخاب کن.'}
-          </span>
+
           <Button
             type="button"
             variant="primary"
